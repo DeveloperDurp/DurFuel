@@ -1,0 +1,158 @@
+/* ---------- chart shell ---------- */
+.chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.chart svg {
+  inline-size: 100%;
+  block-size: auto;
+  display: block;
+}
+.chart__axis {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+.chart__grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+.chart__tick {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  fill: var(--ink-3);
+}
+.series {
+  fill: none;
+  stroke-width: 2;
+}
+.series--1 {
+  stroke: var(--chart-1);
+}
+.series--2 {
+  stroke: var(--chart-2);
+  stroke-dasharray: 6 4;
+}
+.series--3 {
+  stroke: var(--chart-3);
+  stroke-dasharray: 2 4;
+}
+.series--4 {
+  stroke: var(--chart-4);
+  stroke-dasharray: 8 3 2 3;
+}
+.pt {
+  fill: var(--panel);
+  stroke-width: 2;
+  cursor: pointer;
+}
+.pt--1 {
+  stroke: var(--chart-1);
+}
+.pt--2 {
+  stroke: var(--chart-2);
+}
+.pt--3 {
+  stroke: var(--chart-3);
+}
+.pt--4 {
+  stroke: var(--chart-4);
+}
+.pt:hover,
+.pt:focus-visible,
+.pt.is-hover,
+.pt.is-focus,
+.pt.is-active,
+.pt.is-linked {
+  fill: currentColor;
+}
+.pt--1:hover,
+.pt--1:focus-visible,
+.pt--1.is-hover,
+.pt--1.is-focus,
+.pt--1.is-active,
+.pt--1.is-linked {
+  fill: var(--chart-1);
+}
+.pt--2:hover,
+.pt--2:focus-visible,
+.pt--2.is-hover,
+.pt--2.is-focus,
+.pt--2.is-active,
+.pt--2.is-linked {
+  fill: var(--chart-2);
+}
+.pt--3:hover,
+.pt--3:focus-visible,
+.pt--3.is-hover,
+.pt--3.is-focus,
+.pt--3.is-active,
+.pt--3.is-linked {
+  fill: var(--chart-3);
+}
+.pt--4:hover,
+.pt--4:focus-visible,
+.pt--4.is-hover,
+.pt--4.is-focus,
+.pt--4.is-active,
+.pt--4.is-linked {
+  fill: var(--chart-4);
+}
+.pt:focus-visible {
+  outline: var(--focus-ring-w) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+.legend__key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.legend__swatch {
+  inline-size: var(--space-6);
+  block-size: 0;
+  border-block-start: var(--tab-indicator-w) solid;
+}
+.legend__swatch--1 {
+  border-color: var(--chart-1);
+}
+.legend__swatch--2 {
+  border-color: var(--chart-2);
+  border-block-start-style: dashed;
+}
+.legend__swatch--3 {
+  border-color: var(--chart-3);
+  border-block-start-style: dotted;
+}
+.legend__swatch--4 {
+  border-color: var(--chart-4);
+  border-block-start-style: dashed;
+}
+.legend__marker {
+  inline-size: var(--space-2);
+  block-size: var(--space-2);
+}
+.legend__marker--circle {
+  border-radius: 50%;
+  background: var(--chart-1);
+}
+.legend__marker--square {
+  background: var(--chart-2);
+}
+.legend__marker--triangle {
+  background: none;
+  inline-size: 0;
+  block-size: 0;
+  border-inline: var(--space-1) solid transparent;
+  border-block-end: var(--space-2) solid var(--chart-3);
+}
+.legend__marker--diamond {
+  background: var(--chart-4);
+  transform: rotate(45deg);
+}

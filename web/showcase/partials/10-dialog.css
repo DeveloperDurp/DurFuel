@@ -1,0 +1,42 @@
+/* ---------- dialog ---------- */
+.dialog {
+  border: var(--stroke-thin) solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3);
+  background: var(--panel-raised);
+  color: var(--ink);
+  padding: var(--space-6);
+  inline-size: calc(100% - var(--space-8));
+  max-inline-size: var(--dialog-max);
+}
+.dialog::backdrop {
+  background: var(--backdrop);
+}
+.dialog[open] {
+  animation: ft-dialog-in var(--dur-standard) var(--ease-emphasis);
+}
+@keyframes ft-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--dialog-lift));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.dialog__head {
+  display: flex;
+  align-items: start;
+  gap: var(--space-3);
+  margin-block-end: var(--space-4);
+}
+.dialog__close {
+  margin-inline-start: auto;
+}
+.dialog__foot {
+  display: flex;
+  justify-content: end;
+  gap: var(--space-2);
+  margin-block-start: var(--space-6);
+}

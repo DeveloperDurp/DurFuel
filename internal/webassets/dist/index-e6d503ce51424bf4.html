@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fueltracker — Primitive Showcase (dev only)</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'">
+<meta name="csrf-token" content="showcase-token">
+<meta name="description" content="Development-only showcase of the Fueltracker design system primitives and states. Not a product screen.">
+<link rel="stylesheet" href="./styles-CQVZN5RW.css">
+<script src="./app-GYRZU7QA.js" defer></script>
+<script src="./showcase-89d8e445908d30a4.js" defer></script>
+</head>
+<body x-data="fueltrackerShell" data-fueltracker-showcase><span x-cloak class="visually-hidden">Loading</span><section class="panel chart-runtime chart-shell" x-data="statisticsChart" data-chart-payload='{"chart":{"points":[{"label":"Aug 1","value":"6.2"},{"label":"Aug 2","value":"6.5"},{"label":"Aug 3","value":"6.4"}]},"rolling":[],"months":[],"odometer":[]}' aria-labelledby="runtime-chart-title"><h2 class="h2" id="runtime-chart-title">Live economy trend</h2><canvas data-chart="economy" width="800" height="400" role="img" aria-label="Live economy trend chart"></canvas></section>
+<a class="skip-link" href="#main">Skip to showcase content</a>
+
+<header class="shell__header">
+  <div class="wrap shell__header-inner">
+    <span class="shell__brand">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M3 21h14"/><path d="M15 9h2a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V9.8L19.5 7"/><path d="M8 7h4"/></svg>
+      Fueltracker
+    </span>
+    <span class="badge badge--neutral">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+      dev showcase
+    </span>
+    <nav class="shell__nav" aria-label="Showcase sections">
+      <a class="link small" href="#controls">Controls</a>
+      <a class="link small" href="#feedback">Feedback</a>
+      <a class="link small" href="#data">Data</a>
+      <a class="link small" href="#overlays">Overlays</a>
+      <a class="link small" href="#states">States</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="shell__main">
+  <div class="wrap stack">
+
+
+        <section class="panel">
+      <h1 class="h1">Primitive showcase</h1>
+      <p class="lead">Every primitive of the Fueltracker design system with its states, per
+        <span class="num">DESIGN.md</span>. Development only — no product screens, no external
+        requests, no JavaScript required for reading. Keyboard: <span class="num">Tab</span> moves,
+        arrows drive tabs, <span class="num">Esc</span> closes the dialog.</p>
+    </section>
+        <!-- ============ BUTTON ============ -->
+    <section class="panel spec" id="controls" data-primitive="button" data-state="default">
+      <div class="panel__head"><h2 class="h2">Button</h2>
+        <p class="small">Variants × default / hover / focus / active / disabled / loading.</p></div>
+      <div class="stack">
+        <div class="demo-row">
+          <span class="spec-label">primary</span>
+          <button class="btn btn--primary" type="button">Add fuel-up</button>
+          <button class="btn btn--primary is-hover" type="button">Add fuel-up</button>
+          <button class="btn btn--primary is-focus" type="button">Add fuel-up</button>
+          <button class="btn btn--primary is-active" type="button">Add fuel-up</button>
+          <button class="btn btn--primary" type="button" disabled>Add fuel-up</button>
+          <button class="btn btn--primary" type="button" aria-busy="true"><span class="spinner" aria-hidden="true"></span>Saving</button>
+        </div>
+        <div class="demo-row">
+          <span class="spec-label">secondary</span>
+          <button class="btn btn--secondary" type="button">Export CSV</button>
+          <button class="btn btn--secondary is-hover" type="button">Export CSV</button>
+          <button class="btn btn--secondary is-focus" type="button">Export CSV</button>
+          <button class="btn btn--secondary is-active" type="button">Export CSV</button>
+          <button class="btn btn--secondary" type="button" disabled>Export CSV</button>
+        </div>
+        <div class="demo-row">
+          <span class="spec-label">ghost</span>
+          <button class="btn btn--ghost" type="button">View history</button>
+          <button class="btn btn--ghost is-hover" type="button">View history</button>
+          <button class="btn btn--ghost is-focus" type="button">View history</button>
+          <button class="btn btn--ghost" type="button" disabled>View history</button>
+        </div>
+        <div class="demo-row">
+          <span class="spec-label">destructive</span>
+          <button class="btn btn--destructive" type="button">Delete entry</button>
+          <button class="btn btn--destructive is-hover" type="button">Delete entry</button>
+          <button class="btn btn--destructive is-focus" type="button">Delete entry</button>
+          <button class="btn btn--destructive" type="button" disabled>Delete entry</button>
+        </div>
+      </div>
+    </section>
+        <!-- ============ LINK ============ -->
+    <section class="panel spec" data-primitive="link" data-state="default">
+      <div class="panel__head"><h2 class="h2">Link</h2></div>
+      <p><a class="link" href="#controls">Vehicle settings</a> ·
+         <a class="link is-hover" href="#controls">Hovered link</a> ·
+         <a class="link is-focus" href="#controls">Focused link</a> ·
+         <a class="link is-active" href="#controls">Active link</a> ·
+         <a class="link is-disabled" aria-disabled="true">Disabled link</a></p>
+      <p class="small">Inline within body copy, links stay underlined so meaning never depends on
+        color alone — see the <a class="link" href="#data">fuel log table</a>.</p>
+    </section>
+        <!-- ============ INPUT ============ -->
+    <section class="panel spec" data-primitive="input" data-state="default">
+      <div class="panel__head"><h2 class="h2">Input</h2>
+        <p class="small">Label above, helper optional, error below via aria-describedby.</p></div>
+      <div class="spec-grid spec-grid--2">
+        <div class="field-block">
+          <label class="field-label" for="f-odo">Odometer</label>
+          <input class="field num" id="f-odo" name="odo" inputmode="decimal" value="78 412.0" aria-describedby="f-odo-hint">
+          <p class="field-hint" id="f-odo-hint">Kilometres at the pump, exactly as shown on the dash.</p>
+        </div>
+        <div class="field-block">
+          <label class="field-label" for="f-vol">Volume (hover)</label>
+          <input class="field num is-hover" id="f-vol" inputmode="decimal" value="42.37">
+        </div>
+        <div class="field-block">
+          <label class="field-label" for="f-price">Total cost (focus)</label>
+          <input class="field num is-focus" id="f-price" inputmode="decimal" value="61.44">
+        </div>
+        <div class="field-block">
+          <label class="field-label" for="f-station">Station (disabled)</label>
+          <input class="field" id="f-station" value="Imported from CSV" disabled>
+        </div>
+        <div class="field-block">
+          <label class="field-label" for="f-date">Fill-up date (invalid)</label>
+          <input class="field" id="f-date" value="32/13/2026" aria-invalid="true" aria-describedby="f-date-err">
+          <p class="field-error" id="f-date-err">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9"/><line x1="12" y1="8" x2="12" y2="13"/><circle cx="12" cy="16.5" r="0.5" fill="currentColor"/></svg>
+            Enter a real calendar date, for example 2026-08-22.</p>
+        </div>
+        <div class="field-block">
+          <label class="field-label" for="f-long">Vehicle nickname (long content)</label>
+          <input class="field probe-long" id="f-long" value="Fleet Van — ロングネームテスト株式会社デリバリー7号機 (west depot)">
+        </div>
+      </div>
+    </section>
+        <!-- ============ SELECT ============ -->
+    <section class="panel spec" data-primitive="select" data-state="default">
+      <div class="panel__head"><h2 class="h2">Select</h2></div>
+      <div class="spec-grid spec-grid--2">
+        <div class="field-block">
+          <label class="field-label" for="s-unit">Distance unit</label>
+          <div class="select-wrap"><select class="field select" id="s-unit">
+            <option>Kilometres (km)</option><option>Miles (mi)</option></select></div>
+        </div>
+        <div class="field-block">
+            <label class="field-label" for="s-hover">Volume unit (hover)</label>
+            <div class="select-wrap"><select class="field select is-hover" id="s-hover">
+              <option>Litres (L)</option><option>US gallons</option></select></div>
+          </div>
+          <div class="field-block">
+            <label class="field-label" for="s-focus">Fuel type (focus)</label>
+            <div class="select-wrap"><select class="field select is-focus" id="s-focus">
+            <option>Litres (L)</option><option>US gallons</option><option>Imperial gallons</option></select></div>
+        </div>
+        <div class="field-block">
+          <label class="field-label" for="s-dis">Currency (disabled)</label>
+          <div class="select-wrap"><select class="field select" id="s-dis" disabled>
+            <option>EUR</option></select></div>
+        </div>
+        <div class="field-block">
+          <label class="field-label" for="s-inv">Fill status (invalid)</label>
+          <div class="select-wrap"><select class="field select" id="s-inv" aria-invalid="true" aria-describedby="s-inv-err">
+            <option value="">Choose…</option><option>Full</option><option>Partial</option><option>Missed</option></select></div>
+          <p class="field-error" id="s-inv-err">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9"/><line x1="12" y1="8" x2="12" y2="13"/><circle cx="12" cy="16.5" r="0.5" fill="currentColor"/></svg>
+            Every fuel-up needs a fill status.</p>
+        </div>
+      </div>
+    </section>
+        <!-- ============ CHECKBOX ============ -->
+    <section class="panel spec" data-primitive="checkbox" data-state="default">
+      <div class="panel__head"><h2 class="h2">Checkbox</h2></div>
+      <div class="spec-grid spec-grid--2">
+        <label class="check"><input type="checkbox" name="c1"><span class="check__box" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span><span class="check__label">Full fill-up</span></label>
+        <label class="check"><input type="checkbox" checked><span class="check__box" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span><span class="check__label">Mostly city driving</span></label>
+        <label class="check is-hover"><input type="checkbox"><span class="check__box" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span><span class="check__label">Hover state</span></label>
+        <label class="check is-focus"><input type="checkbox"><span class="check__box" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span><span class="check__label">Focus state</span></label>
+        <label class="check"><input type="checkbox" disabled><span class="check__box" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span><span class="check__label">Disabled</span></label>
+        <label class="check is-invalid"><input type="checkbox" aria-invalid="true" aria-describedby="c-err"><span class="check__box" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></span><span class="check__label">Confirm odometer reset</span></label>
+      </div>
+      <p class="field-error" id="c-err">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9"/><line x1="12" y1="8" x2="12" y2="13"/><circle cx="12" cy="16.5" r="0.5" fill="currentColor"/></svg>
+        A mode change starts a new calculation epoch and must be confirmed.</p>
+    </section>
+        <!-- ============ BADGE ============ -->
+    <section class="panel spec" data-primitive="badge" data-state="default">
+      <div class="panel__head"><h2 class="h2">Badge</h2>
+        <p class="small">Icon shape + text + tint — never color alone.</p></div>
+      <div class="cluster">
+        <span class="badge badge--ok"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>Full</span>
+        <span class="badge badge--warn"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3 L22 20 H2 Z"/></svg>Partial chain</span>
+        <span class="badge badge--err"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9"/></svg>Missed</span>
+        <span class="badge badge--neutral"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>Retired vehicle</span>
+        <span class="badge badge--ok probe-long"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>横浜市青葉区ハイオク満タン給油レシート検証済み</span>
+      </div>
+    </section>
+        <!-- ============ ALERT ============ -->
+    <section class="panel spec" id="feedback" data-primitive="alert" data-state="default">
+      <div class="panel__head"><h2 class="h2">Alert</h2></div>
+      <div class="stack">
+        <div class="alert alert--success" role="status">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5.5"/></svg>
+          <div><p class="alert__title">Import committed</p>
+            <p class="alert__body">248 rows added to Sprinter 316 CDI; 0 rows rejected.</p></div>
+        </div>
+        <div class="alert alert--warning" role="status">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3 L22 20 H2 Z"/><line x1="12" y1="10" x2="12" y2="14"/><circle cx="12" cy="17" r="0.5" fill="currentColor"/></svg>
+          <div><p class="alert__title">Incomplete fill chain</p>
+            <p class="alert__body">A partial or missed fill-up means economy is shown as a gap until the next full fill-up.</p></div>
+        </div>
+        <div class="alert alert--error" role="alert">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9"/><line x1="12" y1="8" x2="12" y2="13"/><circle cx="12" cy="16.5" r="0.5" fill="currentColor"/></svg>
+          <div><p class="alert__title">Odometer moved backwards</p>
+            <p class="alert__body">78,412 km is less than the previous 79,020 km. Correct the value or start a new tracking epoch.</p></div>
+        </div>
+        <div class="alert alert--info" role="status">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><circle cx="12" cy="8" r="0.5" fill="currentColor"/></svg>
+          <div><p class="alert__title">Heads up</p>
+            <p class="alert__body">Statistics recompute from your full entry history after every edit or delete.</p></div>
+        </div>
+      </div>
+    </section>
+        <!-- ============ CARD ============ -->
+    <section class="panel spec" data-primitive="card" data-state="default">
+      <div class="panel__head"><h2 class="h2">Card / panel</h2></div>
+      <div class="grid">
+        <section class="panel">
+          <h3 class="h3">Sprinter 316 CDI</h3>
+          <p class="small">Odometer tracking · Diesel · EUR</p>
+          <div class="panel__foot"><a class="link" href="#data">Open vehicle</a></div>
+        </section>
+        <section class="panel panel--raised">
+          <h3 class="h3">Raised panel</h3>
+          <p class="small">Elevated with the restrained ink-tinted shadow for popovers and floating cards.</p>
+        </section>
+        <section class="panel panel--selected">
+          <h3 class="h3">Selected vehicle</h3>
+          <p class="small">Green edge marks the current selection in lists.</p>
+        </section>
+        <section class="panel stat">
+          <p class="stat__label">Average economy · last 90 days</p>
+          <p class="stat__value num">7.1 L/100km</p>
+          <p class="caption">Ratio of totals, never an average of averages</p>
+        </section>
+      </div>
+    </section>
+        <!-- ============ TABLE ============ -->
+    <section class="panel spec" id="data" data-primitive="table" data-state="default">
+      <div class="panel__head"><h2 class="h2">Table</h2>
+        <p class="small">Tabular mono numerals; status via badges; amber row = incomplete chain.</p></div>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Fuel log, horizontally scrollable when narrow">
+        <table class="table">
+          <caption>Fuel log — Sprinter 316 CDI (sample data)</caption>
+          <thead>
+            <tr><th scope="col">Date</th><th scope="col">Station</th>
+              <th scope="col" class="num">Odometer</th><th scope="col" class="num">Volume</th>
+              <th scope="col" class="num">Total</th><th scope="col" class="num">Economy</th>
+              <th scope="col">Status</th></tr>
+          </thead>
+          <tbody>
+            <tr class="is-hover" data-state="hover"><td class="num">2026-08-20</td><td>Aral Königsallee</td>
+              <td class="num">78,412 km</td><td class="num">42.37 L</td>
+              <td class="num">€61.44</td><td class="num">7.1 L/100km</td>
+              <td><span class="badge badge--ok"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>Full</span></td></tr>
+            <tr class="is-warn"><td class="num">2026-08-12</td><td>TOTAL Relais Est</td>
+              <td class="num">77,861 km</td><td class="num">18.00 L</td>
+              <td class="num">€26.10</td><td class="num">— gap</td>
+              <td><span class="badge badge--warn"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3 L22 20 H2 Z"/></svg>Partial</span></td></tr>
+            <tr><td class="num">2026-08-02</td><td>東京・丸の内ステーション</td>
+              <td class="num">77,310 km</td><td class="num">45.10 L</td>
+              <td class="num">¥7,874</td><td class="num">7.4 L/100km</td>
+              <td><span class="badge badge--ok"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>Full</span></td></tr>
+            <tr class="is-selected is-focus" data-state="active"><td class="num">2026-07-25</td><td>上海市静安区加油站（常德路）</td>
+              <td class="num">76,702 km</td><td class="num">44.80 L</td>
+              <td class="num">¥356.76</td><td class="num">7.2 L/100km</td>
+              <td><span class="badge badge--ok"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>Full</span></td></tr>
+            <tr><td class="num">2026-07-18</td>
+              <td class="probe-unbroken">FUELTRACKER-EXPORT-2026-08-22T16-00-00Z-vehicle-018f3c2a9b4e7d1f8a2c4e6b8d0f2a4c</td>
+              <td class="num">76,088 km</td><td class="num">43.95 L</td>
+              <td class="num">€63.19</td><td class="num">7.0 L/100km</td>
+              <td><span class="badge badge--ok"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>Full</span></td></tr>
+            <tr><td class="num">2026-07-11</td><td>Mobil Ring Road West</td>
+              <td class="num">75,472 km</td><td class="num">0.00 L</td>
+              <td class="num">€0.00</td><td class="num">— reset</td>
+              <td><span class="badge badge--err"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9"/></svg>Missed</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+        <!-- ============ DIALOG ============ -->
+    <section class="panel spec" id="overlays" data-primitive="dialog" data-state="default">
+      <div class="panel__head"><h2 class="h2">Dialog</h2>
+        <p class="small">Native modal: trapped focus, Esc closes, focus returns to the opener.</p></div>
+      <button class="btn btn--secondary" type="button" data-dialog-open="delete-dialog">Open delete confirmation</button>
+      <dialog class="dialog" id="delete-dialog" aria-labelledby="delete-dialog-title">
+        <div class="dialog__head">
+          <h3 class="h3" id="delete-dialog-title">Delete this fuel-up?</h3>
+          <button class="btn btn--ghost dialog__close" type="button" data-dialog-close aria-label="Close dialog">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </div>
+        <p class="small">Deleting the 2026-08-12 partial fill-up removes it from the chain.
+          Economy for the surrounding interval becomes a gap until the next full fill-up.
+          This recomputes immediately.</p>
+        <div class="dialog__foot">
+          <button class="btn btn--secondary" type="button" data-dialog-close>Cancel</button>
+          <button class="btn btn--destructive" type="button" data-dialog-close>Delete entry</button>
+        </div>
+      </dialog>
+    </section>
+        <!-- ============ TABS ============ -->
+    <section class="panel spec" data-primitive="tabs" data-state="default">
+      <div class="panel__head"><h2 class="h2">Tabs</h2>
+        <p class="small">Roving tabindex; ArrowLeft/Right move, Home/End jump.</p></div>
+      <div class="tabs">
+        <div class="tabs__list" role="tablist" aria-label="Vehicle views">
+          <button class="tab" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" type="button">Overview</button>
+          <button class="tab is-hover" role="tab" id="tab-history" aria-controls="panel-history" aria-selected="false" tabindex="-1" type="button">History</button>
+          <button class="tab is-focus" role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false" tabindex="-1" type="button">Settings</button>
+          <button class="tab" role="tab" id="tab-archived" aria-selected="false" tabindex="-1" type="button" disabled>Archived</button>
+        </div>
+        <div class="tab__panel" role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">
+          <p class="small">Summary statistics, current economy, and the latest fill-up.</p></div>
+        <div class="tab__panel" role="tabpanel" id="panel-history" aria-labelledby="tab-history" hidden>
+          <p class="small">Cursor-paginated fuel log with filters.</p></div>
+        <div class="tab__panel" role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" hidden>
+          <p class="small">Units, currency, tracking mode, retirement.</p></div>
+      </div>
+    </section>
+        <!-- ============ PAGINATION ============ -->
+    <section class="panel spec" data-primitive="pagination" data-state="default">
+      <div class="panel__head"><h2 class="h2">Pagination</h2></div>
+      <nav class="pagination" aria-label="Fuel log pages">
+        <span aria-disabled="true">← Prev</span>
+        <a href="#data" aria-current="page" data-state="active">1</a>
+        <a class="is-hover" href="#data">2</a>
+        <a class="is-focus" href="#data">3</a>
+        <span class="pagination__gap" aria-hidden="true">…</span>
+        <a href="#data">9</a>
+        <a href="#data" aria-label="Next page">Next →</a>
+      </nav>
+    </section>
+        <!-- ============ CHART SHELL ============ -->
+    <section class="panel spec" data-primitive="chart-shell" data-state="default">
+      <div class="panel__head"><h2 class="h2">Chart shell</h2>
+        <p class="small">Color + dash + marker shape. Hover or focus a series-1 point to light its
+          table row — and back. That coordination is the signature interaction.</p></div>
+      <figure class="chart">
+        <svg viewBox="0 0 640 280" role="img" aria-labelledby="chart-title chart-desc">
+          <title id="chart-title">Six-month vehicle trends</title>
+          <desc id="chart-desc">Four series: economy (solid green, circles), distance (dashed slate,
+            squares), spend (dotted amber, triangles), fuel price (dash-dot red, diamonds). The
+            equivalent data table follows.</desc>
+          <line class="chart__grid" x1="40" y1="40" x2="600" y2="40"/>
+          <line class="chart__grid" x1="40" y1="100" x2="600" y2="100"/>
+          <line class="chart__grid" x1="40" y1="160" x2="600" y2="160"/>
+          <line class="chart__grid" x1="40" y1="220" x2="600" y2="220"/>
+          <line class="chart__axis" x1="40" y1="30" x2="40" y2="250"/>
+          <line class="chart__axis" x1="40" y1="250" x2="600" y2="250"/>
+          <text class="chart__tick" x="36" y="44" text-anchor="end">hi</text>
+          <text class="chart__tick" x="36" y="224" text-anchor="end">lo</text>
+          <text class="chart__tick" x="60" y="266">Mar</text>
+          <text class="chart__tick" x="160" y="266">Apr</text>
+          <text class="chart__tick" x="260" y="266">May</text>
+          <text class="chart__tick" x="360" y="266">Jun</text>
+          <text class="chart__tick" x="460" y="266">Jul</text>
+          <text class="chart__tick" x="560" y="266">Aug</text>
+          <path class="series series--2" d="M60 200 L160 180 L260 190 L360 160 L460 170 L560 150"/>
+          <path class="series series--3" d="M60 220 L160 210 L260 225 L360 205 L460 215 L560 200"/>
+          <path class="series series--4" d="M60 60 L160 70 L260 55 L360 75 L460 65 L560 70"/>
+          <path class="series series--1" d="M60 150 L160 120 L260 140 L360 90 L460 110 L560 80"/>
+          <rect class="pt pt--2" x="55" y="195" width="10" height="10" aria-hidden="true"/>
+          <rect class="pt pt--2" x="355" y="155" width="10" height="10" aria-hidden="true"/>
+          <path class="pt pt--3" d="M60 226 l6 -12 l6 12 Z" aria-hidden="true" transform="translate(-6 0)"/>
+          <path class="pt pt--3" d="M360 211 l6 -12 l6 12 Z" aria-hidden="true" transform="translate(-6 0)"/>
+          <path class="pt pt--4" d="M60 66 l7 -7 l7 7 l-7 7 Z" aria-hidden="true" transform="translate(-7 0)"/>
+          <path class="pt pt--4" d="M360 81 l7 -7 l7 7 l-7 7 Z" aria-hidden="true" transform="translate(-7 0)"/>
+           <circle class="pt pt--1 is-hover" id="pt-1" cx="60" cy="150" r="6" tabindex="0" role="img" data-row="row-1" aria-label="March: 7.4 litres per 100 kilometres"/>
+           <circle class="pt pt--1 is-focus" id="pt-2" cx="160" cy="120" r="6" tabindex="0" role="img" data-row="row-2" aria-label="April: 7.0 litres per 100 kilometres"/>
+           <circle class="pt pt--1 is-active" id="pt-3" cx="260" cy="140" r="6" tabindex="0" role="img" data-row="row-3" aria-label="May: 7.2 litres per 100 kilometres"/>
+           <circle class="pt pt--1" id="pt-4" cx="360" cy="90" r="6" tabindex="0" role="img" data-row="row-4" aria-label="June: 6.8 litres per 100 kilometres"/>
+           <circle class="pt pt--1" id="pt-5" cx="460" cy="110" r="6" tabindex="0" role="img" data-row="row-5" aria-label="July: 7.1 litres per 100 kilometres"/>
+           <circle class="pt pt--1" id="pt-6" cx="560" cy="80" r="6" tabindex="0" role="img" data-row="row-6" aria-label="August: 6.7 litres per 100 kilometres"/>
+        </svg>
+        <figcaption class="legend">
+          <span class="legend__key"><span class="legend__swatch legend__swatch--1"></span><span class="legend__marker legend__marker--circle"></span>Economy</span>
+          <span class="legend__key"><span class="legend__swatch legend__swatch--2"></span><span class="legend__marker legend__marker--square"></span>Distance</span>
+          <span class="legend__key"><span class="legend__swatch legend__swatch--3"></span><span class="legend__marker legend__marker--triangle"></span>Spend</span>
+          <span class="legend__key"><span class="legend__swatch legend__swatch--4"></span><span class="legend__marker legend__marker--diamond"></span>Price</span>
+        </figcaption>
+      </figure>
+      <p class="visually-hidden" aria-live="polite" id="chart-live"></p>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Chart data table, horizontally scrollable when narrow">
+        <table class="table">
+          <caption>Per-fill economy — the chart's equivalent data (sample)</caption>
+          <thead><tr><th scope="col">Month</th><th scope="col" class="num">Economy</th>
+            <th scope="col" class="num">Distance</th><th scope="col" class="num">Volume</th></tr></thead>
+          <tbody>
+            <tr id="row-1" tabindex="0" data-point="pt-1"><td>Mar 2026</td><td class="num">7.4 L/100km</td><td class="num">1,842 km</td><td class="num">136.3 L</td></tr>
+            <tr id="row-2" tabindex="0" data-point="pt-2"><td>Apr 2026</td><td class="num">7.0 L/100km</td><td class="num">2,015 km</td><td class="num">141.1 L</td></tr>
+            <tr id="row-3" tabindex="0" data-point="pt-3"><td>May 2026</td><td class="num">7.2 L/100km</td><td class="num">1,730 km</td><td class="num">124.6 L</td></tr>
+            <tr id="row-4" tabindex="0" data-point="pt-4"><td>Jun 2026</td><td class="num">6.8 L/100km</td><td class="num">2,204 km</td><td class="num">149.9 L</td></tr>
+            <tr id="row-5" tabindex="0" data-point="pt-5"><td>Jul 2026</td><td class="num">7.1 L/100km</td><td class="num">1,988 km</td><td class="num">141.1 L</td></tr>
+            <tr id="row-6" tabindex="0" data-point="pt-6"><td>Aug 2026</td><td class="num">6.7 L/100km</td><td class="num">2,341 km</td><td class="num">156.8 L</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+        <!-- ============ TOAST ============ -->
+    <section class="panel spec" data-primitive="toast" data-state="default">
+      <div class="panel__head"><h2 class="h2">Toast</h2>
+        <p class="small">Polite live region; auto-dismiss pauses under hover or focus.</p></div>
+      <div class="cluster">
+        <button class="btn btn--secondary" type="button" data-toast="ok">Show success toast</button>
+        <button class="btn btn--secondary" type="button" data-toast="err">Show error toast</button>
+      </div>
+      <div class="toast toast--ok is-hover" data-state="hover">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5.5"/></svg>
+        <p class="small">Hover preview: saved</p>
+      </div>
+      <div class="toast toast--err is-focus" data-state="focus">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9"/></svg>
+        <p class="small">Focus preview: save failed</p>
+      </div>
+    </section>
+        <!-- ============ EMPTY / ERROR / LOADING ============ -->
+    <section class="panel spec" id="states" data-primitive="empty" data-state="default">
+      <div class="panel__head"><h2 class="h2">Empty, error, loading</h2></div>
+      <div class="grid">
+        <div class="state state-empty">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M3 21h14"/><path d="M15 9h2a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V9.8L19.5 7"/></svg>
+          <p class="h3">No fuel-ups yet</p>
+          <p class="small">Add your first fill-up at the pump; the first full one sets your baseline.</p>
+          <button class="btn btn--primary" type="button">Add first fuel-up</button>
+        </div>
+        <div class="state state-error" data-primitive="error" data-state="default">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9"/><line x1="12" y1="8" x2="12" y2="13"/><circle cx="12" cy="16.5" r="0.5" fill="currentColor"/></svg>
+          <p class="h3">History failed to load</p>
+          <p class="small">The request timed out. Your entries are safe; nothing was changed.</p>
+          <button class="btn btn--secondary" type="button">Retry</button>
+        </div>
+        <div class="panel" data-primitive="loading" data-state="default" aria-busy="true">
+          <span class="visually-hidden" role="status">Loading vehicle summary</span>
+          <p class="stat__label">Average economy</p>
+          <p class="skeleton skeleton--value" aria-hidden="true"></p>
+          <p class="skeleton skeleton--text" aria-hidden="true"></p>
+          <span class="btn btn--secondary is-loading" aria-hidden="true"><span class="spinner"></span>Loading</span>
+        </div>
+      </div>
+    </section>
+
+
+  </div>
+</main>
+
+<div class="toasts" role="region" aria-live="polite" aria-label="Notifications"></div>
+
+<footer class="shell__footer">
+  <div class="wrap">
+    <p class="caption">Fueltracker primitive showcase — development only. Tokens per DESIGN.md;
+      self-hosted Atkinson Hyperlegible and IBM Plex Mono (SIL OFL 1.1).</p>
+  </div>
+</footer>
+</body>
+</html>

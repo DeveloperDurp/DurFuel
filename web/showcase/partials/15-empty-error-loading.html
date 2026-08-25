@@ -1,0 +1,25 @@
+    <!-- ============ EMPTY / ERROR / LOADING ============ -->
+    <section class="panel spec" id="states" data-primitive="empty" data-state="default">
+      <div class="panel__head"><h2 class="h2">Empty, error, loading</h2></div>
+      <div class="grid">
+        <div class="state state-empty">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M3 21h14"/><path d="M15 9h2a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V9.8L19.5 7"/></svg>
+          <p class="h3">No fuel-ups yet</p>
+          <p class="small">Add your first fill-up at the pump; the first full one sets your baseline.</p>
+          <button class="btn btn--primary" type="button">Add first fuel-up</button>
+        </div>
+        <div class="state state-error" data-primitive="error" data-state="default">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9"/><line x1="12" y1="8" x2="12" y2="13"/><circle cx="12" cy="16.5" r="0.5" fill="currentColor"/></svg>
+          <p class="h3">History failed to load</p>
+          <p class="small">The request timed out. Your entries are safe; nothing was changed.</p>
+          <button class="btn btn--secondary" type="button">Retry</button>
+        </div>
+        <div class="panel" data-primitive="loading" data-state="default" aria-busy="true">
+          <span class="visually-hidden" role="status">Loading vehicle summary</span>
+          <p class="stat__label">Average economy</p>
+          <p class="skeleton skeleton--value" aria-hidden="true"></p>
+          <p class="skeleton skeleton--text" aria-hidden="true"></p>
+          <span class="btn btn--secondary is-loading" aria-hidden="true"><span class="spinner"></span>Loading</span>
+        </div>
+      </div>
+    </section>

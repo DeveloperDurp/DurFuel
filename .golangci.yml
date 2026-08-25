@@ -1,0 +1,126 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+  modules-download-mode: readonly
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - contextcheck
+    - copyloopvar
+    - dupl
+    - dupword
+    - errcheck
+    - errorlint
+    - exhaustive
+    - fatcontext
+    - funlen
+    - gocognit
+    - gocyclo
+    - gosec
+    - govet
+    - ineffassign
+    - intrange
+    - lll
+    - makezero
+    - misspell
+    - nestif
+    - nilerr
+    - nilnil
+    - perfsprint
+    - prealloc
+    - revive
+    - rowserrcheck
+    - sloglint
+    - sqlclosecheck
+    - staticcheck
+    - testifylint
+    - unconvert
+    - unparam
+    - unused
+    - usetesting
+    - whitespace
+  exclusions:
+    rules:
+      - path: _test\.go$
+        linters: [dupl, funlen, gosec, lll]
+      - path: \.pb\.go$
+        linters: [all]
+      - path: \.connect\.go$
+        linters: [all]
+      - path: ^.*sqlc/.*\.sql\.go$
+        linters: [all]
+  settings:
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+    errorlint:
+      errorf: true
+      asserts: true
+      comparison: true
+    exhaustive:
+      default-signifies-exhaustive: false
+      check: [switch, map]
+    funlen:
+      lines: 90
+      statements: 60
+      ignore-comments: true
+    gocognit:
+      min-complexity: 25
+    gocyclo:
+      min-complexity: 15
+    govet:
+      enable-all: true
+      settings:
+        shadow:
+          strict: true
+    lll:
+      line-length: 120
+      tab-width: 4
+    nestif:
+      min-complexity: 4
+    perfsprint:
+      bool-format: true
+      error-format: true
+      integer-format: true
+      string-format: true
+    revive:
+      severity: warning
+      rules:
+        - name: error-return
+        - name: error-naming
+        - name: errorf
+        - name: exported
+        - name: if-return
+        - name: indent-error-flow
+        - name: package-comments
+        - name: range-val-in-closure
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: unhandled-error
+          arguments: ["fmt.Print.*", "fmt.Fprint.*"]
+        - name: var-naming
+    sloglint:
+      attr-only: true
+      context: scope
+      key-naming-case: snake
+      no-global: all
+      no-mixed-args: true
+      no-raw-keys: true
+      static-msg: true
+    testifylint:
+      enable-all: true
+      disable: [require-error]
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+formatters:
+  enable: [gofumpt, goimports]
+  settings:
+    goimports:
+      local-prefixes: [gitlab.com/fueltracker/fueltracker]

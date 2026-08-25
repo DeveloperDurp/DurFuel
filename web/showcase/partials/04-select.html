@@ -1,0 +1,34 @@
+    <!-- ============ SELECT ============ -->
+    <section class="panel spec" data-primitive="select" data-state="default">
+      <div class="panel__head"><h2 class="h2">Select</h2></div>
+      <div class="spec-grid spec-grid--2">
+        <div class="field-block">
+          <label class="field-label" for="s-unit">Distance unit</label>
+          <div class="select-wrap"><select class="field select" id="s-unit">
+            <option>Kilometres (km)</option><option>Miles (mi)</option></select></div>
+        </div>
+        <div class="field-block">
+            <label class="field-label" for="s-hover">Volume unit (hover)</label>
+            <div class="select-wrap"><select class="field select is-hover" id="s-hover">
+              <option>Litres (L)</option><option>US gallons</option></select></div>
+          </div>
+          <div class="field-block">
+            <label class="field-label" for="s-focus">Fuel type (focus)</label>
+            <div class="select-wrap"><select class="field select is-focus" id="s-focus">
+            <option>Litres (L)</option><option>US gallons</option><option>Imperial gallons</option></select></div>
+        </div>
+        <div class="field-block">
+          <label class="field-label" for="s-dis">Currency (disabled)</label>
+          <div class="select-wrap"><select class="field select" id="s-dis" disabled>
+            <option>EUR</option></select></div>
+        </div>
+        <div class="field-block">
+          <label class="field-label" for="s-inv">Fill status (invalid)</label>
+          <div class="select-wrap"><select class="field select" id="s-inv" aria-invalid="true" aria-describedby="s-inv-err">
+            <option value="">Choose…</option><option>Full</option><option>Partial</option><option>Missed</option></select></div>
+          <p class="field-error" id="s-inv-err">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9"/><line x1="12" y1="8" x2="12" y2="13"/><circle cx="12" cy="16.5" r="0.5" fill="currentColor"/></svg>
+            Every fuel-up needs a fill status.</p>
+        </div>
+      </div>
+    </section>

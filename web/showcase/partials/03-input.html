@@ -1,0 +1,35 @@
+    <!-- ============ INPUT ============ -->
+    <section class="panel spec" data-primitive="input" data-state="default">
+      <div class="panel__head"><h2 class="h2">Input</h2>
+        <p class="small">Label above, helper optional, error below via aria-describedby.</p></div>
+      <div class="spec-grid spec-grid--2">
+        <div class="field-block">
+          <label class="field-label" for="f-odo">Odometer</label>
+          <input class="field num" id="f-odo" name="odo" inputmode="decimal" value="78 412.0" aria-describedby="f-odo-hint">
+          <p class="field-hint" id="f-odo-hint">Kilometres at the pump, exactly as shown on the dash.</p>
+        </div>
+        <div class="field-block">
+          <label class="field-label" for="f-vol">Volume (hover)</label>
+          <input class="field num is-hover" id="f-vol" inputmode="decimal" value="42.37">
+        </div>
+        <div class="field-block">
+          <label class="field-label" for="f-price">Total cost (focus)</label>
+          <input class="field num is-focus" id="f-price" inputmode="decimal" value="61.44">
+        </div>
+        <div class="field-block">
+          <label class="field-label" for="f-station">Station (disabled)</label>
+          <input class="field" id="f-station" value="Imported from CSV" disabled>
+        </div>
+        <div class="field-block">
+          <label class="field-label" for="f-date">Fill-up date (invalid)</label>
+          <input class="field" id="f-date" value="32/13/2026" aria-invalid="true" aria-describedby="f-date-err">
+          <p class="field-error" id="f-date-err">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9"/><line x1="12" y1="8" x2="12" y2="13"/><circle cx="12" cy="16.5" r="0.5" fill="currentColor"/></svg>
+            Enter a real calendar date, for example 2026-08-22.</p>
+        </div>
+        <div class="field-block">
+          <label class="field-label" for="f-long">Vehicle nickname (long content)</label>
+          <input class="field probe-long" id="f-long" value="Fleet Van — ロングネームテスト株式会社デリバリー7号機 (west depot)">
+        </div>
+      </div>
+    </section>

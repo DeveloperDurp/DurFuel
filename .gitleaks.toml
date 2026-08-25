@@ -1,0 +1,11 @@
+title = "Fueltracker reviewed secret-scan exceptions"
+
+[allowlist]
+description = "Generated evidence and deterministic idempotency test keys are not credentials."
+paths = [
+  '''^\.omo/evidence/''',
+]
+regexTarget = "match"
+regexes = [
+  '''Key:\s*"key-[0-9]+"''',
+]

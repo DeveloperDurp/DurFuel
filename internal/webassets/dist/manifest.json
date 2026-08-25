@@ -1,0 +1,56 @@
+{
+  "app": {
+    "file": "app-GYRZU7QA.js",
+    "sha256": "9046f46758bc9d50fe09e3e4109a2ce63cbad1fb2482e97684e73705dd9a704b",
+    "bytes": 343711,
+    "gzipBytes": 114334
+  },
+  "styles": {
+    "file": "styles-CQVZN5RW.css",
+    "sha256": "4802818d2e8b6c1dabddf9bb89d40034e591c3757e84edeae2f13d2c6b44aef8",
+    "bytes": 26542,
+    "gzipBytes": 5672
+  },
+  "htmx": {
+    "file": "app-GYRZU7QA.js",
+    "sha256": "9046f46758bc9d50fe09e3e4109a2ce63cbad1fb2482e97684e73705dd9a704b",
+    "bytes": 343711,
+    "gzipBytes": 114334
+  },
+  "alpine": {
+    "file": "app-GYRZU7QA.js",
+    "sha256": "9046f46758bc9d50fe09e3e4109a2ce63cbad1fb2482e97684e73705dd9a704b",
+    "bytes": 343711,
+    "gzipBytes": 114334
+  },
+  "chart": {
+    "file": "app-GYRZU7QA.js",
+    "sha256": "9046f46758bc9d50fe09e3e4109a2ce63cbad1fb2482e97684e73705dd9a704b",
+    "bytes": 343711,
+    "gzipBytes": 114334
+  },
+  "icons": {
+    "file": "app-GYRZU7QA.js",
+    "sha256": "9046f46758bc9d50fe09e3e4109a2ce63cbad1fb2482e97684e73705dd9a704b",
+    "bytes": 343711,
+    "gzipBytes": 114334
+  },
+  "fonts": {
+    "file": "styles-CQVZN5RW.css",
+    "sha256": "4802818d2e8b6c1dabddf9bb89d40034e591c3757e84edeae2f13d2c6b44aef8",
+    "bytes": 26542,
+    "gzipBytes": 5672
+  },
+  "showcase": {
+    "file": "showcase-89d8e445908d30a4.js",
+    "sha256": "89d8e445908d30a4b6fe512972d595fd9ef0bdb004e6b3a2b711df8b7bb7d2e6",
+    "bytes": 5057,
+    "gzipBytes": 1755
+  },
+  "index": {
+    "file": "index-e6d503ce51424bf4.html",
+    "sha256": "e6d503ce51424bf4c6954156fa0e48b4872e4614dedc56d3c0e4544da1421148",
+    "bytes": 35345,
+    "gzipBytes": 7399
+  }
+}

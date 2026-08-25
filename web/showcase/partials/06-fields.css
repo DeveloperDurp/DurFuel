@@ -1,0 +1,86 @@
+/* ---------- fields (input / select) ---------- */
+.field-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-inline-size: var(--field-max);
+}
+.field-label {
+  font-weight: 700;
+  font-size: var(--text-sm);
+  color: var(--ink);
+}
+.field-hint {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+.field-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--red-700);
+}
+.field {
+  inline-size: 100%;
+  min-block-size: var(--target-min);
+  padding: var(--space-2) var(--space-3);
+  background: var(--panel);
+  border: var(--stroke-thin) solid var(--border-strong);
+  border-radius: var(--radius-md);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  color: var(--ink);
+  transition:
+    border-color var(--dur-micro) var(--ease-standard),
+    background-color var(--dur-micro) var(--ease-standard);
+}
+.field::placeholder {
+  color: var(--ink-3);
+}
+.field:hover,
+.field.is-hover {
+  border-color: var(--ink-3);
+}
+.field:focus-visible,
+.field.is-focus {
+  outline: var(--focus-ring-w) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+  border-color: var(--green-700);
+}
+.field[disabled],
+.field.is-disabled {
+  background: var(--slate-50);
+  color: var(--slate-500);
+  border-color: var(--border);
+  cursor: not-allowed;
+}
+.field[aria-invalid="true"],
+.field.is-invalid {
+  border-color: var(--red-700);
+  background: var(--red-50);
+}
+.field.num {
+  text-align: end;
+}
+
+.select-wrap {
+  position: relative;
+  max-inline-size: var(--field-max);
+}
+.select-wrap::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: var(--space-3);
+  inset-block-start: 50%;
+  inline-size: 0.6em;
+  block-size: 0.6em;
+  background: var(--ink-2);
+  clip-path: polygon(0 20%, 50% 80%, 100% 20%, 85% 0, 50% 45%, 15% 0);
+  transform: translateY(-60%);
+  pointer-events: none;
+}
+.select {
+  appearance: none;
+  padding-inline-end: var(--space-8);
+}

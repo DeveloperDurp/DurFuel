@@ -1,0 +1,10 @@
+package: gen
+generate:
+  models: true
+  chi-server: true
+  strict-server: true
+  client: true
+output-options:
+  skip-fmt: false
+  skip-prune: true
+output: api.gen.go

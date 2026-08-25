@@ -1,0 +1,31 @@
+{
+  "name": "fueltracker",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Private, unlicensed fuel tracker tooling.",
+  "packageManager": "bun@1.4.0",
+  "scripts": {
+    "assets": "node web/src/build-assets.mjs",
+    "build": "bun run assets",
+    "e2e": "node tests/e2e/run-task25.mjs",
+    "lint": "bunx --no-install biome check . && bunx --no-install tsc --noEmit",
+    "test": "node tests/e2e/run-task25.mjs"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.11.1",
+    "@biomejs/biome": "2.3.11",
+    "@playwright/test": "1.58.2",
+    "bun-types": "1.3.10",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "@alpinejs/csp": "3.16.2",
+    "@fontsource/atkinson-hyperlegible": "5.3.0",
+    "@fontsource/ibm-plex-mono": "5.3.0",
+    "alpinejs": "3.16.2",
+    "chart.js": "4.5.1",
+    "htmx.org": "2.0.10",
+    "lucide": "1.33.0"
+  }
+}

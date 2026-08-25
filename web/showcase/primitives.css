@@ -1,0 +1,16 @@
+@import "./partials/01-base.css";
+@import "./partials/02-layout.css";
+@import "./partials/03-panel.css";
+@import "./partials/04-button.css";
+@import "./partials/05-link.css";
+@import "./partials/06-fields.css";
+@import "./partials/07-checkbox.css";
+@import "./partials/08-badge-alert.css";
+@import "./partials/09-table.css";
+@import "./partials/10-dialog.css";
+@import "./partials/11-tabs.css";
+@import "./partials/12-pagination.css";
+@import "./partials/13-chart.css";
+@import "./partials/14-toast-state.css";
+@import "./partials/15-showcase-responsive.css";
+@import "./partials/16-reduced-motion.css";

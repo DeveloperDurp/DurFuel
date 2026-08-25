@@ -1,0 +1,19 @@
+    <!-- ============ TABS ============ -->
+    <section class="panel spec" data-primitive="tabs" data-state="default">
+      <div class="panel__head"><h2 class="h2">Tabs</h2>
+        <p class="small">Roving tabindex; ArrowLeft/Right move, Home/End jump.</p></div>
+      <div class="tabs">
+        <div class="tabs__list" role="tablist" aria-label="Vehicle views">
+          <button class="tab" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" type="button">Overview</button>
+          <button class="tab is-hover" role="tab" id="tab-history" aria-controls="panel-history" aria-selected="false" tabindex="-1" type="button">History</button>
+          <button class="tab is-focus" role="tab" id="tab-settings" aria-controls="panel-settings" aria-selected="false" tabindex="-1" type="button">Settings</button>
+          <button class="tab" role="tab" id="tab-archived" aria-selected="false" tabindex="-1" type="button" disabled>Archived</button>
+        </div>
+        <div class="tab__panel" role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">
+          <p class="small">Summary statistics, current economy, and the latest fill-up.</p></div>
+        <div class="tab__panel" role="tabpanel" id="panel-history" aria-labelledby="tab-history" hidden>
+          <p class="small">Cursor-paginated fuel log with filters.</p></div>
+        <div class="tab__panel" role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" hidden>
+          <p class="small">Units, currency, tracking mode, retirement.</p></div>
+      </div>
+    </section>

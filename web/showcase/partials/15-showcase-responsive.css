@@ -1,0 +1,101 @@
+/* ---------- showcase specimen chrome ---------- */
+.spec-grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: 1fr;
+}
+.spec-label {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  font-weight: 500;
+}
+.demo-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+/* ---------- responsive ---------- */
+@media (min-width: 768px) {
+  .wrap {
+    padding-inline: var(--space-6);
+  }
+  .spec-grid--2 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .toasts {
+    inset-inline: auto var(--space-6);
+    max-inline-size: var(--toast-max);
+  }
+  .dialog {
+    inline-size: auto;
+    min-inline-size: var(--dialog-max);
+  }
+}
+
+@media (min-width: 1280px) {
+  .wrap {
+    padding-inline: var(--space-8);
+  }
+  .shell__main {
+    padding-block-start: var(--space-12);
+  }
+}
+
+/* ---------- forced colors ---------- */
+@media (forced-colors: active) {
+  .link,
+  :link {
+    color: LinkText;
+  }
+  :focus-visible {
+    outline-color: Highlight;
+  }
+  .btn--primary,
+  .btn--secondary,
+  .btn--ghost,
+  .btn--destructive {
+    forced-color-adjust: auto;
+  }
+  .badge,
+  .alert,
+  .toast,
+  .panel,
+  .dialog {
+    border: var(--stroke-thin) solid CanvasText;
+  }
+  .chart__axis,
+  .chart__grid {
+    stroke: CanvasText;
+  }
+  .series,
+  .pt {
+    stroke: CanvasText;
+  }
+  .pt {
+    fill: Canvas;
+  }
+  .pt.is-linked,
+  .pt:hover,
+  .pt:focus-visible {
+    fill: Highlight;
+  }
+  .table tbody tr.is-linked {
+    outline: var(--tab-indicator-w) solid Highlight;
+  }
+  .legend__swatch {
+    border-color: CanvasText;
+  }
+  .legend__marker {
+    background: CanvasText;
+  }
+  .legend__marker--triangle {
+    border-block-end-color: CanvasText;
+  }
+  .skeleton {
+    background: Canvas;
+    border: var(--stroke-thin) solid CanvasText;
+    animation: none;
+  }
+}

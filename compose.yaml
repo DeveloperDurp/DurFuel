@@ -1,0 +1,68 @@
+name: fueltracker
+
+services:
+  postgres:
+    image: postgres:18.0-alpine
+    environment:
+      POSTGRES_DB: fueltracker
+      POSTGRES_USER: fueltracker
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fueltracker -d fueltracker"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  mailpit:
+    image: axllent/mailpit:v1.27.8
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8025/api/v1/info"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  migrate:
+    image: ${FUELTRACKER_IMAGE:-fueltracker:local}
+    command: ["migrate"]
+    environment:
+      DATABASE_URL: postgres://fueltracker:${POSTGRES_PASSWORD}@postgres:5432/fueltracker?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    image: ${FUELTRACKER_IMAGE:-fueltracker:local}
+    command: ["serve"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8080
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATABASE_URL: postgres://fueltracker:${POSTGRES_PASSWORD}@postgres:5432/fueltracker?sslmode=disable
+      APP_BASE_URL: ${APP_BASE_URL:-http://127.0.0.1:8080}
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET is required}
+      CSRF_SECRET: ${CSRF_SECRET:?CSRF_SECRET is required}
+      SMTP_URL: smtp://mailpit:1025
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-fueltracker}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    ports:
+      - "${FUELTRACKER_PORT:-8080}:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health/ready"]
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 12
+
+volumes:
+  postgres-data:

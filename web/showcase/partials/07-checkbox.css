@@ -1,0 +1,73 @@
+/* ---------- checkbox ---------- */
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: var(--target-min);
+  cursor: pointer;
+  inline-size: fit-content;
+}
+.check input {
+  position: absolute;
+  opacity: 0;
+  inline-size: var(--check-box);
+  block-size: var(--check-box);
+  margin: 0;
+}
+.check__box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--check-box);
+  block-size: var(--check-box);
+  background: var(--panel);
+  border: var(--stroke-thin) solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--on-action);
+  transition:
+    background-color var(--dur-micro) var(--ease-standard),
+    border-color var(--dur-micro) var(--ease-standard);
+}
+.check__box .icon {
+  visibility: hidden;
+}
+.check:hover .check__box,
+.check.is-hover .check__box {
+  border-color: var(--ink-3);
+}
+.check input:focus-visible + .check__box,
+.check.is-focus .check__box {
+  outline: var(--focus-ring-w) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+.check input:checked + .check__box,
+.check.is-checked .check__box {
+  background: var(--green-800);
+  border-color: var(--green-800);
+}
+.check input:checked + .check__box .icon,
+.check.is-checked .check__box .icon {
+  visibility: visible;
+}
+.check input[disabled] ~ .check__label,
+.check.is-disabled .check__label {
+  color: var(--slate-500);
+}
+.check input[disabled] + .check__box,
+.check.is-disabled .check__box {
+  background: var(--slate-50);
+  border-color: var(--border);
+  cursor: not-allowed;
+}
+.check input[disabled] ~ *,
+.check.is-disabled {
+  cursor: not-allowed;
+}
+.check input[disabled]:checked + .check__box {
+  background: var(--slate-500);
+  border-color: var(--slate-500);
+}
+.check.is-invalid .check__box {
+  border-color: var(--red-700);
+  background: var(--red-50);
+}

@@ -1,0 +1,29 @@
+/* ---------- link ---------- */
+.link {
+  color: var(--green-800);
+  text-decoration-line: underline;
+  text-underline-offset: 0.15em;
+  text-decoration-thickness: var(--stroke-thin);
+  border-radius: var(--radius-sm);
+  transition: color var(--dur-micro) var(--ease-standard);
+}
+.link:hover,
+.link.is-hover {
+  color: var(--green-900);
+  text-decoration-thickness: var(--tab-indicator-w);
+}
+.link:active,
+.link.is-active {
+  color: var(--ink);
+}
+.link:focus-visible,
+.link.is-focus {
+  outline: var(--focus-ring-w) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+.link[aria-disabled="true"],
+.link.is-disabled {
+  color: var(--slate-500);
+  text-decoration-style: dotted;
+  cursor: not-allowed;
+}

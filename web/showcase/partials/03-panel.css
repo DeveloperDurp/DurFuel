@@ -1,0 +1,34 @@
+/* ---------- panel / card ---------- */
+.panel {
+  background: var(--panel);
+  border: var(--stroke-thin) solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1);
+  padding: var(--space-6);
+}
+.panel--raised {
+  box-shadow: var(--shadow-2);
+}
+.panel--selected {
+  border-color: var(--green-800);
+}
+.panel__head {
+  margin-block-end: var(--space-4);
+}
+.panel__foot {
+  margin-block-start: var(--space-4);
+  padding-block-start: var(--space-4);
+  border-block-start: var(--stroke-thin) solid var(--border);
+}
+
+.stat__label {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+.stat__value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xl);
+  font-weight: 500;
+  line-height: var(--leading-h2);
+}

@@ -1,0 +1,17 @@
+    <!-- ============ TOAST ============ -->
+    <section class="panel spec" data-primitive="toast" data-state="default">
+      <div class="panel__head"><h2 class="h2">Toast</h2>
+        <p class="small">Polite live region; auto-dismiss pauses under hover or focus.</p></div>
+      <div class="cluster">
+        <button class="btn btn--secondary" type="button" data-toast="ok">Show success toast</button>
+        <button class="btn btn--secondary" type="button" data-toast="err">Show error toast</button>
+      </div>
+      <div class="toast toast--ok is-hover" data-state="hover">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5.5"/></svg>
+        <p class="small">Hover preview: saved</p>
+      </div>
+      <div class="toast toast--err is-focus" data-state="focus">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9"/></svg>
+        <p class="small">Focus preview: save failed</p>
+      </div>
+    </section>

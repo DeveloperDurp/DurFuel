@@ -1,0 +1,95 @@
+package v1
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/go-chi/chi/v5"
+
+	"gitlab.com/fueltracker/fueltracker/internal/api/gen"
+	"gitlab.com/fueltracker/fueltracker/internal/security"
+)
+
+// Options configures the generated API transport boundary.
+type Options struct {
+	PAT            *security.PATService
+	Idempotency    *security.IdempotencyService
+	Document       *openapi3.T
+	RateLimiter    *security.RateLimiter
+	Logger         *slog.Logger
+	MaxBodyBytes   int64
+	RequestTimeout time.Duration
+}
+
+// Handler mounts the generated strict chi API with transport middleware.
+func Handler(server gen.StrictServerInterface, options Options) (http.Handler, error) {
+	if options.PAT == nil {
+		return nil, errors.New("API PAT service is required")
+	}
+	strict := gen.NewStrictHandlerWithOptions(server, nil, gen.StrictHTTPServerOptions{
+		RequestErrorHandlerFunc:  WriteProblem,
+		ResponseErrorHandlerFunc: WriteProblem,
+	})
+	router := chi.NewRouter()
+	middlewares := make([]gen.MiddlewareFunc, 0, 2)
+	if options.RateLimiter != nil {
+		middlewares = append(middlewares, rateLimitMiddleware(options.RateLimiter))
+	}
+	if options.Idempotency != nil {
+		middlewares = append(middlewares, idempotencyMiddleware(options.Idempotency))
+	}
+	middlewares = append(middlewares, PAT(*options.PAT))
+	generated := gen.HandlerWithOptions(strict, gen.ChiServerOptions{
+		BaseRouter: router, Middlewares: middlewares, ErrorHandlerFunc: WriteProblem,
+	})
+	handler := generated
+	if options.Document != nil {
+		validated, err := OpenAPIValidation(options.Document, handler)
+		if err != nil {
+			return nil, err
+		}
+		handler = validated
+	}
+	handler = JSONContentType(handler)
+	if options.MaxBodyBytes > 0 {
+		handler = http.MaxBytesHandler(handler, options.MaxBodyBytes)
+	}
+	if options.RequestTimeout > 0 {
+		handler = Timeout(options.RequestTimeout, handler)
+	}
+	if options.Logger != nil {
+		handler = RedactedLogger(options.Logger, handler)
+	}
+	return RequestContext(Recovery(handler)), nil
+}
+
+// RateLimit applies the authenticated principal's RFC 9331 quota.
+func RateLimit(limiter *security.RateLimiter, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		principal, err := PrincipalFromContext(request.Context())
+		if err != nil {
+			WriteProblem(writer, request, err)
+			return
+		}
+		result := limiter.Allow(request.Context(), "api:"+string(principal.UserID))
+		for key, values := range result.Headers {
+			for _, value := range values {
+				writer.Header().Add(key, value)
+			}
+		}
+		if !result.Allowed {
+			WriteProblem(writer, request, errRateLimited)
+			return
+		}
+		next.ServeHTTP(writer, request)
+	})
+}
+
+func rateLimitMiddleware(limiter *security.RateLimiter) gen.MiddlewareFunc {
+	return func(next http.Handler) http.Handler { return RateLimit(limiter, next) }
+}
+
+var errRateLimited = &problemStatusError{status: http.StatusTooManyRequests, title: "Too many requests"}

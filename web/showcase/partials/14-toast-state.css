@@ -1,0 +1,110 @@
+/* ---------- toast ---------- */
+.toasts {
+  position: fixed;
+  inset-inline: var(--space-4);
+  inset-block-end: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  z-index: 90;
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--panel-raised);
+  border: var(--stroke-thin) solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-3);
+  animation: ft-toast-in var(--dur-standard) var(--ease-emphasis);
+}
+@keyframes ft-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--toast-lift));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.toast.is-leaving {
+  opacity: 0;
+  transition: opacity var(--dur-micro) var(--ease-standard);
+}
+.toast.is-hover {
+  border-color: var(--green-700);
+}
+.toast.is-focus {
+  outline: var(--focus-ring-w) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+.toast--ok {
+  border-inline-start: var(--row-rule-w) solid var(--green-700);
+}
+.toast--err {
+  border-inline-start: var(--row-rule-w) solid var(--red-700);
+}
+.toast--ok .icon {
+  color: var(--green-700);
+}
+.toast--err .icon {
+  color: var(--red-700);
+}
+.toast__close {
+  margin-inline-start: auto;
+}
+
+/* ---------- empty / error / loading ---------- */
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--space-3);
+  padding: var(--space-12) var(--space-6);
+  border-radius: var(--radius-lg);
+}
+.state .icon {
+  inline-size: 2em;
+  block-size: 2em;
+}
+.state-empty {
+  background: var(--slate-50);
+  border: var(--stroke-thin) dashed var(--border-strong);
+}
+.state-empty .icon {
+  color: var(--slate-500);
+}
+.state-error {
+  background: var(--red-50);
+  border: var(--stroke-thin) solid var(--red-600);
+}
+.state-error .icon {
+  color: var(--red-700);
+}
+
+.skeleton {
+  border-radius: var(--radius-sm);
+  background: var(--slate-200);
+  animation: ft-pulse var(--dur-emphasis) var(--ease-standard) infinite alternate;
+}
+@keyframes ft-pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.45;
+  }
+}
+.skeleton--text {
+  block-size: 1em;
+  inline-size: 100%;
+}
+.skeleton--value {
+  block-size: var(--text-2xl);
+  inline-size: 60%;
+}

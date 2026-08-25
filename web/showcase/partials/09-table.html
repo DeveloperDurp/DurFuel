@@ -1,0 +1,43 @@
+    <!-- ============ TABLE ============ -->
+    <section class="panel spec" id="data" data-primitive="table" data-state="default">
+      <div class="panel__head"><h2 class="h2">Table</h2>
+        <p class="small">Tabular mono numerals; status via badges; amber row = incomplete chain.</p></div>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Fuel log, horizontally scrollable when narrow">
+        <table class="table">
+          <caption>Fuel log — Sprinter 316 CDI (sample data)</caption>
+          <thead>
+            <tr><th scope="col">Date</th><th scope="col">Station</th>
+              <th scope="col" class="num">Odometer</th><th scope="col" class="num">Volume</th>
+              <th scope="col" class="num">Total</th><th scope="col" class="num">Economy</th>
+              <th scope="col">Status</th></tr>
+          </thead>
+          <tbody>
+            <tr class="is-hover" data-state="hover"><td class="num">2026-08-20</td><td>Aral Königsallee</td>
+              <td class="num">78,412 km</td><td class="num">42.37 L</td>
+              <td class="num">€61.44</td><td class="num">7.1 L/100km</td>
+              <td><span class="badge badge--ok"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>Full</span></td></tr>
+            <tr class="is-warn"><td class="num">2026-08-12</td><td>TOTAL Relais Est</td>
+              <td class="num">77,861 km</td><td class="num">18.00 L</td>
+              <td class="num">€26.10</td><td class="num">— gap</td>
+              <td><span class="badge badge--warn"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3 L22 20 H2 Z"/></svg>Partial</span></td></tr>
+            <tr><td class="num">2026-08-02</td><td>東京・丸の内ステーション</td>
+              <td class="num">77,310 km</td><td class="num">45.10 L</td>
+              <td class="num">¥7,874</td><td class="num">7.4 L/100km</td>
+              <td><span class="badge badge--ok"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>Full</span></td></tr>
+            <tr class="is-selected is-focus" data-state="active"><td class="num">2026-07-25</td><td>上海市静安区加油站（常德路）</td>
+              <td class="num">76,702 km</td><td class="num">44.80 L</td>
+              <td class="num">¥356.76</td><td class="num">7.2 L/100km</td>
+              <td><span class="badge badge--ok"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>Full</span></td></tr>
+            <tr><td class="num">2026-07-18</td>
+              <td class="probe-unbroken">FUELTRACKER-EXPORT-2026-08-22T16-00-00Z-vehicle-018f3c2a9b4e7d1f8a2c4e6b8d0f2a4c</td>
+              <td class="num">76,088 km</td><td class="num">43.95 L</td>
+              <td class="num">€63.19</td><td class="num">7.0 L/100km</td>
+              <td><span class="badge badge--ok"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>Full</span></td></tr>
+            <tr><td class="num">2026-07-11</td><td>Mobil Ring Road West</td>
+              <td class="num">75,472 km</td><td class="num">0.00 L</td>
+              <td class="num">€0.00</td><td class="num">— reset</td>
+              <td><span class="badge badge--err"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9"/></svg>Missed</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>

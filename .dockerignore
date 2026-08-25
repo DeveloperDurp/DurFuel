@@ -1,0 +1,12 @@
+.git
+.omo
+node_modules
+test-results
+.playwright-mcp
+*.log
+.env
+.env.*
+!/.env.example
+fueltracker
+Dockerfile*
+compose*.override.yaml

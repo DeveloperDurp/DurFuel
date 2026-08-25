@@ -1,0 +1,21 @@
+    <!-- ============ DIALOG ============ -->
+    <section class="panel spec" id="overlays" data-primitive="dialog" data-state="default">
+      <div class="panel__head"><h2 class="h2">Dialog</h2>
+        <p class="small">Native modal: trapped focus, Esc closes, focus returns to the opener.</p></div>
+      <button class="btn btn--secondary" type="button" data-dialog-open="delete-dialog">Open delete confirmation</button>
+      <dialog class="dialog" id="delete-dialog" aria-labelledby="delete-dialog-title">
+        <div class="dialog__head">
+          <h3 class="h3" id="delete-dialog-title">Delete this fuel-up?</h3>
+          <button class="btn btn--ghost dialog__close" type="button" data-dialog-close aria-label="Close dialog">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </div>
+        <p class="small">Deleting the 2026-08-12 partial fill-up removes it from the chain.
+          Economy for the surrounding interval becomes a gap until the next full fill-up.
+          This recomputes immediately.</p>
+        <div class="dialog__foot">
+          <button class="btn btn--secondary" type="button" data-dialog-close>Cancel</button>
+          <button class="btn btn--destructive" type="button" data-dialog-close>Delete entry</button>
+        </div>
+      </dialog>
+    </section>

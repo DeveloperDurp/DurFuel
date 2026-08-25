@@ -1,0 +1,286 @@
+openapi: 3.1.0
+info:
+  title: Fueltracker API
+  version: 1.0.0
+  description: Normative HTTP contract for liquid-fuel tracking.
+servers:
+  - url: https://api.example.com
+security:
+  - bearerPAT:
+      - vehicles:read
+      - vehicles:write
+      - fuel_entries:read
+      - fuel_entries:write
+      - stats:read
+      - exports:read
+tags:
+  - name: profile
+  - name: vehicles
+  - name: fuel-entries
+  - name: statistics
+  - name: exports
+paths:
+  /api/v1/me:
+    get:
+      tags: [profile]
+      operationId: getMe
+      security: [{ bearerPAT: [vehicles:read] }]
+      responses:
+        '200': { $ref: '#/components/responses/Me' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/tokens:
+    post:
+      tags: [profile]
+      operationId: createToken
+      security: [{ bearerPAT: [vehicles:write] }]
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateTokenRequest' }
+            examples:
+              default: { value: { name: mobile, scopes: [vehicles:read, fuel_entries:read] } }
+      responses:
+        '201': { $ref: '#/components/responses/Token' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/vehicles:
+    get:
+      tags: [vehicles]
+      operationId: listVehicles
+      security: [{ bearerPAT: [vehicles:read] }]
+      parameters: [{ $ref: '#/components/parameters/Cursor' }, { $ref: '#/components/parameters/Limit' }]
+      responses:
+        '200': { $ref: '#/components/responses/VehiclePage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      tags: [vehicles]
+      operationId: createVehicle
+      security: [{ bearerPAT: [vehicles:write] }]
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateVehicleRequest' }
+            examples: { default: { value: { name: Work truck, fuel_unit: gallon_us, currency: USD } } }
+      responses:
+        '201': { $ref: '#/components/responses/Vehicle' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/vehicles/{id}:
+    parameters: [{ $ref: '#/components/parameters/VehicleID' }]
+    get:
+      tags: [vehicles]
+      operationId: getVehicle
+      security: [{ bearerPAT: [vehicles:read] }]
+      responses:
+        '200': { $ref: '#/components/responses/Vehicle' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    patch:
+      tags: [vehicles]
+      operationId: updateVehicle
+      security: [{ bearerPAT: [vehicles:write] }]
+      parameters: [{ $ref: '#/components/parameters/IfMatch' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateVehicleRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/Vehicle' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/vehicles/{id}/fuel-entries:
+    parameters: [{ $ref: '#/components/parameters/VehicleID' }]
+    get:
+      tags: [fuel-entries]
+      operationId: listVehicleFuelEntries
+      security: [{ bearerPAT: [fuel_entries:read] }]
+      parameters: [{ $ref: '#/components/parameters/Cursor' }, { $ref: '#/components/parameters/Limit' }]
+      responses:
+        '200': { $ref: '#/components/responses/FuelEntryPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      tags: [fuel-entries]
+      operationId: createVehicleFuelEntry
+      security: [{ bearerPAT: [fuel_entries:write] }]
+      parameters: [{ $ref: '#/components/parameters/VehicleID' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateFuelEntryRequest' }
+            examples: { default: { value: { occurred_on: '2026-08-23', quantity: '12.5000', unit: gallon_us, total: '42.50', currency: USD } } }
+      responses:
+        '201': { $ref: '#/components/responses/FuelEntry' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/fuel-entries/{id}:
+    parameters: [{ $ref: '#/components/parameters/FuelEntryID' }]
+    get:
+      tags: [fuel-entries]
+      operationId: getFuelEntry
+      security: [{ bearerPAT: [fuel_entries:read] }]
+      responses:
+        '200': { $ref: '#/components/responses/FuelEntry' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    patch:
+      tags: [fuel-entries]
+      operationId: updateFuelEntry
+      security: [{ bearerPAT: [fuel_entries:write] }]
+      parameters: [{ $ref: '#/components/parameters/IfMatch' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateFuelEntryRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/FuelEntry' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      tags: [fuel-entries]
+      operationId: deleteFuelEntry
+      security: [{ bearerPAT: [fuel_entries:write] }]
+      parameters: [{ $ref: '#/components/parameters/IfMatch' }]
+      responses:
+        '204': { description: Fuel entry deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/statistics:
+    get:
+      tags: [statistics]
+      operationId: getStatistics
+      security: [{ bearerPAT: [stats:read] }]
+      parameters: [{ $ref: '#/components/parameters/FromDate' }, { $ref: '#/components/parameters/ToDate' }]
+      responses:
+        '200': { $ref: '#/components/responses/Statistics' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/statistics/chart-series:
+    get:
+      tags: [statistics]
+      operationId: getStatisticsChartSeries
+      security: [{ bearerPAT: [stats:read] }]
+      parameters: [{ $ref: '#/components/parameters/FromDate' }, { $ref: '#/components/parameters/ToDate' }]
+      responses:
+        '200': { $ref: '#/components/responses/ChartSeries' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/exports/fuel-entries.csv:
+    get:
+      tags: [exports]
+      operationId: exportFuelEntriesCSV
+      security: [{ bearerPAT: [exports:read] }]
+      parameters: [{ $ref: '#/components/parameters/FromDate' }, { $ref: '#/components/parameters/ToDate' }]
+      responses:
+        '200':
+          description: CSV export.
+          headers:
+            Content-Disposition: { schema: { type: string } }
+          content:
+            text/csv: {}
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+components:
+  securitySchemes:
+    bearerPAT:
+      type: http
+      scheme: bearer
+      bearerFormat: PAT
+      description: Personal access token. Scope enforcement is explicit per operation.
+  parameters:
+    VehicleID: { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/OpaqueID' }, example: veh_01J8Y3V6S1W2 }
+    FuelEntryID: { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/OpaqueID' }, example: fe_01J8Y3V6S1W2 }
+    Cursor: { name: cursor, in: query, required: false, schema: { type: string, minLength: 1 }, description: Opaque continuation cursor. }
+    Limit: { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+    FromDate: { name: from, in: query, required: false, schema: { $ref: '#/components/schemas/LocalDate' }, description: Inclusive local calendar date. }
+    ToDate: { name: to, in: query, required: false, schema: { $ref: '#/components/schemas/LocalDate' }, description: Inclusive local calendar date. }
+    IdempotencyKey: { name: 'Idempotency-Key', in: header, required: true, schema: { type: string, minLength: 1, maxLength: 255 }, description: Draft application idempotency key; this contract does not claim RFC standardization. }
+    IfMatch: { name: 'If-Match', in: header, required: true, schema: { type: string, minLength: 1 }, description: Strong ETag required for optimistic concurrency. }
+  responses:
+    Problem:
+      description: RFC 9457 problem detail.
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' }, examples: { invalid: { value: { type: 'https://api.example.com/problems/validation', title: Validation failed, status: 400, detail: Request contains invalid fields., instance: /api/v1/vehicles, errors: [{ pointer: /name, detail: Must not be empty. }] } } } } }
+    UnprocessableEntity: { description: Semantic validation or security problem., content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+    RequestTimeout: { description: Request processing timed out., content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+    GatewayTimeout: { description: Upstream processing timed out., content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+    Unauthorized: { description: Missing or invalid bearer PAT., content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+    NotFound: { description: Resource not found., content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+    Conflict: { description: State conflict., content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+    PreconditionFailed: { description: If-Match did not match the current ETag., headers: { ETag: { $ref: '#/components/headers/ETag' } }, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+    RateLimited:
+      description: Too many requests.
+      headers:
+        RateLimit-Limit: { schema: { type: integer }, description: Request quota. }
+        RateLimit-Remaining: { schema: { type: integer }, description: Remaining quota. }
+        RateLimit-Reset: { schema: { type: integer }, description: Unix seconds until reset. }
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' }, examples: { limited: { value: { type: 'https://api.example.com/problems/rate-limit', title: Too many requests, status: 429, detail: Retry after the reset time. } } } } }
+    Me: { description: Current user., content: { application/json: { schema: { $ref: '#/components/schemas/Me' } } } }
+    Token: { description: Created token. No secret is returned again., content: { application/json: { schema: { $ref: '#/components/schemas/Token' } } } }
+    Vehicle: { description: Vehicle resource., headers: { ETag: { $ref: '#/components/headers/ETag' }, Location: { $ref: '#/components/headers/Location' } }, content: { application/json: { schema: { $ref: '#/components/schemas/Vehicle' }, examples: { default: { value: { id: veh_01J8Y3V6S1W2, name: Work truck, fuel_unit: gallon_us, currency: USD, status: active, created_at: '2026-08-23T10:00:00Z', updated_at: '2026-08-23T10:00:00Z' } } } } } }
+    VehiclePage: { description: Vehicle page., content: { application/json: { schema: { $ref: '#/components/schemas/VehiclePage' } } } }
+    FuelEntry: { description: Fuel entry resource., headers: { ETag: { $ref: '#/components/headers/ETag' }, Location: { $ref: '#/components/headers/Location' } }, content: { application/json: { schema: { $ref: '#/components/schemas/FuelEntry' } } } }
+    FuelEntryPage: { description: Fuel entry page., content: { application/json: { schema: { $ref: '#/components/schemas/FuelEntryPage' } } } }
+    Statistics: { description: Aggregate statistics., content: { application/json: { schema: { $ref: '#/components/schemas/Statistics' } } } }
+    ChartSeries: { description: Time series data., content: { application/json: { schema: { $ref: '#/components/schemas/ChartSeries' } } } }
+  headers:
+    ETag: { schema: { type: string, minLength: 1 }, description: Strong entity tag for conditional writes. }
+    Location: { schema: { type: string, format: uri-reference }, description: Canonical resource URL. }
+  schemas:
+    OpaqueID: { type: string, pattern: '^[A-Za-z0-9_-]{8,128}$', description: Opaque identifier; clients must not infer structure. }
+    LocalDate: { type: string, format: date, pattern: '^\d{4}-\d{2}-\d{2}$', description: ISO 8601 calendar date with no timezone. }
+    DateTime: { type: string, format: date-time, description: RFC 3339 timestamp with explicit offset or Z. }
+    Decimal: { type: string, maxLength: 18, pattern: '^(0|[1-9][0-9]{0,12})(\.[0-9]{1,4})?$', description: 'Non-negative decimal string, scale 4, never JSON number.' }
+    FuelUnit: { type: string, enum: [gallon_us, liter], description: Explicit volume unit; gallon means US liquid gallon only. }
+    Currency: { type: string, enum: [USD, EUR, GBP, CAD, AUD], description: ISO 4217 currency code. }
+    VehicleStatus: { type: string, enum: [active, archived] }
+    FuelEntryStatus: { type: string, enum: [posted, voided] }
+    Me: { type: object, required: [id, email], additionalProperties: false, properties: { id: { $ref: '#/components/schemas/OpaqueID' }, email: { type: string, format: email } } }
+    Token: { type: object, required: [id, name, scopes, created_at], additionalProperties: false, properties: { id: { $ref: '#/components/schemas/OpaqueID' }, name: { type: string, minLength: 1, maxLength: 100 }, scopes: { type: array, items: { type: string, enum: [vehicles:read, vehicles:write, fuel_entries:read, fuel_entries:write, stats:read, exports:read] } }, created_at: { $ref: '#/components/schemas/DateTime' } } }
+    CreateTokenRequest: { type: object, required: [name, scopes], additionalProperties: false, properties: { name: { type: string, minLength: 1, maxLength: 100 }, scopes: { type: array, minItems: 1, uniqueItems: true, items: { type: string, enum: [vehicles:read, vehicles:write, fuel_entries:read, fuel_entries:write, stats:read, exports:read] } } } }
+    Vehicle: { type: object, required: [id, name, fuel_unit, currency, status, created_at, updated_at], additionalProperties: false, properties: { id: { $ref: '#/components/schemas/OpaqueID' }, name: { type: string, minLength: 1, maxLength: 100 }, fuel_unit: { $ref: '#/components/schemas/FuelUnit' }, currency: { $ref: '#/components/schemas/Currency' }, status: { $ref: '#/components/schemas/VehicleStatus' }, created_at: { $ref: '#/components/schemas/DateTime' }, updated_at: { $ref: '#/components/schemas/DateTime' } } }
+    CreateVehicleRequest: { type: object, required: [name, fuel_unit, currency], additionalProperties: false, properties: { name: { type: string, minLength: 1, maxLength: 100 }, fuel_unit: { $ref: '#/components/schemas/FuelUnit' }, currency: { $ref: '#/components/schemas/Currency' } } }
+    UpdateVehicleRequest: { type: object, minProperties: 1, additionalProperties: false, properties: { name: { type: string, minLength: 1, maxLength: 100 }, status: { $ref: '#/components/schemas/VehicleStatus' } } }
+    FuelEntry: { type: object, required: [id, vehicle_id, occurred_on, quantity, unit, total, currency, status, created_at, updated_at], additionalProperties: false, properties: { id: { $ref: '#/components/schemas/OpaqueID' }, vehicle_id: { $ref: '#/components/schemas/OpaqueID' }, occurred_on: { $ref: '#/components/schemas/LocalDate' }, quantity: { $ref: '#/components/schemas/Decimal' }, unit: { $ref: '#/components/schemas/FuelUnit' }, total: { $ref: '#/components/schemas/Decimal' }, currency: { $ref: '#/components/schemas/Currency' }, status: { $ref: '#/components/schemas/FuelEntryStatus' }, created_at: { $ref: '#/components/schemas/DateTime' }, updated_at: { $ref: '#/components/schemas/DateTime' } } }
+    CreateFuelEntryRequest: { type: object, required: [occurred_on, quantity, unit, total, currency], additionalProperties: false, properties: { occurred_on: { $ref: '#/components/schemas/LocalDate' }, quantity: { $ref: '#/components/schemas/Decimal' }, unit: { $ref: '#/components/schemas/FuelUnit' }, total: { $ref: '#/components/schemas/Decimal' }, currency: { $ref: '#/components/schemas/Currency' } } }
+    UpdateFuelEntryRequest: { type: object, minProperties: 1, additionalProperties: false, properties: { occurred_on: { $ref: '#/components/schemas/LocalDate' }, quantity: { $ref: '#/components/schemas/Decimal' }, unit: { $ref: '#/components/schemas/FuelUnit' }, total: { $ref: '#/components/schemas/Decimal' }, currency: { $ref: '#/components/schemas/Currency' }, status: { $ref: '#/components/schemas/FuelEntryStatus' } } }
+    PageInfo: { type: object, required: [next_cursor], additionalProperties: false, properties: { next_cursor: { type: string, nullable: true } } }
+    VehiclePage: { type: object, required: [items, page], additionalProperties: false, properties: { items: { type: array, items: { $ref: '#/components/schemas/Vehicle' } }, page: { $ref: '#/components/schemas/PageInfo' } } }
+    FuelEntryPage: { type: object, required: [items, page], additionalProperties: false, properties: { items: { type: array, items: { $ref: '#/components/schemas/FuelEntry' } }, page: { $ref: '#/components/schemas/PageInfo' } } }
+    Statistics: { type: object, required: [total_spend, total_volume, currency, unit], additionalProperties: false, properties: { total_spend: { $ref: '#/components/schemas/Decimal' }, total_volume: { $ref: '#/components/schemas/Decimal' }, currency: { $ref: '#/components/schemas/Currency' }, unit: { $ref: '#/components/schemas/FuelUnit' } } }
+    ChartSeries: { type: object, required: [points], additionalProperties: false, properties: { points: { type: array, items: { type: object, required: [date, value], additionalProperties: false, properties: { date: { $ref: '#/components/schemas/LocalDate' }, value: { $ref: '#/components/schemas/Decimal' } } } } } }
+    FieldError: { type: object, required: [pointer, detail], additionalProperties: false, properties: { pointer: { type: string, pattern: '^/' }, detail: { type: string } } }
+    Problem: { type: object, required: [type, title, status], additionalProperties: false, properties: { type: { type: string, format: uri-reference }, title: { type: string }, code: { type: string }, status: { type: integer, minimum: 400, maximum: 599 }, detail: { type: string }, instance: { type: string, format: uri-reference }, errors: { type: array, items: { $ref: '#/components/schemas/FieldError' } } } }

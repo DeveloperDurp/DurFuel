@@ -1,0 +1,64 @@
+/* ---------- layout primitives ---------- */
+.wrap {
+  max-inline-size: var(--content-max);
+  margin-inline: auto;
+  padding-inline: var(--space-4);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.stack--tight {
+  gap: var(--space-2);
+}
+.cluster {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+.grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+}
+
+.shell__header {
+  background: var(--panel);
+  border-block-end: var(--stroke-thin) solid var(--border);
+}
+.shell__header-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+}
+.shell__brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 700;
+}
+.shell__brand .icon {
+  color: var(--green-800);
+}
+.shell__nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-inline-start: auto;
+}
+.shell__main {
+  padding-block: var(--space-8) var(--space-16);
+}
+.shell__footer {
+  border-block-start: var(--stroke-thin) solid var(--border);
+  padding-block: var(--space-6);
+}
+
+.spec {
+  scroll-margin-block-start: var(--space-8);
+}
