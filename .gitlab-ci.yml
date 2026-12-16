@@ -1,0 +1,13 @@
+stages:
+  - script
+
+ci-noop:
+  stage: script
+  image:
+    name: harbor.durp.info/dockerhub/library/busybox:stable
+    entrypoint: [""]
+  script:
+    - echo "no-op CI check"
+  rules:
+    - if: '$CI_PROJECT_PATH == "durfy/apps/durfuel"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
