@@ -22,7 +22,7 @@
   "dependencies": {
     "@alpinejs/csp": "3.16.2",
     "@fontsource/atkinson-hyperlegible": "5.3.1",
-    "@fontsource/ibm-plex-mono": "5.3.0",
+    "@fontsource/ibm-plex-mono": "5.3.2",
     "alpinejs": "3.16.2",
     "chart.js": "4.5.1",
     "htmx.org": "2.0.10",
