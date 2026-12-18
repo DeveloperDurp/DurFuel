@@ -2,7 +2,7 @@ name: fueltracker
 
 services:
   postgres:
-    image: postgres:18.7-alpine
+    image: postgres:19.0-alpine
     environment:
       POSTGRES_DB: fueltracker
       POSTGRES_USER: fueltracker
