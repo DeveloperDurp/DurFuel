@@ -34,3 +34,6 @@ Compose runs PostgreSQL, Mailpit, the one-shot migration job, and the app. Set s
 environment or a protected `--env-file`; never put them in this repository. `task container` builds
 the image with the repository's version metadata arguments, and `task smoke` runs the Compose health,
 metrics, backup, restart, migration-version, and restore checks. Both require Docker Compose.
+
+For isolated per-thread demo stacks with automatic T3 Code settle teardown, see
+[development.md](development.md).

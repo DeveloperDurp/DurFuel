@@ -71,6 +71,28 @@ tasks:
     cmds:
       - 'docker build --pull --progress=plain --build-arg VERSION="$${VERSION:-dev}" --build-arg COMMIT="$${COMMIT:-unknown}" --build-arg BUILD_DATE="$${BUILD_DATE:-unknown}" -t fueltracker:local .'
 
+  dev-stack:
+    desc: Manage a standalone isolated demo stack (requires STATE=/abs/path, optional ACTION=up|status|logs|seed|down)
+    env:
+      DEV_STACK_ACTION: '{{.ACTION | default "up"}}'
+      DEV_STACK_STATE: '{{.STATE}}'
+    cmds:
+      - |
+        test -n "$DEV_STACK_STATE" || { echo 'Set STATE to a new absolute state directory.' >&2; exit 1; }
+        bash scripts/dev_stack.sh "$DEV_STACK_ACTION" "$DEV_STACK_STATE"
+
+  dev-stack-thread:
+    desc: Manage this worktree's isolated demo stack (optional ACTION=up|status|logs|seed|down|settle)
+    env:
+      DEV_STACK_ACTION: '{{.ACTION | default "up"}}'
+    cmds:
+      - bash scripts/dev_stack_thread.sh "$DEV_STACK_ACTION"
+
+  dev-stack-test:
+    desc: Run the two-worktree isolated demo stack and T3 settle regression suite
+    cmds:
+      - timeout --signal=TERM --kill-after=60s 20m node scripts/dev_stack_test.mjs
+
   smoke:
     desc: Smoke-test the Compose deployment and recovery path
     cmds:

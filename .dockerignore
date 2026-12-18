@@ -1,4 +1,5 @@
 .git
+.local
 .omo
 node_modules
 test-results

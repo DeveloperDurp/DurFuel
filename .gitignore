@@ -1,4 +1,5 @@
 # Agent and local analysis state
+.local/
 .omo/
 .codegraph/
 evidence/

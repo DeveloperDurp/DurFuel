@@ -54,7 +54,10 @@ func (s SMTP) Send(ctx context.Context, message Message) error {
 		"--boundary--", "",
 	}
 	header := strings.Join(parts, "\r\n")
-	auth := smtp.PlainAuth("", s.config.Username, s.config.Password, s.config.Host)
+	var auth smtp.Auth
+	if s.config.Username != "" || s.config.Password != "" {
+		auth = smtp.PlainAuth("", s.config.Username, s.config.Password, s.config.Host)
+	}
 	address := fmt.Sprintf("%s:%d", s.config.Host, s.config.Port)
 	mailErr := smtp.SendMail(address, auth, s.config.From, []string{message.To}, []byte(header))
 	if mailErr != nil {
