@@ -840,6 +840,7 @@ go.uber.org/multierr v1.11.0 h1:blXXJkSxSSfBVBlC76pxqeO+LN3aDfLQo+309xJstO0=
 go.uber.org/multierr v1.11.0/go.mod h1:20+QtiLqy0Nd6FdQB9TLXag12DsQkrbs3htMFfDN80Y=
 go.uber.org/nilaway v0.0.0-20261218013638-407f9cfbdc9c h1:I7CQd9ps6MLtaPN+Iu/YLrGmXUxXAEl9qcmHLe31qgQ=
 go.uber.org/nilaway v0.0.0-20261218013638-407f9cfbdc9c/go.mod h1:XAb+o+4n4WM0+5em6s5pqx7vchIYCRqXvIHaS2ab8B0=
+go.uber.org/nilaway v0.0.0-20261218163438-a228d2ed7b40/go.mod h1:XAb+o+4n4WM0+5em6s5pqx7vchIYCRqXvIHaS2ab8B0=
 go.uber.org/zap v1.19.0/go.mod h1:xg/QME4nWcxGxrpdeYfq7UvYrLh66cuVKdrbD1XF/NI=
 go.uber.org/zap v1.27.0 h1:aJMhYGrd5QSmlpLMr2MftRKl7t8J8PTZPA732ud/XR8=
 go.uber.org/zap v1.27.0/go.mod h1:GB2qFLM7cTU87MWRP2mPIjqfIDnGu+VIO4V/SdhGo2E=
