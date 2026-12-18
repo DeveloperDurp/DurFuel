@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "Private, unlicensed fuel tracker tooling.",
-  "packageManager": "bun@1.4.0",
+  "packageManager": "bun@1.4.5",
   "scripts": {
     "assets": "node web/src/build-assets.mjs",
     "build": "bun run assets",
