@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"sync"
@@ -10,6 +11,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"gitlab.com/fueltracker/fueltracker/internal/csvio"
+	"gitlab.com/fueltracker/fueltracker/internal/exporter"
 	"gitlab.com/fueltracker/fueltracker/internal/fuelentry"
 	"gitlab.com/fueltracker/fueltracker/internal/store"
 	"gitlab.com/fueltracker/fueltracker/internal/vehicle"
@@ -251,6 +254,81 @@ func TestFuelEntryService_postgres_concurrent_mutations_have_one_winner_and_no_d
 	}
 	require.Equal(t, 1, mutationSuccesses)
 	require.Equal(t, 1, mutationConflicts)
+}
+
+func TestFuelEntryService_postgres_missed_create_and_edit_on_odometer_vehicle(t *testing.T) {
+	fixture := newStoreFixture(t)
+	service := fuelentry.NewService(fixture.pool, fixedIntegrationClock)
+	vehicleService := vehicle.NewService(fixture.pool, fixedIntegrationClock)
+	createdVehicle, err := vehicleService.Create(context.Background(), fixture.owner, integrationVehicleInput())
+	require.NoError(t, err)
+
+	// Given an odometer vehicle, creating a missed entry preserves odometer distance and omits purchase fields.
+	missedCreate := fuelentry.Input{
+		OccurredAt:   time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC),
+		FillStatus:   "missed",
+		VehicleMode:  "odometer",
+		Distance:     "100",
+		DistanceUnit: "mi",
+		Notes:        "Forgot receipt",
+	}
+	createdMissed, err := service.Create(context.Background(), fixture.owner, createdVehicle.ID, missedCreate)
+	require.NoError(t, err)
+	require.Equal(t, "missed", createdMissed.FillStatus)
+	require.Equal(t, "100.000000", valueOrEmpty(createdMissed.DistanceInput))
+	require.Nil(t, createdMissed.Volume)
+	require.Nil(t, createdMissed.UnitPrice)
+	require.Nil(t, createdMissed.Currency)
+
+	// Given a populated full entry, editing it into a missed entry persists cleanly under PostgreSQL constraints.
+	fullEntry, err := service.Create(context.Background(), fixture.owner, createdVehicle.ID, fuelInput("2026-08-21T12:00:00Z", "150", "10", "full"))
+	require.NoError(t, err)
+	missedEdit := fuelentry.Input{
+		OccurredAt:   time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC),
+		FillStatus:   "missed",
+		VehicleMode:  "odometer",
+		Distance:     "150",
+		DistanceUnit: "mi",
+		Notes:        "Converted to missed",
+	}
+	updatedMissed, err := service.Update(context.Background(), fixture.owner, createdVehicle.ID, fullEntry.ID, missedEdit, fullEntry.RowVersion)
+	require.NoError(t, err)
+	require.Equal(t, "missed", updatedMissed.FillStatus)
+	require.Equal(t, "150.000000", valueOrEmpty(updatedMissed.DistanceInput))
+	require.Nil(t, updatedMissed.Volume)
+	require.Nil(t, updatedMissed.UnitPrice)
+	require.Nil(t, updatedMissed.Currency)
+	require.Greater(t, updatedMissed.RowVersion, fullEntry.RowVersion)
+
+	page, err := service.List(context.Background(), fixture.owner, createdVehicle.ID, nil, 10)
+	require.NoError(t, err)
+	require.Len(t, page.Entries, 2)
+
+	// Export CSV containing missed entries and verify it round-trips through csvio.Parse cleanly.
+	var exported bytes.Buffer
+	err = exporter.New(fixture.pool).Stream(
+		context.Background(), fixture.owner, createdVehicle.ID,
+		exporter.DateRange{
+			From:  time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC),
+			Until: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC),
+		},
+		&exported,
+	)
+	require.NoError(t, err)
+	var records []csvio.Record
+	report, err := csvio.Parse(context.Background(), bytes.NewReader(exported.Bytes()), csvio.DefaultOptions(), func(rec csvio.Record) error {
+		records = append(records, rec)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, report.Rows)
+	require.Len(t, records, 2)
+	for _, rec := range records {
+		require.Equal(t, csvio.FillMissed, rec.Status)
+		require.Nil(t, rec.Volume)
+		require.Nil(t, rec.UnitPrice)
+		require.Equal(t, "USD", rec.Currency.String())
+	}
 }
 
 func fuelInput(rawTime, distance, volume, status string) fuelentry.Input {

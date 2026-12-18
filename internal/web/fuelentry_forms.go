@@ -10,42 +10,14 @@ import (
 	"github.com/google/uuid"
 
 	"gitlab.com/fueltracker/fueltracker/internal/fuelentry"
+	"gitlab.com/fueltracker/fueltracker/internal/ui"
 )
 
-type formValues struct {
-	OccurredAt       string
-	Distance         string
-	DistanceUnit     string
-	Volume           string
-	VolumeUnit       string
-	UnitPrice        string
-	Currency         string
-	Notes            string
-	FillStatus       string
-	VehicleMode      string
-	ConfirmDuplicate bool
-}
-
-type pageData struct {
-	Entry     *fuelentry.Entry
-	Impact    *fuelentry.Impact
-	Title     string
-	Token     string
-	Status    string
-	Mode      string
-	Flash     string
-	Error     string
-	Next      string
-	Form      formValues
-	Entries   []fuelentry.Entry
-	VehicleID uuid.UUID
-}
-
-func parseForm(request *http.Request, _ uuid.UUID) (formValues, fuelentry.Input, error) {
+func parseForm(request *http.Request, _ uuid.UUID) (ui.FuelFormValues, fuelentry.Input, error) {
 	if err := request.ParseForm(); err != nil {
-		return formValues{}, fuelentry.Input{}, fmt.Errorf("form: %w", err)
+		return ui.FuelFormValues{}, fuelentry.Input{}, fmt.Errorf("form: %w", err)
 	}
-	form := formValues{
+	form := ui.FuelFormValues{
 		OccurredAt:       request.FormValue("occurred_at"),
 		Distance:         request.FormValue("distance"),
 		DistanceUnit:     request.FormValue("distance_unit"),
@@ -89,23 +61,17 @@ func parseForm(request *http.Request, _ uuid.UUID) (formValues, fuelentry.Input,
 	}, nil
 }
 
-func formFromEntry(entry *fuelentry.Entry) formValues {
-	return formValues{
+func formFromEntry(entry *fuelentry.Entry) ui.FuelFormValues {
+	return ui.FuelFormValues{
 		OccurredAt:   entry.OccurredAt.Format("2006-01-02T15:04"),
-		Distance:     value(entry.DistanceInput),
-		DistanceUnit: value(entry.DistanceUnit),
-		Volume:       value(entry.Volume),
-		VolumeUnit:   value(entry.VolumeUnit),
-		UnitPrice:    value(entry.UnitPrice),
-		Currency:     value(entry.Currency),
-		Notes:        value(entry.Notes),
-		FillStatus:   entry.FillStatus, VehicleMode: entry.VehicleMode,
+		Distance:     ui.PtrString(entry.DistanceInput),
+		DistanceUnit: ui.PtrString(entry.DistanceUnit),
+		Volume:       ui.PtrString(entry.Volume),
+		VolumeUnit:   ui.PtrString(entry.VolumeUnit),
+		UnitPrice:    ui.PtrString(entry.UnitPrice),
+		Currency:     ui.PtrString(entry.Currency),
+		Notes:        ui.PtrString(entry.Notes),
+		FillStatus:   entry.FillStatus,
+		VehicleMode:  entry.VehicleMode,
 	}
-}
-
-func value(raw *string) string {
-	if raw == nil {
-		return ""
-	}
-	return *raw
 }

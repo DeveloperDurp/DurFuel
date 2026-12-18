@@ -122,6 +122,7 @@
   --field-max: 32rem;
   --dialog-max: 32rem;
   --toast-max: 24rem;
+  --chart-block: 288px;
 
   /* radius scale: badges sm, controls md, surfaces lg */
   --radius-sm: 4px;

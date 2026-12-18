@@ -1,9 +1,7 @@
 package web
 
 import (
-	"embed"
 	"encoding/json"
-	"html/template"
 	"net/http"
 	"strings"
 	"time"
@@ -11,10 +9,8 @@ import (
 	"github.com/google/uuid"
 
 	"gitlab.com/fueltracker/fueltracker/internal/statistics"
+	"gitlab.com/fueltracker/fueltracker/internal/ui"
 )
-
-//go:embed templates/statistics.html
-var statisticsTemplates embed.FS
 
 // StatisticsConfig supplies the report calculation seam.
 type StatisticsConfig struct{ Service *statistics.Service }
@@ -22,17 +18,11 @@ type StatisticsConfig struct{ Service *statistics.Service }
 // StatisticsRoutes serves owner-scoped vehicle reports.
 type StatisticsRoutes struct {
 	service *statistics.Service
-	tmpl    *template.Template
 }
 
 // NewStatisticsRoutes constructs the report HTML boundary.
 func NewStatisticsRoutes(config StatisticsConfig) http.Handler {
-	tmpl := template.Must(template.New("statistics.html").Funcs(template.FuncMap{
-		"chartData": func(id, title, summary string, points []statistics.Point) chartData {
-			return chartData{ID: id, Title: title, Summary: summary, Points: points}
-		},
-	}).ParseFS(statisticsTemplates, "templates/statistics.html"))
-	return &StatisticsRoutes{service: config.Service, tmpl: tmpl}
+	return &StatisticsRoutes{service: config.Service}
 }
 
 func (routes *StatisticsRoutes) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -63,36 +53,32 @@ func (routes *StatisticsRoutes) ServeHTTP(writer http.ResponseWriter, request *h
 		http.Error(writer, "report unavailable", http.StatusInternalServerError)
 		return
 	}
-	payload, err := json.Marshal(report)
+	displayReport := ui.RoundReportForDisplay(report)
+	payload, err := json.Marshal(displayReport)
 	if err != nil {
 		http.Error(writer, "report unavailable", http.StatusInternalServerError)
 		return
 	}
-	data := statisticsPage{Report: report, Payload: string(payload), VehicleID: vehicleID, Query: query}
-	status := http.StatusOK
-	name := "statistics"
-	if isHX(request) {
-		name = "statistics-fragment"
+	csrf := ""
+	if cookie, cookieErr := request.Cookie(csrfCookie); cookieErr == nil {
+		csrf = cookie.Value
 	}
-	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
-	writer.WriteHeader(status)
-	if executeErr := routes.tmpl.ExecuteTemplate(writer, name, data); executeErr != nil {
+	hx := isHX(request)
+	props := ui.StatisticsPageProps{
+		CSRF:      csrf,
+		VehicleID: vehicleID,
+		Query:     query,
+		Report:    displayReport,
+		Payload:   string(payload),
+		IsHTMX:    hx,
+	}
+	component := ui.StatisticsPage(props)
+	if hx {
+		component = ui.StatisticsReportFragment(props)
+	}
+	if renderErr := ui.Render(writer, request, http.StatusOK, component); renderErr != nil {
 		return
 	}
-}
-
-type statisticsPage struct {
-	Query     statistics.Request
-	Payload   string
-	Report    statistics.Report
-	VehicleID uuid.UUID
-}
-
-type chartData struct {
-	ID      string
-	Title   string
-	Summary string
-	Points  []statistics.Point
 }
 
 func reportQuery(request *http.Request, owner, vehicleID uuid.UUID) (statistics.Request, error) {

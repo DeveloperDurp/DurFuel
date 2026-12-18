@@ -133,7 +133,10 @@ test.describe("CSV portability", () => {
     await page.getByRole("button", { name: "Confirm import" }).click()
     await expect(page.getByText("Imported 2 fuel entries.")).toBeVisible()
     expect(external).toEqual([])
-    expect(await page.locator("script[src]").count()).toBe(0)
+    const scriptSources = await page
+      .locator("script[src]")
+      .evaluateAll((elements) => elements.map((element) => element.getAttribute("src") ?? ""))
+    for (const src of scriptSources) expect(src.startsWith("/")).toBe(true)
     await page.close()
   })
 })

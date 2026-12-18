@@ -1,0 +1,387 @@
+package ui
+
+import (
+	"sort"
+
+	"github.com/google/uuid"
+
+	"gitlab.com/fueltracker/fueltracker/internal/statistics"
+)
+
+// StatisticsPageProps configures the vehicle statistics report page and HTMX fragment.
+type StatisticsPageProps struct {
+	CSRF      string
+	VehicleID uuid.UUID
+	Query     statistics.Request
+	Report    statistics.Report
+	Payload   string
+	IsHTMX    bool
+}
+
+type currencySpendEntry struct {
+	Currency string
+	Summary  statistics.CurrencySummary
+}
+
+func sortedSpendSummaries(spend map[string]statistics.CurrencySummary) []currencySpendEntry {
+	keys := make([]string, 0, len(spend))
+	for currency := range spend {
+		keys = append(keys, currency)
+	}
+	sort.Strings(keys)
+	entries := make([]currencySpendEntry, 0, len(keys))
+	for _, currency := range keys {
+		entries = append(entries, currencySpendEntry{Currency: currency, Summary: spend[currency]})
+	}
+	return entries
+}
+
+type monthSpendItem struct {
+	Currency string
+	Amount   string
+}
+
+func sortedMonthSpend(spend map[string]string) []monthSpendItem {
+	keys := make([]string, 0, len(spend))
+	for currency := range spend {
+		keys = append(keys, currency)
+	}
+	sort.Strings(keys)
+	items := make([]monthSpendItem, 0, len(keys))
+	for _, currency := range keys {
+		items = append(items, monthSpendItem{Currency: currency, Amount: spend[currency]})
+	}
+	return items
+}
+
+// StatisticsPage renders the full vehicle statistics page with filter bar and interactive charts.
+templ StatisticsPage(props StatisticsPageProps) {
+	@Shell(ShellProps{
+		Title:     "Vehicle statistics",
+		CSRF:      props.CSRF,
+		ShowNav:   true,
+		ActiveNav: "vehicles",
+		VehicleNav: &VehicleNavProps{
+			VehicleID: props.VehicleID.String(),
+			ActiveTab: "statistics",
+		},
+	}) {
+		<header class="page-heading">
+			<div class="page-heading__copy stack stack--tight">
+				<p class="eyebrow">Vehicle report</p>
+				<h1 class="h1">Vehicle statistics</h1>
+				<p id="statistics-range-lead" class="lead">
+					Exact fuel history for { FormatISODate(props.Query.From) } through { FormatISODate(props.Query.Until) }.
+				</p>
+			</div>
+			<div class="page-heading__actions cluster">
+				<a class="btn btn--secondary" href={ templ.SafeURL(VehiclePath(props.VehicleID, "/fuel-entries")) }>Fuel history</a>
+			</div>
+		</header>
+		<form
+			class="panel report-controls"
+			method="get"
+			action={ templ.SafeURL(VehiclePath(props.VehicleID, "/statistics")) }
+			hx-get={ VehiclePath(props.VehicleID, "/statistics") }
+			hx-target="#statistics-report"
+			hx-swap="outerHTML"
+			hx-push-url="true"
+			hx-sync="this:replace"
+		>
+			<div class="report-controls__grid">
+				<div class="field-block">
+					<label class="field-label" for="report-from">From</label>
+					<input class="field num" id="report-from" name="from" type="date" value={ FormatISODate(props.Query.From) }/>
+				</div>
+				<div class="field-block">
+					<label class="field-label" for="report-until">Until</label>
+					<input class="field num" id="report-until" name="until" type="date" value={ FormatISODate(props.Query.Until) }/>
+				</div>
+				<div class="field-block">
+					<label class="field-label" for="report-distance">Distance unit</label>
+					<div class="select-wrap">
+						<select class="field select" id="report-distance" name="distance">
+							<option value="km" selected?={ props.Query.DistanceUnit == "km" }>Kilometres</option>
+							<option value="mi" selected?={ props.Query.DistanceUnit == "mi" }>Miles</option>
+						</select>
+					</div>
+				</div>
+				<div class="field-block">
+					<label class="field-label" for="report-volume">Volume unit</label>
+					<div class="select-wrap">
+						<select class="field select" id="report-volume" name="volume">
+							<option value="l" selected?={ props.Query.VolumeUnit == "l" }>Litres</option>
+							<option value="gal_us" selected?={ props.Query.VolumeUnit == "gal_us" }>US gallons</option>
+							<option value="gal_imp" selected?={ props.Query.VolumeUnit == "gal_imp" }>Imperial gallons</option>
+						</select>
+					</div>
+				</div>
+				<div class="field-block">
+					<label class="field-label" for="report-economy">Economy</label>
+					<div class="select-wrap">
+						<select class="field select" id="report-economy" name="economy">
+							<option value="distance_per_volume" selected?={ props.Query.EconomyUnit == "distance_per_volume" }>Distance per volume</option>
+							<option value="volume_per_distance" selected?={ props.Query.EconomyUnit == "volume_per_distance" }>Volume per distance</option>
+						</select>
+					</div>
+				</div>
+				<div class="report-controls__submit cluster">
+					<button class="btn btn--primary" type="submit">Update report</button>
+					<span class="htmx-indicator small" role="status">
+						<span class="spinner" aria-hidden="true"></span>
+						<span>Updating...</span>
+					</span>
+				</div>
+			</div>
+		</form>
+		@StatisticsReportFragment(props)
+	}
+}
+
+// StatisticsReportFragment renders only the swappable #statistics-report region for HTMX updates.
+templ StatisticsReportFragment(props StatisticsPageProps) {
+	if props.IsHTMX {
+		<p id="statistics-range-lead" class="lead" hx-swap-oob="true">
+			Exact fuel history for { FormatISODate(props.Query.From) } through { FormatISODate(props.Query.Until) }.
+		</p>
+	}
+	<div id="statistics-report" class="stack" x-data="statisticsCharts" data-chart-payload={ props.Payload }>
+		<section class="summary-grid" aria-label="Report summary">
+			<article class="panel stat-card">
+				<h2 class="stat__label">Average economy</h2>
+				<p class="stat__value num">{ FormatDecimal(props.Report.Summary.AverageEconomy) }</p>
+			</article>
+			<article class="panel stat-card">
+				<h2 class="stat__label">Distance</h2>
+				<p class="stat__value num">{ FormatDecimal(props.Report.Summary.Distance) }</p>
+			</article>
+			<article class="panel stat-card">
+				<h2 class="stat__label">Fuel</h2>
+				<p class="stat__value num">{ FormatDecimal(props.Report.Summary.Fuel) }</p>
+			</article>
+			<article class="panel stat-card">
+				<h2 class="stat__label">Valid fuel-ups</h2>
+				<p class="stat__value num">{ FormatInt(props.Report.Summary.FuelUpCount) }</p>
+			</article>
+		</section>
+		if len(props.Report.Gaps) > 0 {
+			<div class="alert alert--warning" role="status">
+				@IconAlertTriangle()
+				<div class="alert__content">
+					<p class="alert__title">Calculation gaps</p>
+					<p class="alert__body">
+						for _, gap := range props.Report.Gaps {
+							<span class="badge badge--warn gap-chip">Gap: { gap }</span>
+						}
+					</p>
+				</div>
+			</div>
+		}
+		@seriesChartSection("interval", "Interval economy", "Economy per valid full-to-full interval.", props.Report.Chart.Points)
+		@seriesChartSection("rolling", "Rolling economy", "Economy across the trailing 30-day window; gaps are not interpolated.", props.Report.Rolling)
+		@monthChartSection(props.Report.Months)
+		for _, item := range sortedSpendSummaries(props.Report.Summary.Spend) {
+			<section class="chart-shell panel stack" aria-labelledby={ "price-" + item.Currency + "-title" } x-data="statisticsChart">
+				<div class="stack stack--tight">
+					<h2 class="h2" id={ "price-" + item.Currency + "-title" }>Fuel price · { item.Currency }</h2>
+					<p class="small" id={ "price-" + item.Currency + "-summary" }>
+						Average price per selected volume unit for { item.Currency } only: { FormatDecimal(item.Summary.AveragePrice) }.
+					</p>
+				</div>
+				<div class="chart-canvas-wrap">
+					<canvas
+						data-chart="price"
+						data-chart-value={ FormatDecimal(item.Summary.AveragePrice) }
+						role="img"
+						aria-labelledby={ "price-" + item.Currency + "-title" }
+						aria-describedby={ "price-" + item.Currency + "-summary" }
+					></canvas>
+				</div>
+				<div class="table-wrap">
+					<table class="table">
+						<caption>{ item.Currency } fuel price equivalent data table.</caption>
+						<tbody>
+							<tr>
+								<th scope="row">Average price</th>
+								<td class="num">{ FormatDecimal(item.Summary.AveragePrice) }</td>
+							</tr>
+						</tbody>
+					</table>
+				</div>
+			</section>
+			<section class="chart-shell panel stack" aria-labelledby={ "cost-" + item.Currency + "-title" } x-data="statisticsChart">
+				<div class="stack stack--tight">
+					<h2 class="h2" id={ "cost-" + item.Currency + "-title" }>Cost per distance · { item.Currency }</h2>
+					<p class="small" id={ "cost-" + item.Currency + "-summary" }>
+						Spend remains separate from other currencies: { FormatDecimal(item.Summary.CostPerDistance) } per selected distance unit.
+					</p>
+				</div>
+				<div class="chart-canvas-wrap">
+					<canvas
+						data-chart="cost"
+						data-chart-value={ FormatDecimal(item.Summary.CostPerDistance) }
+						role="img"
+						aria-labelledby={ "cost-" + item.Currency + "-title" }
+						aria-describedby={ "cost-" + item.Currency + "-summary" }
+					></canvas>
+				</div>
+				<div class="table-wrap">
+					<table class="table">
+						<caption>{ item.Currency } cost per distance equivalent data table.</caption>
+						<tbody>
+							<tr>
+								<th scope="row">Cost per distance</th>
+								<td class="num">{ FormatDecimal(item.Summary.CostPerDistance) }</td>
+							</tr>
+						</tbody>
+					</table>
+				</div>
+			</section>
+		}
+		@seriesChartSection("odometer", "Odometer progression", "Recorded odometer readings; missing readings are omitted rather than estimated.", props.Report.Odometer)
+	</div>
+}
+
+templ seriesChartSection(id, title, summary string, points []statistics.Point) {
+	<section class="chart-shell panel stack" x-data="statisticsChart" aria-labelledby={ id + "-title" }>
+		<div class="stack stack--tight">
+			<h2 class="h2" id={ id + "-title" }>{ title }</h2>
+			<p class="small" id={ id + "-summary" }>{ summary }</p>
+		</div>
+		<p class="visually-hidden" data-chart-live aria-live="polite"></p>
+		<div class="chart-canvas-wrap">
+			<canvas
+				data-chart={ id }
+				role="img"
+				aria-labelledby={ id + "-title" }
+				aria-describedby={ id + "-summary" }
+			></canvas>
+		</div>
+		if len(points) > 0 {
+			<ul class="chart-points" aria-label={ title + " points" }>
+				for index, point := range points {
+					<li>
+						<button type="button" class="chart-point" data-point-index={ FormatInt(index) }>
+							{ point.Label }: { FormatDecimal(point.Value) }
+							if point.Gap != "" {
+								<span> (Gap: { point.Gap })</span>
+							}
+						</button>
+					</li>
+				}
+			</ul>
+		}
+		<div class="table-wrap">
+			<table class="table">
+				<caption>{ title } data table. The table is the exact source for the chart.</caption>
+				<thead>
+					<tr>
+						<th scope="col">Date</th>
+						<th scope="col" class="num">Value</th>
+						<th scope="col" class="num">Distance</th>
+						<th scope="col" class="num">Fuel</th>
+						<th scope="col">Status</th>
+					</tr>
+				</thead>
+				<tbody>
+					if len(points) > 0 {
+						for index, point := range points {
+							<tr
+								class={ pointRowClass(point.Gap) }
+								data-point-row={ FormatInt(index) }
+								tabindex="0"
+							>
+								<th scope="row" class="num">{ point.Label }</th>
+								<td class="num">{ FormatDecimal(point.Value) }</td>
+								<td class="num">{ FormatDecimal(point.Distance) }</td>
+								<td class="num">{ FormatDecimal(point.Fuel) }</td>
+								<td>
+									if point.Gap != "" {
+										@Badge("warn", "Gap: "+point.Gap)
+									} else {
+										@Badge("ok", "Valid")
+									}
+								</td>
+							</tr>
+						}
+					} else {
+						<tr>
+							<td colspan="5">No data in this range.</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	</section>
+}
+
+templ monthChartSection(months []statistics.MonthBucket) {
+	<section class="chart-shell panel stack" x-data="statisticsChart" aria-labelledby="months-title">
+		<div class="stack stack--tight">
+			<h2 class="h2" id="months-title">Monthly distance, volume, and spend</h2>
+			<p class="small" id="months-summary">
+				Monthly valid intervals are assigned to their ending month. Cross-period intervals are labeled in the table.
+			</p>
+		</div>
+		<div class="chart-canvas-wrap">
+			<canvas
+				data-chart="months"
+				role="img"
+				aria-labelledby="months-title"
+				aria-describedby="months-summary"
+			></canvas>
+		</div>
+		<div class="table-wrap">
+			<table class="table">
+				<caption>Monthly distance, volume, and spend data table.</caption>
+				<thead>
+					<tr>
+						<th scope="col">Month</th>
+						<th scope="col" class="num">Distance</th>
+						<th scope="col" class="num">Volume</th>
+						<th scope="col">Spend by currency</th>
+						<th scope="col">Boundary</th>
+					</tr>
+				</thead>
+				<tbody>
+					if len(months) > 0 {
+						for _, month := range months {
+							<tr tabindex="0">
+								<th scope="row" class="num">{ month.Label }</th>
+								<td class="num">{ FormatDecimal(month.Distance) }</td>
+								<td class="num">{ FormatDecimal(month.Fuel) }</td>
+								<td class="num">
+									if len(month.Spend) > 0 {
+										for _, spend := range sortedMonthSpend(month.Spend) {
+											<span class="spend-chip">{ spend.Currency } { FormatDecimal(spend.Amount) }</span>
+										}
+									} else {
+										<span>No spend</span>
+									}
+								</td>
+								<td>
+									if month.CrossesPeriod {
+										@Badge("warn", "Crosses report period")
+									} else {
+										@Badge("neutral", "Within month")
+									}
+								</td>
+							</tr>
+						}
+					} else {
+						<tr>
+							<td colspan="5">No monthly data in this range.</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	</section>
+}
+
+func pointRowClass(gap string) string {
+	if gap != "" {
+		return "is-warn"
+	}
+	return ""
+}

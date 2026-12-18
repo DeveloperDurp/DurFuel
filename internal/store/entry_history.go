@@ -127,7 +127,7 @@ func (s *Store) DeleteEntryAndGet(
 
 func scanEntry(row rowScanner, operation string) (Entry, error) {
 	var entry Entry
-	var distance, volume, price string
+	var distance, volume, price *string
 	err := row.Scan(
 		&entry.ID, &entry.UserID, &entry.VehicleID, &entry.OccurredAt,
 		&entry.FillStatus, &entry.VehicleMode, &distance, &entry.DistanceUnit,
@@ -137,6 +137,6 @@ func scanEntry(row rowScanner, operation string) (Entry, error) {
 	if err != nil {
 		return Entry{}, mapError(operation, err)
 	}
-	entry.DistanceInput, entry.Volume, entry.UnitPrice = &distance, &volume, &price
+	entry.DistanceInput, entry.Volume, entry.UnitPrice = distance, volume, price
 	return entry, nil
 }

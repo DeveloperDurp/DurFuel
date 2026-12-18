@@ -22,6 +22,10 @@ var (
 	ErrMissedVolume = errors.New("fuel entry: missed marker cannot have volume")
 	// ErrZeroVolume identifies a missing or zero purchase volume.
 	ErrZeroVolume = errors.New("fuel entry: volume must be positive")
+	// ErrPriceCurrencyPair identifies a unit price provided without a currency or vice versa.
+	ErrPriceCurrencyPair = errors.New("fuel entry: unit price and currency must both be provided")
+	// ErrInvalidInput identifies a malformed fuel-entry measurement, price, or currency.
+	ErrInvalidInput = errors.New("fuel entry: invalid input")
 )
 
 // Input contains authoritative fuel-entry write fields.

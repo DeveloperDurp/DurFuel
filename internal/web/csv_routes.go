@@ -14,6 +14,7 @@ import (
 	"gitlab.com/fueltracker/fueltracker/internal/exporter"
 	"gitlab.com/fueltracker/fueltracker/internal/importer"
 	"gitlab.com/fueltracker/fueltracker/internal/store"
+	"gitlab.com/fueltracker/fueltracker/internal/ui"
 )
 
 const csvMaxUpload int64 = 10 << 20
@@ -43,17 +44,9 @@ type CSVConfig struct {
 	Vehicles CSVVehicleStore
 	CSRF     CSRF
 }
-type (
-	// CSVRoutes serves the progressive-enhancement CSV workflow.
-	CSVRoutes struct{ config CSVConfig }
-	csvPage   struct {
-		Preview   *importer.Preview
-		Title     string
-		Token     string
-		Message   string
-		VehicleID uuid.UUID
-	}
-)
+
+// CSVRoutes serves the progressive-enhancement CSV workflow.
+type CSVRoutes struct{ config CSVConfig }
 
 // NewCSVRoutes constructs the owner-scoped CSV handler.
 func NewCSVRoutes(config CSVConfig) http.Handler {
@@ -105,8 +98,10 @@ func (routes *CSVRoutes) data(writer http.ResponseWriter, request *http.Request,
 		return
 	}
 	if request.Method == http.MethodGet {
-		routes.render(writer, "csv-page", csvPage{
-			VehicleID: vehicle.ID, Title: "Import and export", Token: routes.config.CSRF.Token(request),
+		routes.renderPage(writer, request, http.StatusOK, ui.CSVPageProps{
+			VehicleID: vehicle.ID,
+			Title:     "Import and export",
+			CSRF:      routes.config.CSRF.Token(request),
 		})
 		return
 	}
@@ -116,7 +111,7 @@ func (routes *CSVRoutes) data(writer http.ResponseWriter, request *http.Request,
 	}
 	reader, err := request.MultipartReader()
 	if err != nil {
-		routes.csvError(writer, http.StatusBadRequest, "Choose a CSV file to preview.")
+		routes.csvError(writer, request, http.StatusBadRequest, vehicle.ID, "Choose a CSV file to preview.")
 		return
 	}
 	part, token, err := csvFilePart(reader)
@@ -131,17 +126,29 @@ func (routes *CSVRoutes) data(writer http.ResponseWriter, request *http.Request,
 			http.Error(writer, "preview cleanup failed", http.StatusInternalServerError)
 			return
 		}
-		routes.csvError(writer, http.StatusRequestEntityTooLarge, "The CSV file is larger than 10 MiB.")
+		routes.csvError(
+			writer, request, http.StatusRequestEntityTooLarge, vehicle.ID,
+			"The CSV file is larger than 10 MiB.",
+		)
 		return
 	}
 	if err != nil {
-		routes.csvError(writer, http.StatusBadRequest, csvErrorMessage(err))
+		routes.csvError(writer, request, http.StatusBadRequest, vehicle.ID, csvErrorMessage(err))
 		return
 	}
-	routes.renderPreview(writer, request, csvPage{
-		VehicleID: vehicle.ID, Preview: &preview, Title: "Review CSV import",
-		Token: routes.config.CSRF.Token(request),
-	})
+	props := ui.CSVPageProps{
+		VehicleID: vehicle.ID,
+		Preview:   &preview,
+		Title:     "Review CSV import",
+		CSRF:      routes.config.CSRF.Token(request),
+	}
+	if isHX(request) {
+		if renderErr := ui.Render(writer, request, http.StatusOK, ui.CSVPreviewFragment(props)); renderErr != nil {
+			return
+		}
+		return
+	}
+	routes.renderPage(writer, request, http.StatusOK, props)
 }
 
 func (routes *CSVRoutes) importAction(writer http.ResponseWriter, request *http.Request) {
@@ -177,15 +184,17 @@ func (routes *CSVRoutes) importAction(writer http.ResponseWriter, request *http.
 	case "confirm":
 		result, confirmErr := routes.config.Importer.Confirm(request.Context(), owner, batchID, version)
 		if confirmErr != nil {
-			routes.csvError(writer, http.StatusConflict, csvErrorMessage(confirmErr))
+			routes.csvError(writer, request, http.StatusConflict, uuid.Nil, csvErrorMessage(confirmErr))
 			return
 		}
-		routes.render(writer, "csv-page", csvPage{
-			Title: "Import complete", Message: fmt.Sprintf("Imported %d fuel entries.", result.Rows),
+		routes.renderPage(writer, request, http.StatusOK, ui.CSVPageProps{
+			Title:   "Import complete",
+			CSRF:    routes.config.CSRF.Token(request),
+			Message: fmt.Sprintf("Imported %d fuel entries.", result.Rows),
 		})
 	case "cancel":
 		if cancelErr := routes.config.Importer.Cancel(request.Context(), owner, batchID); cancelErr != nil {
-			routes.csvError(writer, http.StatusConflict, "This preview is no longer available.")
+			routes.csvError(writer, request, http.StatusConflict, uuid.Nil, "This preview is no longer available.")
 			return
 		}
 		http.Redirect(writer, request, "/", http.StatusSeeOther)
@@ -210,33 +219,30 @@ func (routes *CSVRoutes) export(writer http.ResponseWriter, request *http.Reques
 	}
 }
 
-func (routes *CSVRoutes) renderPreview(writer http.ResponseWriter, request *http.Request, page csvPage) {
-	name := "csv-preview"
-	if request.Header.Get("HX-Request") != "true" {
-		name = "csv-page"
+func (routes *CSVRoutes) renderPage(
+	writer http.ResponseWriter, request *http.Request, status int, props ui.CSVPageProps,
+) {
+	if err := ui.Render(writer, request, status, ui.CSVPage(props)); err != nil {
+		return
 	}
-	routes.render(writer, name, page)
 }
 
-func (routes *CSVRoutes) render(writer http.ResponseWriter, name string, page csvPage) {
-	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if name == "csv-preview" {
-		if _, err := io.WriteString(writer, `<div id="csv-preview" hx-target="#csv-preview">`); err != nil {
+func (routes *CSVRoutes) csvError(
+	writer http.ResponseWriter, request *http.Request, status int, vehicleID uuid.UUID, message string,
+) {
+	props := ui.CSVPageProps{
+		Title:     "CSV import problem",
+		CSRF:      routes.config.CSRF.Token(request),
+		VehicleID: vehicleID,
+		Message:   message,
+	}
+	if isHX(request) {
+		if err := ui.Render(writer, request, status, ui.CSVErrorFragment(props)); err != nil {
 			return
 		}
-		defer func() {
-			if _, err := io.WriteString(writer, `</div>`); err != nil {
-				return
-			}
-		}()
+		return
 	}
-	if err := csvTemplateSet().ExecuteTemplate(writer, name, page); err != nil {
-		http.Error(writer, "page unavailable", http.StatusInternalServerError)
+	if err := ui.Render(writer, request, status, ui.CSVErrorPage(props)); err != nil {
+		return
 	}
-}
-
-func (routes *CSVRoutes) csvError(writer http.ResponseWriter, status int, message string) {
-	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
-	writer.WriteHeader(status)
-	routes.render(writer, "csv-error", csvPage{Title: "CSV import problem", Message: message})
 }

@@ -51,6 +51,8 @@ linters:
         linters: [all]
       - path: \.connect\.go$
         linters: [all]
+      - path: _templ\.go$
+        linters: [all]
       - path: ^.*sqlc/.*\.sql\.go$
         linters: [all]
   settings:

@@ -28,27 +28,21 @@ func (s *Store) CreateEntry(ctx context.Context, input EntryInput) (Entry, error
 	if err != nil {
 		return Entry{}, err
 	}
-	row, err := s.q.CreateEntry(ctx, gen.CreateEntryParams{
-		ID: input.ID, UserID: input.UserID, VehicleID: input.VehicleID,
-		OccurredAt: input.OccurredAt, FillStatus: input.FillStatus,
-		VehicleMode: input.VehicleMode, DistanceInput: distance,
-		DistanceUnit: input.DistanceUnit, Volume: volume,
-		VolumeUnit: input.VolumeUnit, UnitPrice: price,
-		Currency: input.Currency, Notes: input.Notes,
-	})
-	if err != nil {
-		return Entry{}, mapError("create entry", err)
-	}
-	return entryFromCreated(row), nil
+	row := s.db.QueryRow(ctx, createEntrySQL,
+		input.ID, input.UserID, input.VehicleID,
+		input.OccurredAt, input.FillStatus,
+		input.VehicleMode, distance,
+		input.DistanceUnit, volume,
+		input.VolumeUnit, price,
+		input.Currency, input.Notes,
+	)
+	return scanEntry(row, "create entry")
 }
 
 // GetEntry returns an entry only when it belongs to ownerID.
 func (s *Store) GetEntry(ctx context.Context, ownerID, entryID uuid.UUID) (Entry, error) {
-	row, err := s.q.GetEntry(ctx, gen.GetEntryParams{ID: entryID, UserID: ownerID})
-	if err != nil {
-		return Entry{}, mapError("get entry", err)
-	}
-	return entryFromRow(row), nil
+	row := s.db.QueryRow(ctx, getEntrySQL, entryID, ownerID)
+	return scanEntry(row, "get entry")
 }
 
 // ListEntries returns owner-scoped entries in stable descending cursor order.
@@ -59,16 +53,21 @@ func (s *Store) ListEntries(
 	if cursor != nil {
 		occurredAt, id = cursor.OccurredAt, cursor.ID
 	}
-	rows, err := s.q.ListEntries(ctx, gen.ListEntriesParams{
-		UserID: ownerID, VehicleID: vehicleID, Column3: occurredAt,
-		Column4: id, Limit: limit,
-	})
+	rows, err := s.db.Query(ctx, listEntriesSQL, ownerID, vehicleID, occurredAt, id, limit)
 	if err != nil {
 		return nil, mapError("list entries", err)
 	}
-	entries := make([]Entry, 0, len(rows))
-	for _, row := range rows {
-		entries = append(entries, entryFromListRow(row))
+	defer rows.Close()
+	entries := make([]Entry, 0)
+	for rows.Next() {
+		entry, scanErr := scanEntry(rows, "list entries")
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		entries = append(entries, entry)
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, mapError("list entries", rowsErr)
 	}
 	return entries, nil
 }
@@ -185,48 +184,31 @@ const streamExportEntriesSQL = `
 SELECT e.id, e.vehicle_id, v.name AS vehicle_name, e.occurred_at,
        e.fill_status, e.vehicle_mode, e.distance_input::text,
        e.distance_unit, e.volume::text, e.volume_unit,
-       e.unit_price::text, e.currency, e.notes
+       e.unit_price::text, COALESCE(e.currency, v.currency) AS currency, e.notes
 FROM fuel_entries AS e
 JOIN vehicles AS v ON v.id = e.vehicle_id AND v.user_id = e.user_id
 WHERE e.user_id = $1 AND e.vehicle_id = $2
   AND e.occurred_at >= $3 AND e.occurred_at < $4
 ORDER BY e.occurred_at ASC, e.id ASC`
 
-func entryFromCreated(row gen.CreateEntryRow) Entry {
-	return Entry{
-		ID: row.ID, UserID: row.UserID, VehicleID: row.VehicleID,
-		OccurredAt: row.OccurredAt, FillStatus: row.FillStatus,
-		VehicleMode: row.VehicleMode, DistanceInput: stringPtr(row.DistanceInput),
-		DistanceUnit: row.DistanceUnit, Volume: stringPtr(row.Volume),
-		VolumeUnit: row.VolumeUnit, UnitPrice: stringPtr(row.UnitPrice),
-		Currency: row.Currency, Notes: row.Notes, CreatedAt: row.CreatedAt,
-		UpdatedAt: row.UpdatedAt, RowVersion: row.RowVersion,
-	}
-}
+const createEntrySQL = `
+INSERT INTO fuel_entries (id, user_id, vehicle_id, occurred_at, fill_status, vehicle_mode, distance_input, distance_unit, volume, volume_unit, unit_price, currency, notes)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+RETURNING id,user_id,vehicle_id,occurred_at,fill_status,vehicle_mode,distance_input::text,distance_unit,volume::text,volume_unit,unit_price::text,currency,notes,created_at,updated_at,row_version`
 
-func entryFromRow(row gen.GetEntryRow) Entry {
-	return Entry{
-		ID: row.ID, UserID: row.UserID, VehicleID: row.VehicleID,
-		OccurredAt: row.OccurredAt, FillStatus: row.FillStatus,
-		VehicleMode: row.VehicleMode, DistanceInput: stringPtr(row.DistanceInput),
-		DistanceUnit: row.DistanceUnit, Volume: stringPtr(row.Volume),
-		VolumeUnit: row.VolumeUnit, UnitPrice: stringPtr(row.UnitPrice),
-		Currency: row.Currency, Notes: row.Notes, CreatedAt: row.CreatedAt,
-		UpdatedAt: row.UpdatedAt, RowVersion: row.RowVersion,
-	}
-}
+const getEntrySQL = `
+SELECT id,user_id,vehicle_id,occurred_at,fill_status,vehicle_mode,distance_input::text,distance_unit,volume::text,volume_unit,unit_price::text,currency,notes,created_at,updated_at,row_version
+FROM fuel_entries
+WHERE id = $1 AND user_id = $2`
 
-func entryFromListRow(row gen.ListEntriesRow) Entry {
-	return Entry{
-		ID: row.ID, UserID: row.UserID, VehicleID: row.VehicleID,
-		OccurredAt: row.OccurredAt, FillStatus: row.FillStatus,
-		VehicleMode: row.VehicleMode, DistanceInput: stringPtr(row.DistanceInput),
-		DistanceUnit: row.DistanceUnit, Volume: stringPtr(row.Volume),
-		VolumeUnit: row.VolumeUnit, UnitPrice: stringPtr(row.UnitPrice),
-		Currency: row.Currency, Notes: row.Notes, CreatedAt: row.CreatedAt,
-		UpdatedAt: row.UpdatedAt, RowVersion: row.RowVersion,
-	}
-}
+const listEntriesSQL = `
+SELECT id,user_id,vehicle_id,occurred_at,fill_status,vehicle_mode,distance_input::text,distance_unit,volume::text,volume_unit,unit_price::text,currency,notes,created_at,updated_at,row_version
+FROM fuel_entries
+WHERE user_id = $1 AND vehicle_id = $2
+  AND ($3::timestamptz = '0001-01-01 00:00:00+00'::timestamptz OR (occurred_at,id) < ($3,$4::uuid))
+ORDER BY occurred_at DESC,id DESC
+LIMIT $5`
+
 func stringPtr(value string) *string { return &value }
 
 func valueText(value interface{}) string { return fmt.Sprint(value) }

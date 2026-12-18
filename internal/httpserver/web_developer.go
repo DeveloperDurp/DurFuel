@@ -9,6 +9,7 @@ import (
 
 	contractapi "gitlab.com/fueltracker/fueltracker/api"
 	"gitlab.com/fueltracker/fueltracker/internal/security"
+	"gitlab.com/fueltracker/fueltracker/internal/ui"
 )
 
 func (h *WebHandler) tokens(writer http.ResponseWriter, request *http.Request) {
@@ -20,13 +21,16 @@ func (h *WebHandler) tokens(writer http.ResponseWriter, request *http.Request) {
 	h.noStore(writer)
 	items, err := h.deps.PATs.ListPATs(request.Context(), string(principal.UserID))
 	if err != nil {
-		h.renderError(writer, request, "tokens", "Tokens are temporarily unavailable.", "")
+		h.renderView(writer, request, http.StatusUnprocessableEntity, ui.TokensPage(ui.TokensPageProps{
+			Title: "Personal access tokens", CSRF: h.requestCSRF(request),
+			Error: "Tokens are temporarily unavailable.",
+		}))
 		return
 	}
-	h.render(writer, request, "tokens", webPage{
-		Title: "Personal access tokens", User: principal, SignedIn: true,
-		ShowNav: true, Tokens: items,
-	})
+	h.renderView(writer, request, http.StatusOK, ui.TokensPage(ui.TokensPageProps{
+		Title: "Personal access tokens", CSRF: h.requestCSRF(request),
+		Message: h.takeFlash(request), Tokens: items,
+	}))
 }
 
 func (h *WebHandler) tokenCreate(writer http.ResponseWriter, request *http.Request) {
@@ -44,7 +48,7 @@ func (h *WebHandler) tokenCreate(writer http.ResponseWriter, request *http.Reque
 	if raw := request.FormValue("expires"); raw != "" {
 		parsed, parseErr := time.Parse("2006-01-02", raw)
 		if parseErr != nil {
-			h.renderError(writer, request, "tokens", "Choose a valid expiration date.", "")
+			h.renderTokenError(writer, request, string(principal.UserID), "Choose a valid expiration date.")
 			return
 		}
 		expires = parsed
@@ -54,18 +58,33 @@ func (h *WebHandler) tokenCreate(writer http.ResponseWriter, request *http.Reque
 		ExpiresAt: expires, Scopes: tokenScopes(request.Form["scope"]),
 	})
 	if err != nil {
-		h.renderError(writer, request, "tokens", "Choose a name and at least one valid scope.", "")
+		h.renderTokenError(writer, request, string(principal.UserID), "Choose a name and at least one valid scope.")
 		return
 	}
 	secret, err := issued.Reveal()
 	if err != nil {
-		h.renderError(writer, request, "tokens", "The token could not be revealed.", "")
+		h.renderTokenError(writer, request, string(principal.UserID), "The token could not be revealed.")
 		return
 	}
-	h.render(writer, request, "tokens", webPage{
-		Title: "Token created", User: principal, SignedIn: true,
-		ShowNav: true, Secret: secret,
-	})
+	var items []security.PATRecord
+	if listed, listErr := h.deps.PATs.ListPATs(request.Context(), string(principal.UserID)); listErr == nil {
+		items = listed
+	}
+	h.renderView(writer, request, http.StatusOK, ui.TokensPage(ui.TokensPageProps{
+		Title: "Token created", CSRF: h.requestCSRF(request), Secret: secret, Tokens: items,
+	}))
+}
+
+func (h *WebHandler) renderTokenError(writer http.ResponseWriter, request *http.Request, userID, message string) {
+	var items []security.PATRecord
+	if h.deps.PATs != nil {
+		if listed, err := h.deps.PATs.ListPATs(request.Context(), userID); err == nil {
+			items = listed
+		}
+	}
+	h.renderView(writer, request, http.StatusUnprocessableEntity, ui.TokensPage(ui.TokensPageProps{
+		Title: "Personal access tokens", CSRF: h.requestCSRF(request), Error: message, Tokens: items,
+	}))
 }
 
 func (h *WebHandler) tokenRevoke(writer http.ResponseWriter, request *http.Request) {
@@ -122,13 +141,17 @@ func (h *WebHandler) noStore(writer http.ResponseWriter) {
 func (h *WebHandler) apiDocs(writer http.ResponseWriter, request *http.Request) {
 	body := contractapi.ContractBytes()
 	digest := sha256.Sum256(body)
-	writer.Header().Set("Cache-Control", "public, max-age=300")
-	writer.Header().Set("ETag", `"`+hex.EncodeToString(digest[:])+`"`)
-	if request.Header.Get("If-None-Match") == `"`+hex.EncodeToString(digest[:])+`"` {
-		writer.WriteHeader(http.StatusNotModified)
-		return
+	etag := `"` + hex.EncodeToString(digest[:]) + `"`
+	_, signedIn := h.principal(request)
+	h.noStore(writer)
+	writer.Header().Set("ETag", etag)
+	csrf := ""
+	if signedIn {
+		csrf = h.requestCSRF(request)
 	}
-	h.render(writer, request, "api-docs", webPage{Title: "API documentation", Digest: hex.EncodeToString(digest[:])})
+	h.renderView(writer, request, http.StatusOK, ui.APIDocsPage(ui.APIDocsPageProps{
+		CSRF: csrf, Digest: hex.EncodeToString(digest[:]), ShowNav: signedIn,
+	}))
 }
 
 func (h *WebHandler) apiOpenAPI(writer http.ResponseWriter, _ *http.Request) {

@@ -1,0 +1,607 @@
+package ui
+
+import (
+	"github.com/google/uuid"
+
+	"gitlab.com/fueltracker/fueltracker/internal/fuelentry"
+)
+
+// FuelFormValues holds server-preserved fuel entry form input strings.
+type FuelFormValues struct {
+	OccurredAt       string
+	Distance         string
+	DistanceUnit     string
+	Volume           string
+	VolumeUnit       string
+	UnitPrice        string
+	Currency         string
+	Notes            string
+	FillStatus       string
+	VehicleMode      string
+	ConfirmDuplicate bool
+}
+
+// FuelHistoryProps configures the chronological fuel history view.
+type FuelHistoryProps struct {
+	Title     string
+	CSRF      string
+	VehicleID uuid.UUID
+	Status    string
+	Mode      string
+	Next      string
+	Flash     string
+	Entries   []fuelentry.Entry
+}
+
+// FuelEntryFormProps configures the create/edit fuel entry view.
+type FuelEntryFormProps struct {
+	Title     string
+	CSRF      string
+	VehicleID uuid.UUID
+	Entry     *fuelentry.Entry
+	Version   int64
+	Form      FuelFormValues
+	Error     string
+}
+
+// FuelEntryDetailProps configures the single fuel entry detail view.
+type FuelEntryDetailProps struct {
+	Title     string
+	CSRF      string
+	VehicleID uuid.UUID
+	Entry     *fuelentry.Entry
+}
+
+// FuelEntryImpactProps configures the post-deletion recalculation screen.
+type FuelEntryImpactProps struct {
+	Title     string
+	CSRF      string
+	VehicleID uuid.UUID
+	Flash     string
+	Impact    *fuelentry.Impact
+}
+
+// FuelEntryOOBProps configures the HTMX out-of-band update fragment.
+type FuelEntryOOBProps struct {
+	VehicleID uuid.UUID
+	Entry     *fuelentry.Entry
+	Impact    *fuelentry.Impact
+	Flash     string
+}
+
+// FuelHistoryPage renders the full vehicle fuel history ledger page.
+templ FuelHistoryPage(props FuelHistoryProps) {
+	@Shell(ShellProps{
+		Title:     props.Title,
+		CSRF:      props.CSRF,
+		ShowNav:   true,
+		ActiveNav: "vehicles",
+		Flash:     props.Flash,
+		VehicleNav: &VehicleNavProps{
+			VehicleID: props.VehicleID.String(),
+			ActiveTab: "history",
+		},
+	}) {
+		<div class="fuel-page stack" x-data="fuelEntryForm">
+			@PageHeader("Private vehicle log", props.Title, "A chronological record of every pump stop, including gaps that cannot produce economy.") {
+				<a class="btn btn--primary" href={ templ.SafeURL(VehiclePath(props.VehicleID, "/fuel-entries/new")) }>
+					@IconPlus()
+					<span>Add entry</span>
+				</a>
+			}
+			@FuelHistoryView(props)
+		</div>
+	}
+}
+
+// FuelHistoryView renders both the filter bar and results so HTMX swaps stay synchronized.
+templ FuelHistoryView(props FuelHistoryProps) {
+	<div id="fuel-history-view" class="stack">
+		<form
+			class="filter-bar panel"
+			method="get"
+			action={ templ.SafeURL(VehiclePath(props.VehicleID, "/fuel-entries")) }
+			hx-get={ VehiclePath(props.VehicleID, "/fuel-entries") }
+			hx-target="#fuel-history-view"
+			hx-swap="outerHTML"
+			hx-push-url="true"
+			hx-sync="this:replace"
+		>
+			<div class="field-block filter-bar__field">
+				<label class="field-label" for="filter-status">Status</label>
+				<div class="select-wrap">
+					<select class="field select" id="filter-status" name="status">
+						<option value="" selected?={ props.Status == "" }>All statuses</option>
+						<option value="full" selected?={ props.Status == "full" }>Full</option>
+						<option value="partial" selected?={ props.Status == "partial" }>Partial</option>
+						<option value="missed" selected?={ props.Status == "missed" }>Missed</option>
+					</select>
+				</div>
+			</div>
+			<input type="hidden" name="fill_status" value={ props.Status }/>
+			<div class="field-block filter-bar__field">
+				<label class="field-label" for="filter-mode">Distance mode</label>
+				<div class="select-wrap">
+					<select class="field select" id="filter-mode" name="mode">
+						<option value="" selected?={ props.Mode == "" }>All modes</option>
+						<option value="odometer" selected?={ props.Mode == "odometer" }>Odometer</option>
+						<option value="trip" selected?={ props.Mode == "trip" }>Trip</option>
+					</select>
+				</div>
+			</div>
+			<div class="filter-bar__actions cluster">
+				<button class="btn btn--secondary" type="submit">Filter</button>
+				if props.Status != "" || props.Mode != "" {
+					<a
+						class="btn btn--ghost"
+						href={ templ.SafeURL(VehiclePath(props.VehicleID, "/fuel-entries")) }
+						hx-get={ VehiclePath(props.VehicleID, "/fuel-entries") }
+						hx-target="#fuel-history-view"
+						hx-swap="outerHTML"
+						hx-push-url="true"
+					>Reset</a>
+				}
+				<span class="htmx-indicator small" role="status">
+					<span class="spinner" aria-hidden="true"></span>
+					<span>Loading history...</span>
+				</span>
+			</div>
+		</form>
+		@FuelHistoryFragment(props)
+	</div>
+}
+
+// FuelHistoryFragment renders the swappable entry history section for HTMX filtering and pagination.
+templ FuelHistoryFragment(props FuelHistoryProps) {
+	<section id="entry-history" class="stack" aria-live="polite">
+		<p class="field-hint">
+			Economy is unavailable for first baselines, missed markers, and incomplete chains.
+		</p>
+		<div class="panel stack" data-filter={ "status=" + props.Status + "&mode=" + props.Mode }>
+			<div class="panel__head cluster cluster--between">
+				<h2 class="h2">Recent entries</h2>
+				<span class="badge badge--neutral num">{ FormatInt(len(props.Entries)) } shown</span>
+			</div>
+			if len(props.Entries) > 0 {
+				<div class="entry-list">
+					for _, item := range props.Entries {
+						<article class={ entryRowClass(item.FillStatus) } id={ "entry-" + item.ID.String() }>
+							<div class="entry-row__primary stack stack--tight">
+								<div class="cluster">
+									<a class="link link--standalone num" href={ templ.SafeURL(EntryPath(item.VehicleID, item.ID, "")) }>
+										{ FormatDateTime(item.OccurredAt) }
+									</a>
+									@Badge(FillStatusVariant(item.FillStatus), item.FillStatus)
+								</div>
+								<p class="small">
+									<span>{ ModeLabel(item.VehicleMode) }</span>
+									<span aria-hidden="true"> · </span>
+									<span class="num">{ FormatMeasure(item.DistanceInput, item.DistanceUnit) }</span>
+								</p>
+								if PtrString(item.Notes) != "" {
+									<p class="caption entry-row__notes">{ PtrString(item.Notes) }</p>
+								}
+							</div>
+							<div class="entry-measure stack stack--tight">
+								if item.FillStatus == "missed" {
+									<span class="small">Missed marker</span>
+								} else {
+									<span class="entry-measure__volume num">{ FormatMeasure(item.Volume, item.VolumeUnit) }</span>
+									if PtrString(item.UnitPrice) != "" {
+										<span class="caption num">{ FormatMeasure(item.UnitPrice, item.Currency) } / unit</span>
+									}
+								}
+							</div>
+							<div class="entry-row__actions cluster">
+								<a class="btn btn--secondary btn--compact" href={ templ.SafeURL(EntryPath(item.VehicleID, item.ID, "/edit")) }>Edit</a>
+								<a class="btn btn--ghost btn--compact btn--danger-text" href={ templ.SafeURL(EntryPath(item.VehicleID, item.ID, "/delete")) }>Delete</a>
+							</div>
+						</article>
+					}
+				</div>
+			} else {
+				<div class="state state-empty">
+					@IconList()
+					<h3 class="h3">No entries match this filter</h3>
+					<p class="small">Try clearing the filter or record a new fill-up for this vehicle.</p>
+					<a class="btn btn--primary" href={ templ.SafeURL(VehiclePath(props.VehicleID, "/fuel-entries/new")) }>Add entry</a>
+				</div>
+			}
+			if props.Next != "" {
+				<div class="panel__foot">
+					<a
+						class="btn btn--secondary"
+						href={ templ.SafeURL(FuelHistoryQuery(props.Next, props.Status, props.Mode)) }
+						hx-get={ FuelHistoryQuery(props.Next, props.Status, props.Mode) }
+						hx-target="#fuel-history-view"
+						hx-swap="outerHTML"
+						hx-sync="this:replace"
+					>Load older entries</a>
+				</div>
+			}
+		</div>
+	</section>
+}
+
+// FuelEntryFormPage renders the full page for creating or editing a fuel entry.
+templ FuelEntryFormPage(props FuelEntryFormProps) {
+	@Shell(ShellProps{
+		Title:     props.Title,
+		CSRF:      props.CSRF,
+		ShowNav:   true,
+		ActiveNav: "vehicles",
+		VehicleNav: &VehicleNavProps{
+			VehicleID: props.VehicleID.String(),
+			ActiveTab: "history",
+		},
+	}) {
+		@FuelEntryFormContent(props)
+	}
+}
+
+// FuelEntryFormContent renders the fuel entry form card with CSP-safe AlpineJS interactivity.
+templ FuelEntryFormContent(props FuelEntryFormProps) {
+	<div id="fuel-entry-form-shell" class="fuel-page stack">
+		@PageHeader("Fuel entry", props.Title, "Record what happened at the pump. The server checks chronology and calculation rules.") {
+			<a class="btn btn--secondary" href={ templ.SafeURL(VehiclePath(props.VehicleID, "/fuel-entries")) }>Back to history</a>
+		}
+		if props.Error != "" {
+			@Alert("error", fuelErrorTitle(props.Form.ConfirmDuplicate), props.Error)
+		}
+		<section class="panel stack">
+			<form
+				method="post"
+				action={ templ.SafeURL(fuelFormAction(props)) }
+				class="stack"
+				x-data="fuelEntryForm"
+				data-initial-mode={ props.Form.VehicleMode }
+				data-initial-status={ props.Form.FillStatus }
+				data-initial-volume={ props.Form.Volume }
+				data-initial-price={ props.Form.UnitPrice }
+				data-initial-currency={ props.Form.Currency }
+				@submit="startSubmit"
+				:aria-busy="submitting"
+			>
+				<input type="hidden" name="csrf_token" value={ props.CSRF }/>
+				<input type="hidden" name="confirm_duplicate" value={ boolAttr(props.Form.ConfirmDuplicate) }/>
+				if props.Entry != nil {
+					<input type="hidden" name="version" value={ FormatInt64(props.Version) }/>
+				}
+				<div class="form-grid">
+					<div class="field-block">
+						<label class="field-label" for="entry-occurred-at">Date and time</label>
+						<input
+							class="field num"
+							id="entry-occurred-at"
+							required
+							type="datetime-local"
+							name="occurred_at"
+							value={ props.Form.OccurredAt }
+						/>
+					</div>
+					<fieldset class="radio-fieldset">
+						<legend class="field-label">Distance mode</legend>
+						<div class="radio-group">
+							<label class="radio-card">
+								<input
+									type="radio"
+									name="vehicle_mode"
+									value="odometer"
+									checked?={ props.Form.VehicleMode == "" || props.Form.VehicleMode == "odometer" }
+									x-model="mode"
+								/>
+								<span>Odometer reading</span>
+							</label>
+							<label class="radio-card">
+								<input
+									type="radio"
+									name="vehicle_mode"
+									value="trip"
+									checked?={ props.Form.VehicleMode == "trip" }
+									x-model="mode"
+								/>
+								<span>Trip distance</span>
+							</label>
+						</div>
+					</fieldset>
+					<div class="field-block">
+						<label class="field-label" for="entry-distance">Distance</label>
+						<input
+							class="field num"
+							id="entry-distance"
+							required
+							inputmode="decimal"
+							name="distance"
+							value={ props.Form.Distance }
+						/>
+						<span class="field-hint" x-show="isOdometer">The vehicle reading at this fill-up.</span>
+						<span class="field-hint" x-cloak x-show="isTrip">Distance driven since the prior fill-up.</span>
+					</div>
+					<div class="field-block">
+						<label class="field-label" for="entry-distance-unit">Distance unit</label>
+						<div class="select-wrap">
+							<select class="field select" id="entry-distance-unit" name="distance_unit">
+								<option value="km" selected?={ props.Form.DistanceUnit == "" || props.Form.DistanceUnit == "km" }>km</option>
+								<option value="mi" selected?={ props.Form.DistanceUnit == "mi" }>mi</option>
+							</select>
+						</div>
+					</div>
+					<fieldset class="radio-fieldset wide">
+						<legend class="field-label">Fill status</legend>
+						<div class="radio-group radio-group--3">
+							<label class="radio-card">
+								<input
+									type="radio"
+									name="fill_status"
+									value="full"
+									checked?={ props.Form.FillStatus == "" || props.Form.FillStatus == "full" }
+									x-model="status"
+								/>
+								<span>Full</span>
+							</label>
+							<label class="radio-card">
+								<input
+									type="radio"
+									name="fill_status"
+									value="partial"
+									checked?={ props.Form.FillStatus == "partial" }
+									x-model="status"
+								/>
+								<span>Partial</span>
+							</label>
+							<label class="radio-card">
+								<input
+									type="radio"
+									name="fill_status"
+									value="missed"
+									checked?={ props.Form.FillStatus == "missed" }
+									x-model="status"
+								/>
+								<span>Missed</span>
+							</label>
+						</div>
+					</fieldset>
+					<div class="field-block" x-show="showPurchaseFields">
+						<label class="field-label" for="entry-volume">Volume</label>
+						<input
+							class="field num"
+							id="entry-volume"
+							inputmode="decimal"
+							name="volume"
+							value={ props.Form.Volume }
+							x-model="volume"
+							:disabled="isMissed"
+						/>
+						<span class="field-hint">Required for full and partial fills.</span>
+					</div>
+					<div class="field-block" x-show="showPurchaseFields">
+						<label class="field-label" for="entry-volume-unit">Volume unit</label>
+						<div class="select-wrap">
+							<select class="field select" id="entry-volume-unit" name="volume_unit" :disabled="isMissed">
+								<option value="l" selected?={ props.Form.VolumeUnit == "" || props.Form.VolumeUnit == "l" }>litres</option>
+								<option value="gal_us" selected?={ props.Form.VolumeUnit == "gal_us" }>US gallons</option>
+								<option value="gal_imp" selected?={ props.Form.VolumeUnit == "gal_imp" }>Imperial gallons</option>
+							</select>
+						</div>
+					</div>
+					<div class="field-block" x-show="showPurchaseFields">
+						<label class="field-label" for="entry-unit-price">Price per volume</label>
+						<input
+							class="field num"
+							id="entry-unit-price"
+							inputmode="decimal"
+							name="unit_price"
+							value={ props.Form.UnitPrice }
+							x-model="unitPrice"
+							:disabled="isMissed"
+						/>
+					</div>
+					<div class="field-block" x-show="showPurchaseFields">
+						<label class="field-label" for="entry-currency">Currency</label>
+						<input
+							class="field"
+							id="entry-currency"
+							name="currency"
+							maxlength="3"
+							value={ props.Form.Currency }
+							x-model="currency"
+							:disabled="isMissed"
+						/>
+					</div>
+					<div class="estimate-strip wide" x-cloak x-show="hasEstimate" aria-live="polite">
+						<span class="small">Estimated total at pump</span>
+						<strong class="num" x-text="estimatedTotal"></strong>
+					</div>
+					<div class="field-block wide">
+						<label class="field-label" for="entry-notes">Notes</label>
+						<textarea class="field field--textarea" id="entry-notes" name="notes" rows="4">{ props.Form.Notes }</textarea>
+					</div>
+				</div>
+				<p class="field-hint">
+					Missed markers cannot have purchase volume. Economy remains unavailable until the next valid full chain; the history will explain the gap.
+				</p>
+				<div class="form-actions">
+					<button class="btn btn--primary" type="submit" :disabled="submitting" :aria-busy="submitting">
+						<span class="spinner" aria-hidden="true"></span>
+						<span class="htmx-indicator">Saving...</span>
+						<span x-show="notSubmitting">Save entry</span>
+					</button>
+					<a class="btn btn--secondary" href={ templ.SafeURL(VehiclePath(props.VehicleID, "/fuel-entries")) }>Cancel</a>
+				</div>
+			</form>
+		</section>
+	</div>
+}
+
+// FuelEntryDetailPage renders the detailed ledger view for one fuel entry.
+templ FuelEntryDetailPage(props FuelEntryDetailProps) {
+	@Shell(ShellProps{
+		Title:     props.Title,
+		CSRF:      props.CSRF,
+		ShowNav:   true,
+		ActiveNav: "vehicles",
+		VehicleNav: &VehicleNavProps{
+			VehicleID: props.VehicleID.String(),
+			ActiveTab: "history",
+		},
+	}) {
+		@FuelEntryDetailContent(props)
+	}
+}
+
+// FuelEntryDetailContent renders the entry detail card content.
+templ FuelEntryDetailContent(props FuelEntryDetailProps) {
+	<div class="fuel-page stack">
+		@PageHeader("Entry detail", FormatDateTime(props.Entry.OccurredAt), props.Entry.FillStatus+" fill · "+ModeLabel(props.Entry.VehicleMode)+" tracking") {
+			<a class="btn btn--secondary" href={ templ.SafeURL(EntryPath(props.VehicleID, props.Entry.ID, "/edit")) }>Edit</a>
+			<a class="btn btn--destructive" href={ templ.SafeURL(EntryPath(props.VehicleID, props.Entry.ID, "/delete")) }>Delete</a>
+		}
+		<section class="panel stack">
+			<div class="cluster cluster--between">
+				<h2 class="h2">Recorded measurements</h2>
+				@Badge(FillStatusVariant(props.Entry.FillStatus), props.Entry.FillStatus)
+			</div>
+			<dl class="detail-grid">
+				<dt>Distance</dt>
+				<dd class="num">{ FormatMeasure(props.Entry.DistanceInput, props.Entry.DistanceUnit) }</dd>
+				<dt>Volume</dt>
+				<dd class="num">{ FormatMeasure(props.Entry.Volume, props.Entry.VolumeUnit) }</dd>
+				<dt>Price</dt>
+				<dd class="num">{ FormatMeasure(props.Entry.UnitPrice, props.Entry.Currency) }</dd>
+				<dt>Notes</dt>
+				<dd>{ entryNotesOrDash(props.Entry.Notes) }</dd>
+			</dl>
+			<div class="panel__foot">
+				<p class="field-hint">
+					Economy is unavailable when this entry is the first baseline, a missed marker, or part of an incomplete chain. The next valid full fill will re-establish the comparison.
+				</p>
+			</div>
+		</section>
+	</div>
+}
+
+// FuelEntryDeletePage renders the deletion impact confirmation page.
+templ FuelEntryDeletePage(props FuelEntryDetailProps) {
+	@Shell(ShellProps{
+		Title:     props.Title,
+		CSRF:      props.CSRF,
+		ShowNav:   true,
+		ActiveNav: "vehicles",
+		VehicleNav: &VehicleNavProps{
+			VehicleID: props.VehicleID.String(),
+			ActiveTab: "history",
+		},
+	}) {
+		@FuelEntryDeleteContent(props)
+	}
+}
+
+// FuelEntryDeleteContent renders the deletion impact panel.
+templ FuelEntryDeleteContent(props FuelEntryDetailProps) {
+	<div class="fuel-page stack">
+		<section class="panel panel--warning stack">
+			<div class="stack stack--tight">
+				<p class="eyebrow">Calculation impact</p>
+				<h1 class="h1">Delete this fuel entry?</h1>
+				<p>
+					Deleting this { props.Entry.FillStatus } marker recalculates the surrounding history. Any economy values for following intervals may change.
+				</p>
+			</div>
+			<ul class="impact-list">
+				<li>Following intervals are recalculated atomically.</li>
+				<li>Partial and missed chains remain explicitly explained.</li>
+				<li>This cannot be undone.</li>
+			</ul>
+			<form
+				class="form-actions"
+				method="post"
+				action={ templ.SafeURL(EntryPath(props.VehicleID, props.Entry.ID, "/delete")) }
+			>
+				<input type="hidden" name="csrf_token" value={ props.CSRF }/>
+				<input type="hidden" name="version" value={ FormatInt64(props.Entry.RowVersion) }/>
+				<input type="hidden" name="confirm_delete" value="true"/>
+				<button class="btn btn--destructive" type="submit">Delete and recalculate</button>
+				<a class="btn btn--secondary" href={ templ.SafeURL(EntryPath(props.VehicleID, props.Entry.ID, "")) }>Cancel</a>
+			</form>
+		</section>
+	</div>
+}
+
+// FuelEntryImpactPage renders the post-delete recalculation summary page.
+templ FuelEntryImpactPage(props FuelEntryImpactProps) {
+	@Shell(ShellProps{
+		Title:     props.Title,
+		CSRF:      props.CSRF,
+		ShowNav:   true,
+		ActiveNav: "vehicles",
+		Flash:     props.Flash,
+		VehicleNav: &VehicleNavProps{
+			VehicleID: props.VehicleID.String(),
+			ActiveTab: "history",
+		},
+	}) {
+		@FuelEntryImpactContent(props)
+	}
+}
+
+// FuelEntryImpactContent renders the post-delete recalculation card.
+templ FuelEntryImpactContent(props FuelEntryImpactProps) {
+	<div class="fuel-page stack">
+		<section class="panel stack">
+			<p class="eyebrow">Recalculation complete</p>
+			<h1 class="h1">History recalculated</h1>
+			<p>
+				Rows, summary totals, and chart data are invalidated together. Return to history or statistics to inspect the authoritative result.
+			</p>
+			<div class="cluster">
+				<a class="btn btn--primary" href={ templ.SafeURL(VehiclePath(props.VehicleID, "/fuel-entries")) }>Return to history</a>
+				<a class="btn btn--secondary" href={ templ.SafeURL(VehiclePath(props.VehicleID, "/statistics")) }>View statistics</a>
+			</div>
+		</section>
+	</div>
+}
+
+// FuelEntryOOBFragment renders the HTMX out-of-band update fragment after a fuel mutation.
+templ FuelEntryOOBFragment(props FuelEntryOOBProps) {
+	<div id="flash" hx-swap-oob="true" class="alert alert--success" role="status">{ props.Flash }</div>
+	if props.Entry != nil {
+		<div id={ "entry-" + props.Entry.ID.String() } hx-swap-oob="delete"></div>
+	}
+	if props.Impact != nil {
+		<div id="summary" hx-swap-oob="true" data-chart-invalidate="true">
+			History recalculated through { props.Impact.Until.Format("02 Jan 2006") }
+		</div>
+	}
+	<p class="field-hint">
+		Economy is unavailable across an incomplete chain; the next valid full fill restores a comparable interval.
+	</p>
+}
+
+func fuelFormAction(props FuelEntryFormProps) string {
+	base := "/vehicles/" + props.VehicleID.String() + "/fuel-entries"
+	if props.Entry != nil {
+		return base + "/" + props.Entry.ID.String() + "/edit"
+	}
+	return base
+}
+
+func fuelErrorTitle(confirmDuplicate bool) string {
+	if confirmDuplicate {
+		return "Possible duplicate entry"
+	}
+	return "Check your fuel entry"
+}
+
+func entryRowClass(status string) string {
+	if status == "partial" || status == "missed" {
+		return "entry-row entry-row--warn"
+	}
+	return "entry-row"
+}
+
+func entryNotesOrDash(notes *string) string {
+	if text := PtrString(notes); text != "" {
+		return text
+	}
+	return "—"
+}

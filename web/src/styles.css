@@ -3,7 +3,7 @@
 @import "./fuel-entry.css";
 
 [x-cloak] {
-  display: none;
+  display: none !important;
 }
 
 .chart-runtime {
@@ -18,16 +18,11 @@
   aspect-ratio: 2 / 1;
 }
 
-.report-controls,
-.summary-grid {
-  align-items: end;
-  margin-block-end: var(--space-6);
-}
-
 .summary-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
   gap: var(--space-4);
+  margin-block-end: var(--space-6);
 }
 
 .summary-grid .panel {
@@ -42,14 +37,13 @@
   display: block;
   inline-size: 100%;
   block-size: var(--chart-block);
-  margin-block: var(--space-4);
 }
 
 .chart-points {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  margin-block-end: var(--space-4);
+  margin: 0;
   padding-inline-start: 0;
   list-style: none;
 }
@@ -65,7 +59,17 @@
   border-radius: var(--radius-md);
   background: var(--panel);
   color: var(--ink-2);
-  font: var(--text-sm) var(--font-mono);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-micro) var(--ease-standard),
+    border-color var(--dur-micro) var(--ease-standard);
+}
+
+.chart-point:hover {
+  background: var(--slate-50);
+  border-color: var(--ink-3);
 }
 
 .chart-point.is-linked,
@@ -77,14 +81,16 @@
 .chart-point:focus-visible,
 .table tr:focus-visible {
   outline: var(--focus-ring-w) solid var(--focus-ring);
-  outline-offset: 2px;
+  outline-offset: var(--focus-ring-offset);
 }
 
 @media print {
   .app-header,
+  .vehicle-subnav,
   .report-controls,
   .chart-points,
-  .chart-runtime {
+  .chart-runtime,
+  .shell__footer {
     display: none;
   }
 
@@ -94,9 +100,25 @@
   }
 }
 
+@media (forced-colors: active) {
+  a.btn--primary,
+  a.btn--destructive {
+    color: var(--on-action);
+  }
+
+  a.btn--secondary,
+  a.btn--ghost {
+    color: CanvasText;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .chart-point,
-  .table tr {
+  .table tr,
+  .htmx-indicator,
+  .nav-link,
+  .radio-card,
+  .entry-row {
     transition: none;
   }
 }

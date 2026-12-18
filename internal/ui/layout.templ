@@ -1,0 +1,87 @@
+package ui
+
+// ShellProps configures the shared document shell.
+type ShellProps struct {
+	Title      string
+	CSRF       string
+	ShowNav    bool
+	ActiveNav  string
+	Flash      string
+	FlashError string
+	VehicleNav *VehicleNavProps
+}
+
+// Shell renders the full HTML document with strict-CSP assets, navigation, and flash slot.
+templ Shell(props ShellProps) {
+	<!doctype html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width,initial-scale=1"/>
+			<meta name="csrf-token" content={ props.CSRF }/>
+			<title>{ props.Title } · Fueltracker</title>
+			<link rel="stylesheet" href="/styles.css"/>
+			<script src="/app.js" defer></script>
+		</head>
+		<body x-data="fueltrackerShell">
+			<a class="skip-link" href="#main-content">Skip to main content</a>
+			<header class="shell__header app-header" x-data="mobileNav">
+				<div class="wrap shell__header-inner">
+					<a class="shell__brand wordmark" href="/">
+						@IconFuel()
+						<span>Fueltracker</span>
+					</a>
+					if props.ShowNav {
+						<button
+							class="btn btn--ghost nav-toggle"
+							type="button"
+							aria-controls="primary-nav"
+							:aria-expanded="expandedText"
+							@click="toggle"
+						>
+							@IconMenu()
+							<span>Menu</span>
+						</button>
+						<nav id="primary-nav" class="shell__nav" :class="navClass" aria-label="Primary">
+							<a class="nav-link" href="/dashboard" aria-current={ navCurrent(props.ActiveNav == "dashboard") }>Dashboard</a>
+							<a class="nav-link" href="/vehicles" aria-current={ navCurrent(props.ActiveNav == "vehicles") }>Vehicles</a>
+							<a class="nav-link" href="/sessions" aria-current={ navCurrent(props.ActiveNav == "sessions") }>Sessions</a>
+							<a class="nav-link" href="/tokens" aria-current={ navCurrent(props.ActiveNav == "tokens") }>Tokens</a>
+							<a class="nav-link" href="/docs/api" aria-current={ navCurrent(props.ActiveNav == "docs") }>API docs</a>
+							<form class="nav-logout" method="post" action="/logout">
+								<input type="hidden" name="csrf_token" value={ props.CSRF }/>
+								<button class="btn btn--ghost nav-signout" type="submit">Sign out</button>
+							</form>
+						</nav>
+					}
+				</div>
+			</header>
+			if props.Flash != "" {
+				@FlashBanner(props.Flash, "success")
+			} else if props.FlashError != "" {
+				@FlashBanner(props.FlashError, "error")
+			} else {
+				<div id="flash" class="flash-slot" aria-live="polite"></div>
+			}
+			<main id="main-content" class="shell__main page wrap">
+				if props.VehicleNav != nil {
+					@VehicleSubNav(*props.VehicleNav)
+				}
+				{ children... }
+			</main>
+			<footer class="shell__footer">
+				<div class="wrap shell__footer-inner">
+					<p class="small">Fueltracker · Private vehicle fuel ledger</p>
+					<p class="caption">Exact source measurements · Tabular logbook</p>
+				</div>
+			</footer>
+		</body>
+	</html>
+}
+
+func navCurrent(active bool) string {
+	if active {
+		return "page"
+	}
+	return ""
+}

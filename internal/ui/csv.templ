@@ -1,0 +1,251 @@
+package ui
+
+import (
+	"github.com/google/uuid"
+
+	"gitlab.com/fueltracker/fueltracker/internal/importer"
+)
+
+// CSVPageProps configures the CSV import/export portability pages and HTMX fragments.
+type CSVPageProps struct {
+	Title     string
+	CSRF      string
+	VehicleID uuid.UUID
+	Message   string
+	Preview   *importer.Preview
+}
+
+// CSVPage renders the full vehicle CSV import and export page.
+templ CSVPage(props CSVPageProps) {
+	@Shell(ShellProps{
+		Title:      props.Title,
+		CSRF:       props.CSRF,
+		ShowNav:    true,
+		ActiveNav:  "vehicles",
+		VehicleNav: csvVehicleNav(props.VehicleID),
+	}) {
+		@PageHeader("Fueltracker / portability", props.Title, "Move authoritative fuel records in and out without changing units or values.")
+		if props.Message != "" {
+			<section class="panel stack">
+				@Alert("success", "Import complete", props.Message)
+				<div class="cluster">
+					<a class="btn btn--primary" href="/">Return to dashboard</a>
+					if props.VehicleID != uuid.Nil {
+						<a class="btn btn--secondary" href={ templ.SafeURL(VehiclePath(props.VehicleID, "/fuel-entries")) }>View fuel history</a>
+					}
+				</div>
+			</section>
+		} else {
+			<section class="panel stack" aria-labelledby="import-title">
+				<div class="cluster cluster--between">
+					<div class="stack stack--tight">
+						<h2 class="h2" id="import-title">Import CSV</h2>
+						<p class="small">Upload a version 1 CSV to review it before anything is committed.</p>
+					</div>
+					<a class="btn btn--secondary" href="/csv/template">
+						@IconDownload()
+						<span>Download template</span>
+					</a>
+				</div>
+				<form
+					method="post"
+					action={ templ.SafeURL(VehiclePath(props.VehicleID, "/data")) }
+					enctype="multipart/form-data"
+					class="stack"
+					hx-post={ VehiclePath(props.VehicleID, "/data") }
+					hx-target="#csv-preview"
+					hx-swap="innerHTML"
+					x-data="csvUploadForm"
+					@submit="startUpload"
+					@htmx:before-request="beginUpload"
+					@htmx:after-request="finishUpload"
+					@htmx:response-error="finishUpload"
+					@htmx:send-error="finishUpload"
+				>
+					<input type="hidden" name="csrf_token" value={ props.CSRF }/>
+					<div class="field-block">
+						<label class="field-label" for="csv-file">CSV file</label>
+						<input
+							class="field field--file"
+							id="csv-file"
+							name="file"
+							type="file"
+							accept=".csv,text/csv"
+							required
+							aria-describedby="csv-help"
+							@change="onFileChange"
+						/>
+						<p id="csv-help" class="field-hint">
+							UTF-8 CSV (up to 10 MiB, subject to server request limit). Uploading only creates a review batch.
+						</p>
+						<p class="small num" x-cloak x-show="hasFile" x-text="fileSummary"></p>
+					</div>
+					<div class="cluster">
+						<button class="btn btn--primary" type="submit" :disabled="uploading" :aria-busy="uploading">
+							<span class="spinner" aria-hidden="true"></span>
+							<span>Preview import</span>
+						</button>
+						<span class="htmx-indicator small">Staging preview...</span>
+					</div>
+				</form>
+			</section>
+			<section id="csv-preview" aria-live="polite">
+				if props.Preview != nil {
+					@CSVPreviewFragment(props)
+				}
+			</section>
+			<section class="panel stack" aria-labelledby="export-title">
+				<div class="stack stack--tight">
+					<h2 class="h2" id="export-title">Export CSV</h2>
+					<p class="small">Download this vehicle's records as a streamed, spreadsheet-safe CSV.</p>
+				</div>
+				<form method="get" action={ templ.SafeURL(VehiclePath(props.VehicleID, "/export")) } class="export-form">
+					<div class="field-block">
+						<label class="field-label" for="from">From</label>
+						<input class="field num" id="from" name="from" type="date"/>
+					</div>
+					<div class="field-block">
+						<label class="field-label" for="until">Until</label>
+						<input class="field num" id="until" name="until" type="date"/>
+					</div>
+					<div class="export-form__action">
+						<button class="btn btn--secondary" type="submit">
+							@IconDownload()
+							<span>Download export</span>
+						</button>
+					</div>
+				</form>
+			</section>
+		}
+	}
+}
+
+// CSVPreviewFragment renders the staged import preview panel for HTMX swaps or full-page render.
+templ CSVPreviewFragment(props CSVPageProps) {
+	<div id="csv-preview-box" hx-target="#csv-preview">
+		<section class="panel stack" aria-labelledby="preview-title">
+			<div class="cluster cluster--between">
+				<div class="stack stack--tight">
+					<p class="eyebrow">Review batch</p>
+					<h2 class="h2" id="preview-title">{ props.Preview.Batch.Filename }</h2>
+					<p class="small">
+						Expires { FormatOptionalTime(props.Preview.Batch.ExpiresAt, "15:04 UTC", "soon") }. No entries have been committed.
+					</p>
+				</div>
+				@Badge("ok", FormatInt(props.Preview.RowCount)+" rows")
+			</div>
+			if len(props.Preview.Report.Advisories) > 0 {
+				<div class="alert alert--warning" role="status">
+					@IconAlertTriangle()
+					<div class="alert__content">
+						<p class="alert__title">Duplicate advisory.</p>
+						<p class="alert__body">
+							{ FormatInt(len(props.Preview.Report.Advisories)) } repeated fingerprint(s) found. Review before confirming.
+						</p>
+					</div>
+				</div>
+			}
+			if props.Preview.Rejected > 0 {
+				<div class="alert alert--error" role="alert">
+					@IconAlertOctagon()
+					<div class="alert__content">
+						<p class="alert__title">{ FormatInt(props.Preview.Rejected) } row error(s).</p>
+						<p class="alert__body">
+							Invalid rows prevent confirmation.
+							<a class="link" href={ templ.SafeURL("/imports/" + props.Preview.Batch.ID.String() + "/errors.csv") }>Download error report</a>.
+						</p>
+					</div>
+				</div>
+			}
+			<p class="mapping-note">
+				<strong>Schema mapping:</strong> version 1 canonical fields; source units are retained, never guessed.
+			</p>
+			<div class="table-wrap">
+				<table class="table">
+					<caption class="visually-hidden">CSV row preview</caption>
+					<thead>
+						<tr>
+							<th scope="col">Rows</th>
+							<th scope="col">Status</th>
+							<th scope="col">Diagnostic</th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr>
+							<th scope="row" class="num">{ RowRange(props.Preview.RowCount) }</th>
+							<td>@Badge("ok", "Accepted")</td>
+							<td>Validated and staged for review</td>
+						</tr>
+						if props.Preview.Rejected > 0 {
+							<tr class="is-warn">
+								<th scope="row" class="num">{ FormatInt(props.Preview.RowCount + 1) }</th>
+								<td>@Badge("err", "Rejected")</td>
+								<td>See error report for the row-specific message</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+			<div class="form-actions">
+				<form method="post" action={ templ.SafeURL("/imports/" + props.Preview.Batch.ID.String() + "/confirm") }>
+					<input type="hidden" name="csrf_token" value={ props.CSRF }/>
+					<input type="hidden" name="version" value={ FormatInt64(props.Preview.Batch.RowVersion) }/>
+					<button class="btn btn--primary" type="submit" disabled?={ props.Preview.Rejected > 0 }>
+						Confirm import
+					</button>
+				</form>
+				<form method="post" action={ templ.SafeURL("/imports/" + props.Preview.Batch.ID.String() + "/cancel") }>
+					<input type="hidden" name="csrf_token" value={ props.CSRF }/>
+					<input type="hidden" name="version" value={ FormatInt64(props.Preview.Batch.RowVersion) }/>
+					<button class="btn btn--secondary" type="submit">Cancel</button>
+				</form>
+			</div>
+		</section>
+	</div>
+}
+
+// CSVErrorFragment renders an inline HTMX CSV error panel.
+templ CSVErrorFragment(props CSVPageProps) {
+	<section class="panel alert alert--error stack" role="alert">
+		<div class="cluster">
+			@IconAlertOctagon()
+			<h2 class="h3">CSV import problem</h2>
+		</div>
+		<p>{ props.Message }</p>
+		<div>
+			<a class="link nav-action-link" href="/">Reload import page</a>
+		</div>
+	</section>
+}
+
+// CSVErrorPage renders a full-page CSV error response for non-HTMX submissions.
+templ CSVErrorPage(props CSVPageProps) {
+	@Shell(ShellProps{
+		Title:      props.Title,
+		CSRF:       props.CSRF,
+		ShowNav:    true,
+		ActiveNav:  "vehicles",
+		VehicleNav: csvVehicleNav(props.VehicleID),
+	}) {
+		<section class="panel alert alert--error stack" role="alert">
+			<div class="cluster">
+				@IconAlertOctagon()
+				<h1 class="h2">CSV import problem</h1>
+			</div>
+			<p>{ props.Message }</p>
+			<div>
+				<a class="btn btn--secondary" href="/">Reload import page</a>
+			</div>
+		</section>
+	}
+}
+
+func csvVehicleNav(vehicleID uuid.UUID) *VehicleNavProps {
+	if vehicleID == uuid.Nil {
+		return nil
+	}
+	return &VehicleNavProps{
+		VehicleID: vehicleID.String(),
+		ActiveTab: "data",
+	}
+}

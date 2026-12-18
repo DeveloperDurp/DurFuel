@@ -209,3 +209,44 @@ func TestService_invalid_timezone_is_rejected(t *testing.T) {
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrConfirmationRequired)
 }
+
+func TestService_changeMode_enforces_version_and_updateWithMode_is_atomic(t *testing.T) {
+	repo := newFakeRepository()
+	svc := NewService(repo, fixedClock)
+	created, err := svc.Create(context.Background(), ownerID, validInput())
+	require.NoError(t, err)
+
+	// Concurrent session changes mode to trip, bumping RowVersion.
+	concurrent, err := svc.ChangeMode(context.Background(), ownerID, created.ID, "trip", true, created.Version)
+	require.NoError(t, err)
+	require.Equal(t, created.Version+1, concurrent.Version)
+
+	// Stale ChangeMode targeting the already-applied mode must still return ErrConflict.
+	_, err = svc.ChangeMode(context.Background(), ownerID, created.ID, "trip", true, created.Version)
+	require.ErrorIs(t, err, store.ErrConflict)
+
+	// UpdateWithMode rejects invalid profile fields (e.g., year 2100) without mutating mode or creating an epoch.
+	badYear := 2100
+	badInput := validInput()
+	badInput.Mode = "odometer"
+	badInput.Year = &badYear
+	epochsBefore := len(repo.epochs)
+	_, err = svc.UpdateWithMode(context.Background(), ownerID, created.ID, badInput, true, concurrent.Version)
+	require.Error(t, err)
+	require.Equal(t, epochsBefore, len(repo.epochs))
+	reloaded, err := svc.Get(context.Background(), ownerID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, TrackingMode("trip"), reloaded.Mode)
+	require.Equal(t, concurrent.Version, reloaded.Version)
+
+	// Valid UpdateWithMode commits profile and new mode epoch atomically in a single version increment.
+	goodInput := validInput()
+	goodInput.Nickname = "Atomic Update"
+	goodInput.Mode = "odometer"
+	updated, err := svc.UpdateWithMode(context.Background(), ownerID, created.ID, goodInput, true, concurrent.Version)
+	require.NoError(t, err)
+	require.Equal(t, "Atomic Update", updated.Nickname)
+	require.Equal(t, TrackingMode("odometer"), updated.Mode)
+	require.Equal(t, concurrent.Version+1, updated.Version)
+	require.Equal(t, epochsBefore+1, len(repo.epochs))
+}

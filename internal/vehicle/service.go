@@ -109,6 +109,46 @@ func (s *Service) Update(
 	return fromStore(updated)
 }
 
+// ValidateInput validates vehicle profile fields without persisting changes.
+func ValidateInput(input Input, now time.Time) error {
+	_, err := parseProfile(uuid.Nil, uuid.Nil, input, now)
+	return err
+}
+
+// UpdateWithMode validates the full profile and commits profile and optional tracking mode epoch atomically.
+func (s *Service) UpdateWithMode(
+	ctx context.Context, ownerID, vehicleID uuid.UUID, input Input, confirmMode bool, version int64,
+) (Vehicle, error) {
+	profile, err := parseProfile(ownerID, vehicleID, input, s.now())
+	if err != nil {
+		return Vehicle{}, err
+	}
+	current, err := s.repository.GetVehicleProfile(ctx, ownerID, vehicleID)
+	if err != nil {
+		return Vehicle{}, err
+	}
+	if current.RowVersion != version {
+		return Vehicle{}, store.ErrConflict
+	}
+	var epoch *store.CalculationEpoch
+	if profile.Mode != current.Mode {
+		if !confirmMode {
+			return Vehicle{}, fmt.Errorf("vehicle mode update: %w", ErrConfirmationRequired)
+		}
+		epoch = &store.CalculationEpoch{
+			ID: uuid.New(), VehicleID: vehicleID, UserID: ownerID,
+			Mode: profile.Mode, StartedAt: s.now(),
+		}
+	}
+	profile.ArchivedAt = current.ArchivedAt
+	profile.RowVersion = current.RowVersion
+	updated, err := s.repository.UpdateVehicleProfile(ctx, profile, version, epoch)
+	if err != nil {
+		return Vehicle{}, err
+	}
+	return fromStore(updated)
+}
+
 // ChangeMode changes tracking mode only after explicit confirmation.
 func (s *Service) ChangeMode(
 	ctx context.Context, ownerID, vehicleID uuid.UUID, rawMode string,
@@ -120,6 +160,9 @@ func (s *Service) ChangeMode(
 	current, err := s.repository.GetVehicleProfile(ctx, ownerID, vehicleID)
 	if err != nil {
 		return Vehicle{}, err
+	}
+	if current.RowVersion != version {
+		return Vehicle{}, store.ErrConflict
 	}
 	mode, err := ParseTrackingMode(rawMode)
 	if err != nil {

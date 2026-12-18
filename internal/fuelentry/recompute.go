@@ -67,7 +67,7 @@ func recompute(entries []store.StatsInput, vehicleID uuid.UUID, mode fuelcalc.Mo
 			Epoch: entry.EpochID.String(), Status: fillStatus(entry.FillStatus),
 			Missed: entry.FillStatus == "missed", Volume: volume,
 		}
-		if entry.DistanceInput != nil && entry.DistanceUnit != nil {
+		if entry.DistanceInput != nil && *entry.DistanceInput != "" && entry.DistanceUnit != nil && *entry.DistanceUnit != "" {
 			distance, distanceErr := domain.NewDistance(
 				domain.RawDecimal(*entry.DistanceInput), parseDistanceUnit(*entry.DistanceUnit),
 			)
@@ -80,7 +80,7 @@ func recompute(entries []store.StatsInput, vehicleID uuid.UUID, mode fuelcalc.Mo
 				event.TripDistance = distance
 			}
 		}
-		if entry.UnitPrice != nil && entry.Currency != nil {
+		if entry.UnitPrice != nil && *entry.UnitPrice != "" && entry.Currency != nil && *entry.Currency != "" {
 			currency, currencyErr := domain.NewCurrency(domain.RawCurrency(*entry.Currency))
 			if currencyErr != nil {
 				return fuelcalc.Result{}, currencyErr
@@ -104,7 +104,7 @@ func fillStatus(value string) domain.FillStatus {
 }
 
 func valueOrZero(value *string) string {
-	if value == nil {
+	if value == nil || *value == "" {
 		return "0"
 	}
 	return *value

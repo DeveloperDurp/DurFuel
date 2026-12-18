@@ -10,10 +10,11 @@ tasks:
       - task: verify
 
   generate:
-    desc: Regenerate OpenAPI and SQL artifacts
+    desc: Regenerate OpenAPI, SQL, and templ artifacts
     cmds:
       - "go generate ./internal/api/gen"
       - "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate"
+      - "go tool templ generate"
 
   assets:
     desc: Build frontend assets

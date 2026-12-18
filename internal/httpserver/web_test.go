@@ -57,7 +57,12 @@ func (f webVehicleFake) List(context.Context, uuid.UUID) ([]vehicle.Vehicle, err
 	return f.vehicles, nil
 }
 
-func (f webVehicleFake) Get(context.Context, uuid.UUID, uuid.UUID) (vehicle.Vehicle, error) {
+func (f webVehicleFake) Get(_ context.Context, _ uuid.UUID, id uuid.UUID) (vehicle.Vehicle, error) {
+	for _, item := range f.vehicles {
+		if item.ID == id {
+			return item, nil
+		}
+	}
 	return vehicle.Vehicle{}, nil
 }
 
@@ -138,6 +143,96 @@ func TestWebDashboardRejectsMissingCSRFAndHXReturnsFragment(t *testing.T) {
 	if fragment.Code != http.StatusForbidden || !strings.Contains(fragment.Body.String(), "Request could not be completed") {
 		t.Fatalf("expected safe HX CSRF fragment, got %d %s", fragment.Code, fragment.Body.String())
 	}
+}
+
+func TestWebCacheHeaders_noStore_on_sessions_reset_and_api_docs(t *testing.T) {
+	handler := NewWebHandler(WebDependencies{
+		Account:  webAuthAccountFake{},
+		Vehicles: webVehicleFake{},
+	})
+
+	for _, path := range []string{"/sessions", "/reset?token=secret-reset", "/docs/api"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.AddCookie(&http.Cookie{Name: "session", Value: "valid"})
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", path, rec.Code)
+		}
+		if !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
+			t.Fatalf("%s Cache-Control = %q, want no-store", path, rec.Header().Get("Cache-Control"))
+		}
+	}
+
+	anonDocs := httptest.NewRecorder()
+	handler.ServeHTTP(anonDocs, httptest.NewRequest(http.MethodGet, "/docs/api", nil))
+	if anonDocs.Code != http.StatusOK {
+		t.Fatalf("anon /docs/api status = %d, want 200", anonDocs.Code)
+	}
+	if !strings.Contains(anonDocs.Header().Get("Cache-Control"), "no-store") {
+		t.Fatalf("anon /docs/api Cache-Control = %q, want no-store", anonDocs.Header().Get("Cache-Control"))
+	}
+	if !strings.Contains(anonDocs.Body.String(), `<meta name="csrf-token" content="">`) {
+		t.Fatalf("anon /docs/api leaked request CSRF token in HTML")
+	}
+}
+
+func TestWebVehicleModeConfirmationRejectsStaleVersionAndPreservesCurrentVersion(t *testing.T) {
+	vehicleID := uuid.New()
+	current := vehicle.Vehicle{
+		ID: vehicleID, Nickname: "Daily car", Currency: "USD",
+		DistanceUnit: "mi", VolumeUnit: "gal_us", EconomyUnit: "distance_per_volume",
+		Mode: vehicle.TrackingMode("odometer"), Version: 5,
+	}
+	handler := NewWebHandler(WebDependencies{
+		Account:  webAuthAccountFake{},
+		Vehicles: webVehicleFake{vehicles: []vehicle.Vehicle{current}},
+	})
+	csrf := &http.Cookie{Name: "csrf_token", Value: "tok"}
+	session := &http.Cookie{Name: "session", Value: "valid"}
+
+	// Stale mode-change submission must fail with 412 and never render confirm_mode or bump version.
+	staleForm := "csrf_token=tok&version=3&nickname=Stale+Name&currency=USD&mode=trip&distance_unit=mi&volume_unit=gal_us&economy_unit=distance_per_volume"
+	staleReq := httptest.NewRequest(http.MethodPost, "/vehicles/"+vehicleID.String(), strings.NewReader(staleForm))
+	staleReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	staleReq.AddCookie(csrf)
+	staleReq.AddCookie(session)
+	staleRec := httptest.NewRecorder()
+	handler.ServeHTTP(staleRec, staleReq)
+	if staleRec.Code != http.StatusPreconditionFailed {
+		t.Fatalf("stale vehicle mode change status = %d, want 412", staleRec.Code)
+	}
+	staleBody := staleRec.Body.String()
+	if strings.Contains(staleBody, `name="confirm_mode"`) {
+		t.Fatalf("stale vehicle mode change unexpectedly rendered confirm_mode")
+	}
+	if !strings.Contains(staleBody, `name="version" value="3"`) {
+		t.Fatalf("stale vehicle response did not preserve submitted version 3")
+	}
+
+	// Current-version mode change prompts confirmation while preserving submitted version and fields.
+	currForm := "csrf_token=tok&version=5&nickname=Updated+Car&currency=USD&mode=trip&distance_unit=mi&volume_unit=gal_us&economy_unit=distance_per_volume"
+	currReq := httptest.NewRequest(http.MethodPost, "/vehicles/"+vehicleID.String(), strings.NewReader(currForm))
+	currReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	currReq.AddCookie(csrf)
+	currReq.AddCookie(session)
+	currRec := httptest.NewRecorder()
+	handler.ServeHTTP(currRec, currReq)
+	if currRec.Code != http.StatusOK {
+		t.Fatalf("current vehicle mode confirm status = %d, want 200", currRec.Code)
+	}
+	currBody := currRec.Body.String()
+	if !strings.Contains(currBody, `name="confirm_mode" value="yes"`) || !strings.Contains(currBody, `name="version" value="5"`) {
+		t.Fatalf("mode confirm form missing confirm_mode or version=5: %s", currBody)
+	}
+}
+
+type webAuthAccountFake struct {
+	webAccountFake
+}
+
+func (webAuthAccountFake) Authenticate(context.Context, string) (auth.Principal, error) {
+	return auth.Principal{UserID: auth.UserID(uuid.NewString())}, nil
 }
 
 func getResultCookie(result *http.Response, name string) *http.Cookie {

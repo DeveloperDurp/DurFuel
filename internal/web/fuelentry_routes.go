@@ -2,26 +2,22 @@
 package web
 
 import (
-	"embed"
 	"errors"
-	"html/template"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
+	"github.com/a-h/templ"
 	"github.com/google/uuid"
 
 	"gitlab.com/fueltracker/fueltracker/internal/auth"
 	"gitlab.com/fueltracker/fueltracker/internal/fuelentry"
 	"gitlab.com/fueltracker/fueltracker/internal/security"
 	"gitlab.com/fueltracker/fueltracker/internal/store"
+	"gitlab.com/fueltracker/fueltracker/internal/ui"
 )
 
 const csrfCookie = "csrf_token"
-
-//go:embed templates/fuel-entry.html
-var fuelEntryTemplates embed.FS
 
 // CSRF protects browser form submissions. Token is also rendered into forms.
 type CSRF interface {
@@ -39,22 +35,11 @@ type FuelEntryConfig struct {
 type FuelEntryRoutes struct {
 	service *fuelentry.Service
 	csrf    CSRF
-	tmpl    *template.Template
 }
 
 // NewFuelEntryRoutes constructs the HTML fuel-entry boundary.
 func NewFuelEntryRoutes(config FuelEntryConfig) http.Handler {
-	tmpl := template.Must(template.New("fuel-entry.html").Funcs(template.FuncMap{
-		"value": func(value *string) string {
-			if value == nil {
-				return ""
-			}
-			return *value
-		},
-		"dateValue": func(value time.Time) string { return value.Format("2006-01-02T15:04") },
-		"etag":      security.ETag,
-	}).ParseFS(fuelEntryTemplates, "templates/fuel-entry.html"))
-	return &FuelEntryRoutes{service: config.Service, csrf: config.CSRF, tmpl: tmpl}
+	return &FuelEntryRoutes{service: config.Service, csrf: config.CSRF}
 }
 
 func (routes *FuelEntryRoutes) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -177,23 +162,39 @@ func (routes *FuelEntryRoutes) collection(
 		http.Error(writer, "history unavailable", http.StatusInternalServerError)
 		return
 	}
-	status, mode := request.URL.Query().Get("status"), request.URL.Query().Get("mode")
-	data := pageData{
-		Title: "Fuel history", Token: routes.csrf.Token(request), VehicleID: vehicleID,
-		Entries: filterEntries(page.Entries, status, mode), Next: nextCursor(page.NextCursor),
-		Status: status, Mode: mode,
+	status := normalizeFillStatus(request.URL.Query().Get("status"))
+	mode := normalizeVehicleMode(request.URL.Query().Get("mode"))
+	props := ui.FuelHistoryProps{
+		Title:     "Fuel history",
+		CSRF:      routes.csrfToken(request),
+		VehicleID: vehicleID,
+		Entries:   filterEntries(page.Entries, status, mode),
+		Next:      nextCursor(page.NextCursor),
+		Status:    status,
+		Mode:      mode,
 	}
-	routes.render(writer, request, "history", http.StatusOK, data)
+	if isHX(request) {
+		routes.renderComponent(writer, request, http.StatusOK, ui.FuelHistoryView(props))
+		return
+	}
+	routes.renderComponent(writer, request, http.StatusOK, ui.FuelHistoryPage(props))
 }
 
 func (routes *FuelEntryRoutes) form(
 	writer http.ResponseWriter, request *http.Request, vehicleID uuid.UUID, entry *fuelentry.Entry,
 ) {
-	data := pageData{
-		Title: "Add fuel entry", Token: routes.csrf.Token(request), VehicleID: vehicleID,
-		Entry: entry, Form: formValues{VehicleMode: "odometer", FillStatus: "full"},
+	props := ui.FuelEntryFormProps{
+		Title:     "Add fuel entry",
+		CSRF:      routes.csrfToken(request),
+		VehicleID: vehicleID,
+		Entry:     entry,
+		Form:      ui.FuelFormValues{VehicleMode: "odometer", FillStatus: "full"},
 	}
-	routes.render(writer, request, "form", http.StatusOK, data)
+	if isHX(request) {
+		routes.renderComponent(writer, request, http.StatusOK, ui.FuelEntryFormContent(props))
+		return
+	}
+	routes.renderComponent(writer, request, http.StatusOK, ui.FuelEntryFormPage(props))
 }
 
 func (routes *FuelEntryRoutes) edit(
@@ -204,11 +205,19 @@ func (routes *FuelEntryRoutes) edit(
 		http.NotFound(writer, request)
 		return
 	}
-	data := pageData{
-		Title: "Edit fuel entry", Token: routes.csrf.Token(request), VehicleID: vehicleID,
-		Entry: entry, Form: formFromEntry(entry),
+	props := ui.FuelEntryFormProps{
+		Title:     "Edit fuel entry",
+		CSRF:      routes.csrfToken(request),
+		VehicleID: vehicleID,
+		Entry:     entry,
+		Version:   entry.RowVersion,
+		Form:      formFromEntry(entry),
 	}
-	routes.render(writer, request, "form", http.StatusOK, data)
+	if isHX(request) {
+		routes.renderComponent(writer, request, http.StatusOK, ui.FuelEntryFormContent(props))
+		return
+	}
+	routes.renderComponent(writer, request, http.StatusOK, ui.FuelEntryFormPage(props))
 }
 
 func (routes *FuelEntryRoutes) detail(
@@ -219,11 +228,17 @@ func (routes *FuelEntryRoutes) detail(
 		http.NotFound(writer, request)
 		return
 	}
-	data := pageData{
-		Title: "Fuel entry detail", Token: routes.csrf.Token(request),
-		VehicleID: vehicleID, Entry: entry,
+	props := ui.FuelEntryDetailProps{
+		Title:     "Fuel entry detail",
+		CSRF:      routes.csrfToken(request),
+		VehicleID: vehicleID,
+		Entry:     entry,
 	}
-	routes.render(writer, request, "detail", http.StatusOK, data)
+	if isHX(request) {
+		routes.renderComponent(writer, request, http.StatusOK, ui.FuelEntryDetailContent(props))
+		return
+	}
+	routes.renderComponent(writer, request, http.StatusOK, ui.FuelEntryDetailPage(props))
 }
 
 func (routes *FuelEntryRoutes) create(writer http.ResponseWriter, request *http.Request, ownerID, vehicleID uuid.UUID) {
@@ -233,20 +248,21 @@ func (routes *FuelEntryRoutes) create(writer http.ResponseWriter, request *http.
 	}
 	form, input, err := parseForm(request, vehicleID)
 	if err != nil {
-		routes.formError(writer, request, vehicleID, form, err, http.StatusUnprocessableEntity)
+		routes.formError(writer, request, vehicleID, nil, 0, form, err, http.StatusUnprocessableEntity)
 		return
 	}
 	created, err := routes.service.Create(request.Context(), ownerID, vehicleID, input)
 	if errors.Is(err, fuelentry.ErrDuplicateConfirmationRequired) {
 		form.ConfirmDuplicate = true
 		routes.formError(
-			writer, request, vehicleID, form,
+			writer, request, vehicleID, nil, 0, form,
 			errors.New("duplicate advisory: Confirm duplicate to continue"), http.StatusConflict,
 		)
 		return
 	}
 	if err != nil {
-		routes.formError(writer, request, vehicleID, form, err, http.StatusUnprocessableEntity)
+		status, safeErr := safeFuelEntryError(err, false)
+		routes.formError(writer, request, vehicleID, nil, 0, form, safeErr, status)
 		return
 	}
 	routes.mutationSuccess(writer, request, vehicleID, created, "Fuel entry added")
@@ -271,15 +287,38 @@ func (routes *FuelEntryRoutes) update(
 	}
 	form, input, err := parseForm(request, vehicleID)
 	if err != nil {
-		routes.formError(writer, request, vehicleID, form, err, http.StatusUnprocessableEntity)
+		routes.formError(writer, request, vehicleID, current, version, form, err, http.StatusUnprocessableEntity)
 		return
 	}
 	updated, err := routes.service.Update(request.Context(), ownerID, vehicleID, entryID, input, version)
 	if err != nil {
-		routes.formError(writer, request, vehicleID, form, err, http.StatusPreconditionFailed)
+		status, safeErr := safeFuelEntryError(err, true)
+		routes.formError(writer, request, vehicleID, current, version, form, safeErr, status)
 		return
 	}
 	routes.mutationSuccess(writer, request, vehicleID, updated, "Fuel entry updated")
+}
+
+func safeFuelEntryError(err error, allowConflict bool) (int, error) {
+	if allowConflict && (errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrConflict)) {
+		return http.StatusPreconditionFailed, errors.New("this entry changed in another session; reload the entry before saving")
+	}
+	switch {
+	case errors.Is(err, fuelentry.ErrZeroVolume):
+		return http.StatusUnprocessableEntity, fuelentry.ErrZeroVolume
+	case errors.Is(err, fuelentry.ErrMissedVolume):
+		return http.StatusUnprocessableEntity, fuelentry.ErrMissedVolume
+	case errors.Is(err, fuelentry.ErrChronology):
+		return http.StatusUnprocessableEntity, fuelentry.ErrChronology
+	case errors.Is(err, fuelentry.ErrEpochMismatch):
+		return http.StatusUnprocessableEntity, fuelentry.ErrEpochMismatch
+	case errors.Is(err, fuelentry.ErrPriceCurrencyPair):
+		return http.StatusUnprocessableEntity, fuelentry.ErrPriceCurrencyPair
+	case errors.Is(err, fuelentry.ErrInvalidInput):
+		return http.StatusUnprocessableEntity, errors.New("check the fuel entry measurements, price, and currency and try again")
+	default:
+		return http.StatusInternalServerError, errors.New("unable to save the fuel entry right now; try again later")
+	}
 }
 
 func (routes *FuelEntryRoutes) delete(
@@ -291,11 +330,17 @@ func (routes *FuelEntryRoutes) delete(
 		return
 	}
 	if request.Method == http.MethodGet {
-		data := pageData{
-			Title: "Delete fuel entry", Token: routes.csrf.Token(request),
-			VehicleID: vehicleID, Entry: current,
+		props := ui.FuelEntryDetailProps{
+			Title:     "Delete fuel entry",
+			CSRF:      routes.csrfToken(request),
+			VehicleID: vehicleID,
+			Entry:     current,
 		}
-		routes.render(writer, request, "delete", http.StatusOK, data)
+		if isHX(request) {
+			routes.renderComponent(writer, request, http.StatusOK, ui.FuelEntryDeleteContent(props))
+			return
+		}
+		routes.renderComponent(writer, request, http.StatusOK, ui.FuelEntryDeletePage(props))
 		return
 	}
 	if !routes.validCSRF(request) {
@@ -316,49 +361,87 @@ func (routes *FuelEntryRoutes) delete(
 		http.Error(writer, "entry changed; reload before deleting", http.StatusPreconditionFailed)
 		return
 	}
-	data := pageData{
-		Title: "Fuel history updated", Token: routes.csrf.Token(request),
-		VehicleID: vehicleID, Impact: impact, Flash: "Fuel entry deleted",
+	props := ui.FuelEntryImpactProps{
+		Title:     "Fuel history updated",
+		CSRF:      routes.csrfToken(request),
+		VehicleID: vehicleID,
+		Impact:    impact,
+		Flash:     "Fuel entry deleted",
 	}
-	routes.render(writer, request, "impact", http.StatusOK, data)
+	if isHX(request) {
+		routes.renderComponent(writer, request, http.StatusOK, ui.FuelEntryImpactContent(props))
+		return
+	}
+	routes.renderComponent(writer, request, http.StatusOK, ui.FuelEntryImpactPage(props))
 }
 
 func (routes *FuelEntryRoutes) mutationSuccess(
 	writer http.ResponseWriter, request *http.Request, vehicleID uuid.UUID, entry *fuelentry.Entry, flash string,
 ) {
+	location := "/vehicles/" + vehicleID.String() + "/fuel-entries"
 	if isHX(request) {
-		data := pageData{VehicleID: vehicleID, Entry: entry, Flash: flash, Impact: &entry.Impact}
-		routes.render(writer, request, "oob", http.StatusOK, data)
+		writer.Header().Set("HX-Redirect", location)
+		props := ui.FuelEntryOOBProps{VehicleID: vehicleID, Entry: entry, Flash: flash, Impact: &entry.Impact}
+		routes.renderComponent(writer, request, http.StatusOK, ui.FuelEntryOOBFragment(props))
 		return
 	}
-	http.Redirect(writer, request, "/vehicles/"+vehicleID.String()+"/fuel-entries", http.StatusSeeOther)
+	http.Redirect(writer, request, location, http.StatusSeeOther)
 }
 
 func (routes *FuelEntryRoutes) formError(
-	writer http.ResponseWriter, request *http.Request, vehicleID uuid.UUID, form formValues, err error, status int,
+	writer http.ResponseWriter,
+	request *http.Request,
+	vehicleID uuid.UUID,
+	entry *fuelentry.Entry,
+	version int64,
+	form ui.FuelFormValues,
+	err error,
+	status int,
 ) {
-	data := pageData{
-		Title: "Add fuel entry", Token: routes.csrf.Token(request),
-		VehicleID: vehicleID, Form: form, Error: err.Error(),
+	title := "Add fuel entry"
+	if entry != nil {
+		title = "Edit fuel entry"
 	}
-	routes.render(writer, request, "form", status, data)
+	props := ui.FuelEntryFormProps{
+		Title:     title,
+		CSRF:      routes.csrfToken(request),
+		VehicleID: vehicleID,
+		Entry:     entry,
+		Version:   version,
+		Form:      form,
+		Error:     err.Error(),
+	}
+	if isHX(request) {
+		routes.renderComponent(writer, request, status, ui.FuelEntryFormContent(props))
+		return
+	}
+	routes.renderComponent(writer, request, status, ui.FuelEntryFormPage(props))
 }
 
-func (routes *FuelEntryRoutes) render(
-	writer http.ResponseWriter, request *http.Request, name string, status int, data pageData,
+func (routes *FuelEntryRoutes) renderComponent(
+	writer http.ResponseWriter, request *http.Request, status int, component templ.Component,
 ) {
-	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
-	writer.WriteHeader(status)
-	if isHX(request) && name != "oob" {
-		name = "fragment-" + name
-	}
-	if err := routes.tmpl.ExecuteTemplate(writer, name, data); err != nil {
+	if err := ui.Render(writer, request, status, component); err != nil {
 		return
 	}
 }
 
+func (routes *FuelEntryRoutes) csrfToken(request *http.Request) string {
+	if routes.csrf == nil {
+		return ""
+	}
+	return routes.csrf.Token(request)
+}
+
 func (routes *FuelEntryRoutes) validCSRF(request *http.Request) bool {
-	return routes.csrf != nil && routes.csrf.Verify(request, request.FormValue("csrf_token"))
+	if routes.csrf == nil {
+		return false
+	}
+	token := request.FormValue("csrf_token")
+	if token == "" {
+		token = request.Header.Get("X-CSRF-Token")
+	}
+	return routes.csrf.Verify(request, token)
 }
 
 func ownerID(request *http.Request) (uuid.UUID, error) {
@@ -391,6 +474,24 @@ func mutationVersion(request *http.Request, fallback int64) (int64, error) {
 }
 
 func isHX(request *http.Request) bool { return request.Header.Get("HX-Request") == "true" }
+
+func normalizeFillStatus(raw string) string {
+	switch raw {
+	case "full", "partial", "missed":
+		return raw
+	default:
+		return ""
+	}
+}
+
+func normalizeVehicleMode(raw string) string {
+	switch raw {
+	case "odometer", "trip":
+		return raw
+	default:
+		return ""
+	}
+}
 
 func filterEntries(entries []fuelentry.Entry, status, mode string) []fuelentry.Entry {
 	filtered := make([]fuelentry.Entry, 0, len(entries))

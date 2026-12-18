@@ -1,0 +1,311 @@
+package ui
+
+// AuthPageProps configures authentication and recovery views.
+type AuthPageProps struct {
+	Title   string
+	CSRF    string
+	Email   string
+	Token   string
+	Message string
+	Error   string
+}
+
+// MessagePageProps configures a standalone status/confirmation screen.
+type MessagePageProps struct {
+	Title   string
+	CSRF    string
+	Message string
+	ShowNav bool
+}
+
+// ErrorPageProps configures an error screen.
+type ErrorPageProps struct {
+	Title   string
+	CSRF    string
+	Error   string
+	ShowNav bool
+}
+
+// LandingPage renders the unauthenticated home page.
+templ LandingPage(csrf string) {
+	@Shell(ShellProps{Title: "Fueltracker", CSRF: csrf}) {
+		<section class="hero">
+			<div class="hero__intro stack">
+				<p class="eyebrow">A private fuel ledger</p>
+				<h1 class="h1">Know what every fill-up tells you.</h1>
+				<p class="lead">
+					Track the vehicles you own, keep the source numbers exact, and see honest summaries when your history is ready.
+				</p>
+				<div class="cluster hero__actions">
+					<a class="btn btn--primary" href="/signup">Create an account</a>
+					<a class="link link--standalone" href="/login">Sign in</a>
+				</div>
+			</div>
+			<aside class="panel hero__ledger stack" aria-label="Ledger highlights">
+				<div class="hero__ledger-head">
+					<p class="eyebrow">Workshop logbook</p>
+					@Badge("ok", "Exact source units")
+				</div>
+				<dl class="ledger-highlights">
+					<div class="ledger-highlights__item">
+						<dt>Honest chains</dt>
+						<dd>Full, partial, and missed markers stay explicit—gaps are explained, never invented.</dd>
+					</div>
+					<div class="ledger-highlights__item">
+						<dt>One instrument</dt>
+						<dd>Statistics charts and accessible data tables share coordinated focus across every point.</dd>
+					</div>
+					<div class="ledger-highlights__item">
+						<dt>Portable records</dt>
+						<dd>Streamed CSV import/export and a scoped personal-token REST API keep your data yours.</dd>
+					</div>
+				</dl>
+			</aside>
+		</section>
+	}
+}
+
+// SignupPage renders the account registration form.
+templ SignupPage(props AuthPageProps) {
+	@Shell(ShellProps{Title: "Create account", CSRF: props.CSRF, Flash: props.Message, FlashError: props.Error}) {
+		<section class="auth-card panel stack">
+			<div class="stack stack--tight">
+				<p class="eyebrow">Start a private ledger</p>
+				<h1 class="h1">Create your account</h1>
+				<p class="small">We will send a verification link before you can sign in.</p>
+			</div>
+			<form
+				method="post"
+				action="/signup"
+				class="stack"
+				x-data="authForm"
+				@submit="startSubmit"
+				:aria-busy="submitting"
+			>
+				<input type="hidden" name="csrf_token" value={ props.CSRF }/>
+				<div class="field-block">
+					<label class="field-label" for="email">Email address</label>
+					<input
+						class="field"
+						id="email"
+						name="email"
+						type="email"
+						autocomplete="email"
+						value={ props.Email }
+						required
+					/>
+				</div>
+				<div class="field-block">
+					<label class="field-label" for="password">Password</label>
+					<div class="password-field">
+						<input
+							class="field"
+							id="password"
+							name="password"
+							:type="passwordInputType"
+							type="password"
+							autocomplete="new-password"
+							minlength="10"
+							aria-describedby="signup-password-hint"
+							required
+						/>
+						<button
+							class="btn btn--ghost password-toggle"
+							type="button"
+							@click="togglePassword"
+							x-text="toggleLabel"
+						>Show</button>
+					</div>
+					<p id="signup-password-hint" class="field-hint">Use at least 10 characters.</p>
+				</div>
+				<button class="btn btn--primary btn--full" type="submit" :disabled="submitting" :aria-busy="submitting">
+					<span class="spinner" aria-hidden="true"></span>
+					<span>Create account</span>
+				</button>
+			</form>
+			<div class="auth-card__foot">
+				<a class="link nav-action-link" href="/login">Already have an account?</a>
+			</div>
+		</section>
+	}
+}
+
+// LoginPage renders the sign-in form.
+templ LoginPage(props AuthPageProps) {
+	@Shell(ShellProps{Title: "Sign in", CSRF: props.CSRF, Flash: props.Message, FlashError: props.Error}) {
+		<section class="auth-card panel stack">
+			<div class="stack stack--tight">
+				<p class="eyebrow">Private access</p>
+				<h1 class="h1">Sign in</h1>
+				<p class="small">Enter your email and password to open your fuel ledger.</p>
+			</div>
+			<form
+				method="post"
+				action="/login"
+				class="stack"
+				x-data="authForm"
+				@submit="startSubmit"
+				:aria-busy="submitting"
+			>
+				<input type="hidden" name="csrf_token" value={ props.CSRF }/>
+				<div class="field-block">
+					<label class="field-label" for="email">Email address</label>
+					<input
+						class="field"
+						id="email"
+						name="email"
+						type="email"
+						autocomplete="email"
+						value={ props.Email }
+						required
+					/>
+				</div>
+				<div class="field-block">
+					<label class="field-label" for="password">Password</label>
+					<div class="password-field">
+						<input
+							class="field"
+							id="password"
+							name="password"
+							:type="passwordInputType"
+							type="password"
+							autocomplete="current-password"
+							required
+						/>
+						<button
+							class="btn btn--ghost password-toggle"
+							type="button"
+							@click="togglePassword"
+							x-text="toggleLabel"
+						>Show</button>
+					</div>
+				</div>
+				<button class="btn btn--primary btn--full" type="submit" :disabled="submitting" :aria-busy="submitting">
+					<span class="spinner" aria-hidden="true"></span>
+					<span>Sign in</span>
+				</button>
+			</form>
+			<div class="auth-card__foot cluster cluster--between">
+				<a class="link nav-action-link" href="/forgot">Forgot your password?</a>
+				<a class="link nav-action-link" href="/signup">Create an account</a>
+			</div>
+		</section>
+	}
+}
+
+// ForgotPage renders the password reset request form.
+templ ForgotPage(props AuthPageProps) {
+	@Shell(ShellProps{Title: "Reset your password", CSRF: props.CSRF, Flash: props.Message, FlashError: props.Error}) {
+		<section class="auth-card panel stack">
+			<div class="stack stack--tight">
+				<p class="eyebrow">Account recovery</p>
+				<h1 class="h1">Reset your password</h1>
+				<p class="small">Enter your email and, if an account matches, we will send a reset link.</p>
+			</div>
+			<form
+				method="post"
+				action="/forgot"
+				class="stack"
+				x-data="authForm"
+				@submit="startSubmit"
+				:aria-busy="submitting"
+			>
+				<input type="hidden" name="csrf_token" value={ props.CSRF }/>
+				<div class="field-block">
+					<label class="field-label" for="email">Email address</label>
+					<input
+						class="field"
+						id="email"
+						name="email"
+						type="email"
+						autocomplete="email"
+						value={ props.Email }
+						required
+					/>
+				</div>
+				<button class="btn btn--primary btn--full" type="submit" :disabled="submitting" :aria-busy="submitting">
+					<span class="spinner" aria-hidden="true"></span>
+					<span>Send reset link</span>
+				</button>
+			</form>
+			<div class="auth-card__foot">
+				<a class="link nav-action-link" href="/login">Return to sign in</a>
+			</div>
+		</section>
+	}
+}
+
+// ResetPage renders the choose-new-password form.
+templ ResetPage(props AuthPageProps) {
+	@Shell(ShellProps{Title: "Choose a new password", CSRF: props.CSRF, Flash: props.Message, FlashError: props.Error}) {
+		<section class="auth-card panel stack">
+			<div class="stack stack--tight">
+				<p class="eyebrow">Account recovery</p>
+				<h1 class="h1">Choose a new password</h1>
+				<p class="small">Set a new password of at least 10 characters for your account.</p>
+			</div>
+			<form
+				method="post"
+				action="/reset"
+				class="stack"
+				x-data="authForm"
+				@submit="startSubmit"
+				:aria-busy="submitting"
+			>
+				<input type="hidden" name="csrf_token" value={ props.CSRF }/>
+				<input type="hidden" name="token" value={ props.Token }/>
+				<div class="field-block">
+					<label class="field-label" for="password">New password</label>
+					<div class="password-field">
+						<input
+							class="field"
+							id="password"
+							name="password"
+							:type="passwordInputType"
+							type="password"
+							autocomplete="new-password"
+							minlength="10"
+							required
+						/>
+						<button
+							class="btn btn--ghost password-toggle"
+							type="button"
+							@click="togglePassword"
+							x-text="toggleLabel"
+						>Show</button>
+					</div>
+				</div>
+				<button class="btn btn--primary btn--full" type="submit" :disabled="submitting" :aria-busy="submitting">
+					<span class="spinner" aria-hidden="true"></span>
+					<span>Update password</span>
+				</button>
+			</form>
+		</section>
+	}
+}
+
+// MessagePage renders a standalone informational status page (such as email verification).
+templ MessagePage(props MessagePageProps) {
+	@Shell(ShellProps{Title: props.Title, CSRF: props.CSRF, Flash: props.Message, ShowNav: props.ShowNav}) {
+		<section class="auth-card panel stack">
+			<p class="eyebrow">Account status</p>
+			<h1 class="h1">{ props.Title }</h1>
+			<p class="lead">{ props.Message }</p>
+			<div>
+				<a class="btn btn--primary" href="/login">Continue to sign in</a>
+			</div>
+		</section>
+	}
+}
+
+// ErrorPage renders a standalone error state page.
+templ ErrorPage(props ErrorPageProps) {
+	@Shell(ShellProps{Title: props.Title, CSRF: props.CSRF, FlashError: props.Error, ShowNav: props.ShowNav}) {
+		<section class="auth-card state state-error stack">
+			@IconAlertOctagon()
+			<h1 class="h2">{ props.Title }</h1>
+			<p>{ props.Error }</p>
+			<a class="btn btn--secondary" href="/login">Return to sign in</a>
+		</section>
+	}
+}

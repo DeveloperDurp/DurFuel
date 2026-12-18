@@ -1,0 +1,443 @@
+package ui
+
+import "gitlab.com/fueltracker/fueltracker/internal/vehicle"
+
+// DashboardPageProps configures the authenticated dashboard view.
+type DashboardPageProps struct {
+	CSRF     string
+	Message  string
+	Error    string
+	Vehicles []vehicle.Vehicle
+}
+
+// VehiclesPageProps configures the full vehicles list view.
+type VehiclesPageProps struct {
+	CSRF     string
+	Message  string
+	Error    string
+	Vehicles []vehicle.Vehicle
+}
+
+// VehicleFormPageProps configures the add/edit vehicle view.
+type VehicleFormPageProps struct {
+	Title       string
+	CSRF        string
+	Message     string
+	Error       string
+	Vehicle     vehicle.Vehicle
+	IsEdit      bool
+	ConfirmMode bool
+}
+
+// DashboardPage renders active vehicles with quick links to fuel logs, statistics, and CSV tools.
+templ DashboardPage(props DashboardPageProps) {
+	@Shell(ShellProps{
+		Title:      "Dashboard",
+		CSRF:       props.CSRF,
+		ShowNav:    true,
+		ActiveNav:  "dashboard",
+		Flash:      props.Message,
+		FlashError: props.Error,
+	}) {
+		@PageHeader("Your ledger", "Dashboard", "Active vehicles and direct access to fill-ups, reports, and data tools.") {
+			<a class="btn btn--primary" href="/vehicles/new">
+				@IconPlus()
+				<span>Add vehicle</span>
+			</a>
+		}
+		if len(props.Vehicles) > 0 {
+			<section class="summary-strip" aria-label="Account summary">
+				<article class="panel stat-card">
+					<p class="stat__label">Active vehicles</p>
+					<p class="stat__value num">{ FormatInt(len(props.Vehicles)) }</p>
+				</article>
+				<article class="panel stat-card stat-card--wide">
+					<p class="stat__label">Quick workflow</p>
+					<p class="small">Select a vehicle below to record a fill-up, inspect economy trends, or import CSV history.</p>
+				</article>
+			</section>
+			<section class="vehicle-grid" aria-label="Active vehicles">
+				for _, item := range props.Vehicles {
+					<article class="panel vehicle-card stack">
+						<div class="vehicle-card__head">
+							<div class="vehicle-card__title stack stack--tight">
+								<h2 class="h3 vehicle-card__name">{ item.Nickname }</h2>
+								if VehicleSubtitle(item) != "" {
+									<p class="small">{ VehicleSubtitle(item) }</p>
+								}
+							</div>
+							@Badge("ok", "Active")
+						</div>
+						<dl class="detail-list">
+							<div class="detail-list__item">
+								<dt>Tracking</dt>
+								<dd>{ ModeLabel(string(item.Mode)) }</dd>
+							</div>
+							<div class="detail-list__item">
+								<dt>Units</dt>
+								<dd class="num">{ UnitsSummary(item) }</dd>
+							</div>
+						</dl>
+						<div class="vehicle-card__actions">
+							<a class="btn btn--primary" href={ templ.SafeURL(VehiclePath(item.ID, "/fuel-entries/new")) }>
+								@IconPlus()
+								<span>Log fill-up</span>
+							</a>
+							<a class="btn btn--secondary" href={ templ.SafeURL(VehiclePath(item.ID, "/fuel-entries")) }>
+								@IconList()
+								<span>History</span>
+							</a>
+							<a class="btn btn--secondary" href={ templ.SafeURL(VehiclePath(item.ID, "/statistics")) }>
+								@IconChart()
+								<span>Statistics</span>
+							</a>
+						</div>
+						<div class="panel__foot cluster cluster--between">
+							<a class="link small nav-action-link" href={ templ.SafeURL(VehiclePath(item.ID, "/data")) }>Import &amp; export CSV</a>
+							<a class="link small nav-action-link" href={ templ.SafeURL(VehiclePath(item.ID, "/edit")) }>Manage vehicle</a>
+						</div>
+					</article>
+				}
+			</section>
+		} else {
+			<section class="state state-empty">
+				@IconFuel()
+				<h2 class="h2">Add your first vehicle</h2>
+				<p class="small">Your dashboard is ready. Start with a nickname and the units you use at the pump.</p>
+				<a class="btn btn--primary" href="/vehicles/new">
+					@IconPlus()
+					<span>Add vehicle</span>
+				</a>
+			</section>
+		}
+	}
+}
+
+// VehiclesPage renders all active and retired vehicles with Alpine status filtering and HTMX lifecycle actions.
+templ VehiclesPage(props VehiclesPageProps) {
+	@Shell(ShellProps{
+		Title:      "Vehicles",
+		CSRF:       props.CSRF,
+		ShowNav:    true,
+		ActiveNav:  "vehicles",
+		Flash:      props.Message,
+		FlashError: props.Error,
+	}) {
+		@PageHeader("Private profiles", "Vehicles", "Active and retired vehicles stay in your account.") {
+			<a class="btn btn--primary" href="/vehicles/new">
+				@IconPlus()
+				<span>Add vehicle</span>
+			</a>
+		}
+		if len(props.Vehicles) > 0 {
+			<div class="stack" x-data="vehicleFilter">
+				<div class="filter-tabs cluster" role="group" aria-label="Filter vehicles by status">
+					<button
+						type="button"
+						class="btn btn--secondary filter-pill"
+						:class="allClass"
+						:aria-pressed="isAll"
+						@click="showAll"
+					>All ({ FormatInt(len(props.Vehicles)) })</button>
+					<button
+						type="button"
+						class="btn btn--secondary filter-pill"
+						:class="activeClass"
+						:aria-pressed="isActive"
+						@click="showActive"
+					>In use</button>
+					<button
+						type="button"
+						class="btn btn--secondary filter-pill"
+						:class="retiredClass"
+						:aria-pressed="isRetired"
+						@click="showRetired"
+					>Archived</button>
+				</div>
+				<section class="vehicle-grid" aria-label="Your vehicles">
+					for _, item := range props.Vehicles {
+						<article
+							class="panel vehicle-card stack"
+							if item.Retired {
+								x-show="showRetiredCard"
+							} else {
+								x-show="showActiveCard"
+							}
+						>
+							<div class="vehicle-card__head">
+								<div class="vehicle-card__title stack stack--tight">
+									<h2 class="h3 vehicle-card__name">{ item.Nickname }</h2>
+									if VehicleSubtitle(item) != "" {
+										<p class="small">{ VehicleSubtitle(item) }</p>
+									}
+								</div>
+								if item.Retired {
+									@Badge("neutral", "Retired")
+								} else {
+									@Badge("ok", "Active")
+								}
+							</div>
+							<dl class="detail-list">
+								<div class="detail-list__item">
+									<dt>Tracking</dt>
+									<dd>{ ModeLabel(string(item.Mode)) }</dd>
+								</div>
+								<div class="detail-list__item">
+									<dt>Units</dt>
+									<dd class="num">{ UnitsSummary(item) }</dd>
+								</div>
+							</dl>
+							<div class="cluster">
+								<a class="link small nav-action-link" href={ templ.SafeURL(VehiclePath(item.ID, "/fuel-entries")) }>Fuel history</a>
+								<span class="caption" aria-hidden="true">·</span>
+								<a class="link small nav-action-link" href={ templ.SafeURL(VehiclePath(item.ID, "/statistics")) }>Statistics</a>
+								<span class="caption" aria-hidden="true">·</span>
+								<a class="link small nav-action-link" href={ templ.SafeURL(VehiclePath(item.ID, "/data")) }>CSV</a>
+							</div>
+							<div class="panel__foot cluster cluster--between">
+								<a class="btn btn--secondary" href={ templ.SafeURL(VehiclePath(item.ID, "/edit")) }>Edit</a>
+								if item.Retired {
+									<form
+										method="post"
+										action={ templ.SafeURL(VehiclePath(item.ID, "/reactivate")) }
+										hx-post={ VehiclePath(item.ID, "/reactivate") }
+										hx-target="body"
+										hx-swap="outerHTML"
+									>
+										<input type="hidden" name="csrf_token" value={ props.CSRF }/>
+										<input type="hidden" name="version" value={ FormatInt64(item.Version) }/>
+										<button class="btn btn--ghost" type="submit">Reactivate</button>
+									</form>
+								} else {
+									<form
+										method="post"
+										action={ templ.SafeURL(VehiclePath(item.ID, "/retire")) }
+										hx-post={ VehiclePath(item.ID, "/retire") }
+										hx-target="body"
+										hx-swap="outerHTML"
+									>
+										<input type="hidden" name="csrf_token" value={ props.CSRF }/>
+										<input type="hidden" name="version" value={ FormatInt64(item.Version) }/>
+										<button class="btn btn--ghost" type="submit">Retire</button>
+									</form>
+								}
+							</div>
+						</article>
+					}
+				</section>
+			</div>
+		} else {
+			<section class="state state-empty">
+				@IconFuel()
+				<h2 class="h2">No vehicles yet</h2>
+				<p class="small">Add one to start tracking fill-ups, economy, and exports.</p>
+				<a class="btn btn--primary" href="/vehicles/new">
+					@IconPlus()
+					<span>Add vehicle</span>
+				</a>
+			</section>
+		}
+	}
+}
+
+// VehicleFormPage renders the create/edit vehicle form with epoch-change confirmation.
+templ VehicleFormPage(props VehicleFormPageProps) {
+	@Shell(ShellProps{
+		Title:      props.Title,
+		CSRF:       props.CSRF,
+		ShowNav:    true,
+		ActiveNav:  "vehicles",
+		Flash:      props.Message,
+		FlashError: props.Error,
+		VehicleNav: vehicleEditNav(props),
+	}) {
+		<section class="form-card panel stack">
+			<div class="stack stack--tight">
+				<p class="eyebrow">Vehicle profile</p>
+				<h1 class="h1">{ props.Title }</h1>
+				<p class="small">Set the nickname and measurement units you use at the pump.</p>
+			</div>
+			if props.ConfirmMode {
+				<div
+					class="dialog-inline panel panel--warning stack stack--tight"
+					role="dialog"
+					aria-labelledby="mode-change-title"
+					aria-describedby="mode-change-copy"
+				>
+					<div class="cluster">
+						@IconAlertTriangle()
+						<h2 class="h3" id="mode-change-title">Start a new tracking period?</h2>
+					</div>
+					<p id="mode-change-copy">
+						Changing to { ModeLabel(string(props.Vehicle.Mode)) } changes how future distance is interpreted. Existing history stays in its current epoch.
+					</p>
+					<p class="small">Confirming creates a new calculation epoch.</p>
+				</div>
+			}
+			<form
+				method="post"
+				action={ templ.SafeURL(vehicleFormAction(props)) }
+				class="stack"
+				hx-post={ vehicleFormAction(props) }
+				hx-target="body"
+				hx-swap="outerHTML"
+				x-data="vehicleForm"
+				data-initial-mode={ vehicleInitialMode(props.Vehicle) }
+				data-is-edit={ boolAttr(props.IsEdit) }
+				@submit="startSubmit"
+				@htmx:after-request="finishSubmit"
+				@htmx:response-error="finishSubmit"
+				@htmx:send-error="finishSubmit"
+				:aria-busy="submitting"
+			>
+				<input type="hidden" name="csrf_token" value={ props.CSRF }/>
+				<input type="hidden" name="version" value={ FormatInt64(props.Vehicle.Version) }/>
+				if props.ConfirmMode {
+					<input type="hidden" name="confirm_mode" value="yes"/>
+				}
+				<div class="field-block">
+					<label class="field-label" for="nickname">Nickname</label>
+					<input
+						class="field"
+						id="nickname"
+						name="nickname"
+						autocomplete="nickname"
+						value={ props.Vehicle.Nickname }
+						required
+					/>
+				</div>
+				<div class="form-grid form-grid--3">
+					<div class="field-block">
+						<label class="field-label" for="make">Make <span class="field-optional">(optional)</span></label>
+						<input
+							class="field"
+							id="make"
+							name="make"
+							autocomplete="organization"
+							value={ PtrString(props.Vehicle.Make) }
+						/>
+					</div>
+					<div class="field-block">
+						<label class="field-label" for="model">Model <span class="field-optional">(optional)</span></label>
+						<input
+							class="field"
+							id="model"
+							name="model"
+							value={ PtrString(props.Vehicle.Model) }
+						/>
+					</div>
+					<div class="field-block">
+						<label class="field-label" for="year">Year <span class="field-optional">(optional)</span></label>
+						<input
+							class="field num"
+							id="year"
+							name="year"
+							type="number"
+							inputmode="numeric"
+							min="1886"
+							max="2100"
+							autocomplete="off"
+							value={ PtrIntString(props.Vehicle.Year) }
+						/>
+					</div>
+				</div>
+				<div class="form-grid">
+					<div class="field-block">
+						<label class="field-label" for="currency">Currency</label>
+						<div class="select-wrap">
+							<select class="field select" id="currency" name="currency">
+								<option value="USD" selected?={ props.Vehicle.Currency == "" || props.Vehicle.Currency == "USD" }>USD</option>
+								<option value="EUR" selected?={ props.Vehicle.Currency == "EUR" }>EUR</option>
+								<option value="GBP" selected?={ props.Vehicle.Currency == "GBP" }>GBP</option>
+							</select>
+						</div>
+					</div>
+					<div class="field-block">
+						<label class="field-label" for="mode">Tracking mode</label>
+						<div class="select-wrap">
+							<select class="field select" id="mode" name="mode" x-model="mode">
+								<option value="odometer" selected?={ props.Vehicle.Mode == "" || props.Vehicle.Mode == "odometer" }>Odometer</option>
+								<option value="trip" selected?={ props.Vehicle.Mode == "trip" }>Trip distance</option>
+							</select>
+						</div>
+					</div>
+				</div>
+				if props.IsEdit && !props.ConfirmMode {
+					<div class="alert alert--warning" role="status" x-cloak x-show="modeChanged">
+						@IconAlertTriangle()
+						<div class="alert__content">
+							<p class="alert__title">Tracking mode change</p>
+							<p class="alert__body">Switching tracking mode will ask you to confirm starting a new calculation epoch.</p>
+						</div>
+					</div>
+				}
+				<div class="form-grid">
+					<div class="field-block">
+						<label class="field-label" for="distance_unit">Distance</label>
+						<div class="select-wrap">
+							<select class="field select" id="distance_unit" name="distance_unit">
+								<option value="mi" selected?={ props.Vehicle.DistanceUnit == "" || props.Vehicle.DistanceUnit == "mi" }>Miles</option>
+								<option value="km" selected?={ props.Vehicle.DistanceUnit == "km" }>Kilometres</option>
+							</select>
+						</div>
+					</div>
+					<div class="field-block">
+						<label class="field-label" for="volume_unit">Volume</label>
+						<div class="select-wrap">
+							<select class="field select" id="volume_unit" name="volume_unit">
+								<option value="gal_us" selected?={ props.Vehicle.VolumeUnit == "" || props.Vehicle.VolumeUnit == "gal_us" }>US gallons</option>
+								<option value="gal_imp" selected?={ props.Vehicle.VolumeUnit == "gal_imp" }>Imperial gallons</option>
+								<option value="l" selected?={ props.Vehicle.VolumeUnit == "l" }>Litres</option>
+							</select>
+						</div>
+					</div>
+				</div>
+				<input type="hidden" name="economy_unit" value="distance_per_volume"/>
+				<input type="hidden" name="timezone" value="UTC"/>
+				<div class="form-actions">
+					<button class="btn btn--primary" type="submit" :disabled="submitting" :aria-busy="submitting">
+						<span class="spinner" aria-hidden="true"></span>
+						if props.ConfirmMode {
+							<span>Confirm mode change</span>
+						} else {
+							<span>Save vehicle</span>
+						}
+					</button>
+					<a class="btn btn--secondary" href="/vehicles">Cancel</a>
+				</div>
+			</form>
+		</section>
+	}
+}
+
+func vehicleFormAction(props VehicleFormPageProps) string {
+	if props.IsEdit {
+		return "/vehicles/" + props.Vehicle.ID.String()
+	}
+	return "/vehicles"
+}
+
+func vehicleInitialMode(item vehicle.Vehicle) string {
+	if item.Mode == "" {
+		return "odometer"
+	}
+	return string(item.Mode)
+}
+
+func vehicleEditNav(props VehicleFormPageProps) *VehicleNavProps {
+	if !props.IsEdit {
+		return nil
+	}
+	return &VehicleNavProps{
+		VehicleID:   props.Vehicle.ID.String(),
+		VehicleName: props.Vehicle.Nickname,
+		ActiveTab:   "edit",
+	}
+}
+
+func boolAttr(value bool) string {
+	if value {
+		return "true"
+	}
+	return "false"
+}
