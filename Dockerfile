@@ -18,7 +18,7 @@ ARG COMMIT=unknown
 ARG BUILD_DATE=unknown
 RUN CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags "-s -w -X gitlab.com/fueltracker/fueltracker/internal/buildinfo.Version=${VERSION} -X gitlab.com/fueltracker/fueltracker/internal/buildinfo.Commit=${COMMIT} -X gitlab.com/fueltracker/fueltracker/internal/buildinfo.Date=${BUILD_DATE}" -o /out/fueltracker ./cmd/fueltracker
 
-FROM alpine:3.22.1
+FROM alpine:3.25.1
 RUN apk add --no-cache ca-certificates wget && addgroup -S -g 65532 app && adduser -S -D -H -u 65532 -G app app
 COPY --from=build /out/fueltracker /usr/local/bin/fueltracker
 USER 65532:65532
