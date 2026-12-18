@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 FROM oven/bun:1.4.5 AS assets
 WORKDIR /src
 COPY package.json bun.lock ./
