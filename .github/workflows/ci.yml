@@ -18,7 +18,7 @@ jobs:
         with:
           go-version: 1.27.5
           check-latest: false
-      - uses: oven-sh/setup-bun@v2.0.2
+      - uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version: 1.4.5
       - uses: arduino/setup-task@v2.0.0
