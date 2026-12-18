@@ -5,7 +5,7 @@
     "": {
       "name": "fueltracker",
       "dependencies": {
-        "@alpinejs/csp": "3.16.2",
+        "@alpinejs/csp": "3.17.6",
         "@fontsource/atkinson-hyperlegible": "5.3.1",
         "@fontsource/ibm-plex-mono": "5.3.2",
         "alpinejs": "3.16.2",
@@ -24,7 +24,7 @@
     },
   },
   "packages": {
-    "@alpinejs/csp": ["@alpinejs/csp@3.16.2", "", { "dependencies": { "@vue/reactivity": "~3.5.40" } }, "sha512-GLyXO4adqFJhdXg+OZH0nAJVDVUwJRQ6cphJs4jsZmNP7q9PlbeIdIJIdtXgD1of97n8b0NMe8ADZj0tT2SxdQ=="],
+    "@alpinejs/csp": ["@alpinejs/csp@3.17.6", "", { "dependencies": { "@vue/reactivity": "~3.5.40" } }, "sha512-QK16UCE0RKyjeq2adGJkXsnDJ86hMensjw93+BybnEgcUz4dMy+e0lhucWjCZpNoKqfiyUBqYHckwVMOCanNuQ=="],
 
     "@axe-core/playwright": ["@axe-core/playwright@4.11.1", "", { "dependencies": { "axe-core": "~4.11.1" }, "peerDependencies": { "playwright-core": ">= 1.0.0" } }, "sha512-mKEfoUIB1MkVTht0BGZFXtSAEKXMJoDkyV5YZ9jbBmZCcWDz71tegNsdTkIN8zc/yMi5Gm2kx7Z5YQ9PfWNAWw=="],
 
