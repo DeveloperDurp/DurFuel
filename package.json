@@ -17,7 +17,7 @@
     "@playwright/test": "1.66.1",
     "bun-types": "1.4.5",
     "esbuild": "0.28.2",
-    "typescript": "5.9.3"
+    "typescript": "7.1.2"
   },
   "dependencies": {
     "@alpinejs/csp": "3.17.6",
