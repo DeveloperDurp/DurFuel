@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.29
-FROM oven/bun:1.4.5 AS assets
+FROM oven/bun:1.5.0 AS assets
 WORKDIR /src
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
