@@ -3,6 +3,7 @@ package ui_test
 import (
 	"bytes"
 	"context"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -183,5 +184,111 @@ func TestFuelHistoryQuery_and_RoundReportForDisplay(t *testing.T) {
 	}
 	if rounded.Summary.Spend["USD"].AveragePrice != "3.56" {
 		t.Fatalf("spend rounding = %q, want 3.56", rounded.Summary.Spend["USD"].AveragePrice)
+	}
+}
+
+func TestDashboardPage_renders_vehicle_metrics_edge_states_and_recent_activity(t *testing.T) {
+	commuterID := uuid.New()
+	tripID := uuid.New()
+	emptyID := uuid.New()
+	entryID := uuid.New()
+	filledAt := time.Date(2026, 8, 24, 9, 0, 0, 0, time.UTC)
+	dist, distUnit := "28420", "mi"
+	vol, volUnit := "11.50", "gal_us"
+	price, curr := "3.49", "USD"
+
+	props := ui.DashboardPageProps{
+		CSRF: "csrf-1",
+		Vehicles: []vehicle.Vehicle{
+			{
+				ID: commuterID, Nickname: "Daily Commuter", Currency: vehicle.CurrencyUSD,
+				DistanceUnit: vehicle.DistanceUnitMI, VolumeUnit: vehicle.VolumeUnitUSGallons,
+				EconomyUnit: vehicle.EconomyDistancePerVolume, Mode: vehicle.TrackingModeOdometer,
+			},
+			{
+				ID: tripID, Nickname: "Workshop Van", Currency: vehicle.CurrencyEUR,
+				DistanceUnit: vehicle.DistanceUnitKM, VolumeUnit: vehicle.VolumeUnitL,
+				EconomyUnit: vehicle.EconomyDistancePerVolume, Mode: vehicle.TrackingModeTrip,
+			},
+			{
+				ID: emptyID, Nickname: "Spare Hatch", Currency: vehicle.CurrencyGBP,
+				DistanceUnit: vehicle.DistanceUnitMI, VolumeUnit: vehicle.VolumeUnitImperialGallons,
+				EconomyUnit: vehicle.EconomyDistancePerVolume, Mode: vehicle.TrackingModeOdometer,
+			},
+		},
+		Summary: statistics.DashboardSummary{
+			TotalEntries:     4,
+			LatestActivityAt: &filledAt,
+			Vehicles: map[uuid.UUID]statistics.VehicleSummary{
+				commuterID: {
+					VehicleID: commuterID, EntryCount: 3, ValidIntervalCount: 1,
+					LatestFillAt: &filledAt, LatestOdometer: "28420.000000", LatestOdometerUnit: "mi",
+					AverageEconomy: "27.826087", LastEconomy: "28.124", ChainStatus: "ok",
+				},
+				tripID: {
+					VehicleID: tripID, EntryCount: 1, LatestFillAt: &filledAt,
+					LatestTrip: "420.500", LatestTripUnit: "km",
+					ChainStatus: "baseline", ChainStatusLabel: "Baseline only",
+				},
+				emptyID: {
+					VehicleID: emptyID, ChainStatus: "empty", ChainStatusLabel: "No fill-ups yet",
+				},
+			},
+			RecentActivity: []statistics.RecentActivityItem{
+				{
+					EntryID: entryID, VehicleID: commuterID, VehicleNickname: "Daily Commuter",
+					OccurredAt: filledAt, FillStatus: "full", VehicleMode: "odometer",
+					Distance: &dist, DistanceUnit: &distUnit, Volume: &vol, VolumeUnit: &volUnit,
+					UnitPrice: &price, Currency: &curr,
+				},
+			},
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := ui.DashboardPage(props).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("render dashboard: %v", err)
+	}
+	html := buf.String()
+	for _, want := range []string{
+		"28420 mi",
+		"27.83 mi/US gal",
+		"28.12 mi/US gal",
+		"Latest trip",
+		"420.5 km",
+		"Baseline only",
+		"No fill-ups yet",
+		"Recent activity",
+		`class="stat__value num"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("dashboard HTML missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{"<style>", ` style="`} {
+		if strings.Contains(html, forbidden) {
+			t.Errorf("dashboard HTML contains CSP-unsafe %q", forbidden)
+		}
+	}
+
+	// Verify exact rational display rounding (207/8 = 25.875 -> 25.88) and unavailable state.
+	exactRat := big.NewRat(207, 8)
+	if got := ui.FormatEconomyMeasure("", exactRat, "mi/US gal"); got != "25.88 mi/US gal" {
+		t.Errorf("FormatEconomyMeasure(207/8) = %q, want 25.88 mi/US gal", got)
+	}
+
+	var degradedBuf bytes.Buffer
+	err := ui.DashboardPage(ui.DashboardPageProps{
+		CSRF:               "csrf-1",
+		Error:              "Fuel metrics are temporarily unavailable.",
+		Vehicles:           props.Vehicles[:1],
+		SummaryUnavailable: true,
+	}).Render(context.Background(), &degradedBuf)
+	if err != nil {
+		t.Fatalf("render degraded dashboard: %v", err)
+	}
+	degradedHTML := degradedBuf.String()
+	if !strings.Contains(degradedHTML, "Metrics unavailable") || strings.Contains(degradedHTML, "No fill-ups yet") {
+		t.Errorf("degraded dashboard rendered misleading empty state: %s", degradedHTML)
 	}
 }

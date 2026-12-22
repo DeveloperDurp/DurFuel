@@ -100,6 +100,22 @@ func VolumeUnitLabel(unit string) string {
 	}
 }
 
+// EconomyUnitLabel formats a vehicle's economy unit orientation for display.
+func EconomyUnitLabel(item vehicle.Vehicle) string {
+	distance := DistanceUnitLabel(string(item.DistanceUnit))
+	if distance == "" {
+		distance = "mi"
+	}
+	volume := VolumeUnitLabel(string(item.VolumeUnit))
+	if volume == "" {
+		volume = "US gal"
+	}
+	if item.EconomyUnit == vehicle.EconomyVolumePerDistance {
+		return volume + "/" + distance
+	}
+	return distance + "/" + volume
+}
+
 // UnitsSummary formats a vehicle's distance, volume, and currency units.
 func UnitsSummary(item vehicle.Vehicle) string {
 	parts := []string{
@@ -128,6 +144,16 @@ func FillStatusVariant(status string) string {
 // FormatDateTime formats a timestamp for ledger displays.
 func FormatDateTime(at time.Time) string {
 	return at.Format("02 Jan 2006, 15:04")
+}
+
+// FormatShortDate formats a date concisely for dashboard cards.
+func FormatShortDate(at time.Time) string {
+	return at.Format("02 Jan 2006")
+}
+
+// FormatOptionalShortDate formats an optional date or returns fallback when nil/zero.
+func FormatOptionalShortDate(at *time.Time, fallback string) string {
+	return FormatOptionalTime(at, "02 Jan 2006", fallback)
 }
 
 // FormatISODate formats a date as YYYY-MM-DD.
@@ -213,11 +239,7 @@ func FormatDecimal(raw string) string {
 	if !ok {
 		return trimmed
 	}
-	formatted := strings.TrimRight(strings.TrimRight(rat.FloatString(2), "0"), ".")
-	if formatted == "" || formatted == "-0" {
-		return "0"
-	}
-	return formatted
+	return FormatRatDecimal(rat)
 }
 
 // FormatMeasure joins a numeric reading and optional unit cleanly.
@@ -232,6 +254,70 @@ func FormatMeasure(value, unit *string) string {
 		return formatted
 	}
 	return formatted + " " + unitText
+}
+
+// FormatRatDecimal rounds an exact rational value once to at most 2 decimal places for UI display.
+func FormatRatDecimal(value *big.Rat) string {
+	if value == nil {
+		return "—"
+	}
+	formatted := strings.TrimRight(strings.TrimRight(value.FloatString(2), "0"), ".")
+	if formatted == "" || formatted == "-0" {
+		return "0"
+	}
+	return formatted
+}
+
+// FormatEconomyMeasure formats an economy value from its exact rational when available, rounding once for display.
+func FormatEconomyMeasure(raw string, exact *big.Rat, unit string) string {
+	var formatted string
+	if exact != nil {
+		formatted = FormatRatDecimal(exact)
+	} else {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return "—"
+		}
+		formatted = FormatDecimal(trimmed)
+	}
+	unitLabel := strings.TrimSpace(unit)
+	if unitLabel == "" {
+		return formatted
+	}
+	return formatted + " " + unitLabel
+}
+
+// FormatDisplayMeasure joins a formatted numeric value and display-friendly unit label.
+func FormatDisplayMeasure(value, unit string) string {
+	raw := strings.TrimSpace(value)
+	if raw == "" {
+		return "—"
+	}
+	formatted := FormatDecimal(raw)
+	unitLabel := strings.TrimSpace(unit)
+	if unitLabel == "" {
+		return formatted
+	}
+	return formatted + " " + unitLabel
+}
+
+// FormatDistanceMeasure formats a distance value with its display unit label.
+func FormatDistanceMeasure(value, unit string) string {
+	return FormatDisplayMeasure(value, DistanceUnitLabel(unit))
+}
+
+// FormatOptionalMeasure formats pointer numeric and unit values with readable unit labels.
+func FormatOptionalMeasure(value, unit *string, isVolume bool) string {
+	raw := strings.TrimSpace(PtrString(value))
+	if raw == "" {
+		return "—"
+	}
+	unitCode := strings.TrimSpace(PtrString(unit))
+	unitLabel := DistanceUnitLabel(unitCode)
+	if isVolume {
+		unitLabel = VolumeUnitLabel(unitCode)
+	}
+	return FormatDisplayMeasure(raw, unitLabel)
 }
 
 // FuelHistoryQuery builds an encoded query string for fuel history pagination.

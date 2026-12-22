@@ -11,6 +11,7 @@ import (
 	"gitlab.com/fueltracker/fueltracker/internal/account"
 	"gitlab.com/fueltracker/fueltracker/internal/auth"
 	"gitlab.com/fueltracker/fueltracker/internal/security"
+	"gitlab.com/fueltracker/fueltracker/internal/statistics"
 	"gitlab.com/fueltracker/fueltracker/internal/vehicle"
 )
 
@@ -43,10 +44,15 @@ type webVehicles interface {
 	Reactivate(context.Context, uuid.UUID, uuid.UUID, int64) (vehicle.Vehicle, error)
 }
 
+type webDashboard interface {
+	DashboardSummary(context.Context, uuid.UUID, []vehicle.Vehicle) (statistics.DashboardSummary, error)
+}
+
 // WebDependencies supplies account, vehicle, and optional browser route services.
 type WebDependencies struct {
 	Account     webAccount
 	Vehicles    webVehicles
+	Dashboard   webDashboard
 	CSV         http.Handler
 	FuelEntries http.Handler
 	Statistics  http.Handler

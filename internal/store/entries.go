@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"gitlab.com/fueltracker/fueltracker/internal/store/gen"
 )
@@ -145,6 +146,45 @@ func (s *Store) ListStatsInputs(
 	return result, nil
 }
 
+// DashboardEntry pairs owner-scoped StatsInput with its VehicleID for batched dashboard queries.
+type DashboardEntry struct {
+	StatsInput
+	VehicleID uuid.UUID
+}
+
+// ListActiveVehicleEntries fetches all fuel entries for the owner's active vehicles in one query.
+func (s *Store) ListActiveVehicleEntries(
+	ctx context.Context, ownerID uuid.UUID,
+) ([]DashboardEntry, error) {
+	rows, err := s.db.Query(ctx, listActiveVehicleEntriesSQL, ownerID)
+	if err != nil {
+		return nil, mapError("list active vehicle entries", err)
+	}
+	defer rows.Close()
+	result := make([]DashboardEntry, 0)
+	for rows.Next() {
+		var (
+			item    DashboardEntry
+			epochID pgtype.UUID
+		)
+		if scanErr := rows.Scan(
+			&item.ID, &item.VehicleID, &epochID, &item.OccurredAt,
+			&item.FillStatus, &item.VehicleMode, &item.DistanceInput, &item.DistanceUnit,
+			&item.Volume, &item.VolumeUnit, &item.UnitPrice, &item.Currency,
+		); scanErr != nil {
+			return nil, mapError("list active vehicle entries", scanErr)
+		}
+		if epochID.Valid {
+			item.EpochID = uuid.UUID(epochID.Bytes)
+		}
+		result = append(result, item)
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, mapError("list active vehicle entries", rowsErr)
+	}
+	return result, nil
+}
+
 // StreamExportEntries invokes sink once per ordered export row without materializing the result set.
 func (s *Store) StreamExportEntries(ctx context.Context, query ExportQuery, sink func(ExportEntry) error) error {
 	if sink == nil {
@@ -179,6 +219,15 @@ func (s *Store) StreamExportEntries(ctx context.Context, query ExportQuery, sink
 	}
 	return nil
 }
+
+const listActiveVehicleEntriesSQL = `
+SELECT e.id, e.vehicle_id, e.epoch_id, e.occurred_at,
+       e.fill_status, e.vehicle_mode, e.distance_input::text, e.distance_unit,
+       e.volume::text, e.volume_unit, e.unit_price::text, e.currency
+FROM vehicles AS v
+JOIN fuel_entries AS e ON e.vehicle_id = v.id AND e.user_id = v.user_id
+WHERE v.user_id = $1 AND v.archived_at IS NULL
+ORDER BY e.vehicle_id ASC, e.occurred_at ASC, e.id ASC`
 
 const streamExportEntriesSQL = `
 SELECT e.id, e.vehicle_id, v.name AS vehicle_name, e.occurred_at,

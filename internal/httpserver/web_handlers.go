@@ -16,6 +16,7 @@ import (
 
 	"gitlab.com/fueltracker/fueltracker/internal/account"
 	"gitlab.com/fueltracker/fueltracker/internal/auth"
+	"gitlab.com/fueltracker/fueltracker/internal/statistics"
 	"gitlab.com/fueltracker/fueltracker/internal/store"
 	"gitlab.com/fueltracker/fueltracker/internal/ui"
 	"gitlab.com/fueltracker/fueltracker/internal/vehicle"
@@ -235,15 +236,35 @@ func (h *WebHandler) dashboard(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	vehicles, err := h.deps.Vehicles.ListActive(r.Context(), uuid.MustParse(string(principal.UserID)))
+	ownerID := uuid.MustParse(string(principal.UserID))
+	vehicles, err := h.deps.Vehicles.ListActive(r.Context(), ownerID)
 	if err != nil {
 		h.renderView(w, r, http.StatusUnprocessableEntity, ui.DashboardPage(ui.DashboardPageProps{
 			CSRF: h.requestCSRF(r), Error: "Your vehicles are temporarily unavailable.",
 		}))
 		return
 	}
+	var (
+		summary            statistics.DashboardSummary
+		summaryError       string
+		summaryUnavailable bool
+	)
+	if h.deps.Dashboard != nil && len(vehicles) > 0 {
+		loaded, sumErr := h.deps.Dashboard.DashboardSummary(r.Context(), ownerID, vehicles)
+		if sumErr != nil {
+			summaryError = "Fuel metrics are temporarily unavailable."
+			summaryUnavailable = true
+		} else {
+			summary = loaded
+		}
+	}
 	h.renderView(w, r, http.StatusOK, ui.DashboardPage(ui.DashboardPageProps{
-		CSRF: h.requestCSRF(r), Message: h.takeFlash(r), Vehicles: vehicles,
+		CSRF:               h.requestCSRF(r),
+		Message:            h.takeFlash(r),
+		Error:              summaryError,
+		Vehicles:           vehicles,
+		Summary:            summary,
+		SummaryUnavailable: summaryUnavailable,
 	}))
 }
 

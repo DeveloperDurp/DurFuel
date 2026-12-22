@@ -10,6 +10,7 @@ import (
 
 	"gitlab.com/fueltracker/fueltracker/internal/fuelentry"
 	"gitlab.com/fueltracker/fueltracker/internal/statistics"
+	"gitlab.com/fueltracker/fueltracker/internal/ui"
 	"gitlab.com/fueltracker/fueltracker/internal/vehicle"
 )
 
@@ -138,6 +139,94 @@ func TestStatisticsService_postgres_refreshes_through_fuelentry_update_and_delet
 	require.Equal(t, "30", afterDelete.Chart.Points[1].Distance)
 	require.Len(t, afterDelete.Chart.Points, 2)
 	require.Equal(t, "2026-01-01", afterDelete.Chart.Points[0].Label)
+}
+
+func TestDashboardSummary_postgres_batches_active_vehicles_and_excludes_retired_and_foreign(t *testing.T) {
+	fixture := newStoreFixture(t)
+	vehicleService := vehicle.NewService(fixture.pool, fixedIntegrationClock)
+	entryService := fuelentry.NewService(fixture.pool, fixedIntegrationClock)
+
+	// Active vehicle 1: baseline + partial + closing full interval.
+	v1Input := integrationVehicleInput()
+	v1Input.Nickname = "Primary Wagon"
+	v1, err := vehicleService.Create(context.Background(), fixture.owner, v1Input)
+	require.NoError(t, err)
+	_, err = entryService.Create(context.Background(), fixture.owner, v1.ID, fuelInput("2026-02-01T10:00:00Z", "1000", "10", "full"))
+	require.NoError(t, err)
+	_, err = entryService.Create(context.Background(), fixture.owner, v1.ID, fuelInput("2026-02-10T10:00:00Z", "1150", "5", "partial"))
+	require.NoError(t, err)
+	_, err = entryService.Create(context.Background(), fixture.owner, v1.ID, fuelInput("2026-02-20T10:00:00Z", "1300", "5", "full"))
+	require.NoError(t, err)
+
+	// Active vehicle 2: baseline only.
+	v2Input := integrationVehicleInput()
+	v2Input.Nickname = "Backup Sedan"
+	v2, err := vehicleService.Create(context.Background(), fixture.owner, v2Input)
+	require.NoError(t, err)
+	_, err = entryService.Create(context.Background(), fixture.owner, v2.ID, fuelInput("2026-02-15T10:00:00Z", "500", "12", "full"))
+	require.NoError(t, err)
+
+	// Active vehicle 3: zero entries.
+	v3Input := integrationVehicleInput()
+	v3Input.Nickname = "Empty Truck"
+	v3, err := vehicleService.Create(context.Background(), fixture.owner, v3Input)
+	require.NoError(t, err)
+
+	// Retired vehicle owned by same user: must be excluded by ListActiveVehicleEntries.
+	retiredInput := integrationVehicleInput()
+	retiredInput.Nickname = "Old Retired"
+	retired, err := vehicleService.Create(context.Background(), fixture.owner, retiredInput)
+	require.NoError(t, err)
+	_, err = entryService.Create(context.Background(), fixture.owner, retired.ID, fuelInput("2026-02-25T10:00:00Z", "9000", "10", "full"))
+	require.NoError(t, err)
+	_, err = vehicleService.Retire(context.Background(), fixture.owner, retired.ID, retired.Version)
+	require.NoError(t, err)
+
+	// Foreign user's active vehicle: must be isolated by ownerID.
+	foreign, err := vehicleService.Create(context.Background(), fixture.other, integrationVehicleInput())
+	require.NoError(t, err)
+	_, err = entryService.Create(context.Background(), fixture.other, foreign.ID, fuelInput("2026-02-26T10:00:00Z", "8000", "10", "full"))
+	require.NoError(t, err)
+
+	// Verify raw store query excludes retired and foreign entries in one call.
+	batched, err := fixture.pool.ListActiveVehicleEntries(context.Background(), fixture.owner)
+	require.NoError(t, err)
+	require.Len(t, batched, 4)
+
+	activeVehicles, err := vehicleService.ListActive(context.Background(), fixture.owner)
+	require.NoError(t, err)
+	require.Len(t, activeVehicles, 3)
+
+	statsService := statistics.NewService(fixture.pool)
+	summary, err := statsService.DashboardSummary(context.Background(), fixture.owner, activeVehicles)
+	require.NoError(t, err)
+	require.Equal(t, 4, summary.TotalEntries)
+	require.Len(t, summary.RecentActivity, 4)
+	require.Equal(t, v1.ID, summary.RecentActivity[0].VehicleID)
+
+	s1 := summary.Vehicles[v1.ID]
+	require.Equal(t, "ok", s1.ChainStatus)
+	require.Equal(t, "1300", s1.LatestOdometer)
+	require.Equal(t, "30", s1.AverageEconomy)
+	require.Equal(t, "30", s1.LastEconomy)
+	require.Equal(t, "30", ui.FormatEconomyMeasure(s1.AverageEconomy, s1.AverageEconomyRat, ""))
+
+	s2 := summary.Vehicles[v2.ID]
+	require.Equal(t, "baseline", s2.ChainStatus)
+	require.Equal(t, "500", s2.LatestOdometer)
+	require.Empty(t, s2.AverageEconomy)
+
+	s3 := summary.Vehicles[v3.ID]
+	require.Equal(t, "empty", s3.ChainStatus)
+	require.Nil(t, s3.LatestFillAt)
+
+	// Confirming a tracking mode change on v1 must preserve its historical valid economy.
+	switched, err := vehicleService.ChangeMode(context.Background(), fixture.owner, v1.ID, "trip", true, v1.Version)
+	require.NoError(t, err)
+	afterSwitch, err := statsService.DashboardSummary(context.Background(), fixture.owner, []vehicle.Vehicle{switched})
+	require.NoError(t, err)
+	require.Equal(t, "ok", afterSwitch.Vehicles[v1.ID].ChainStatus)
+	require.Equal(t, "30", afterSwitch.Vehicles[v1.ID].AverageEconomy)
 }
 
 func integrationDate(value string) time.Time {

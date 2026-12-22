@@ -3,60 +3,60 @@
     "file": "app-7EHJCHAL.js",
     "sha256": "2f132a3bdbcefb704a5540d97ecd0e3684cba88d85070d363c582cd5ea36facd",
     "bytes": 371470,
-    "gzipBytes": 122803
+    "gzipBytes": 121754
   },
   "theme": {
     "file": "theme-TH463N2F.js",
     "sha256": "af7fd100a7d6e81fa7268c957bfda0bdb7f96ccefd61b02c429ccbce8a2e79b3",
     "bytes": 234,
-    "gzipBytes": 171
+    "gzipBytes": 174
   },
   "styles": {
-    "file": "styles-NS4W27HC.css",
-    "sha256": "ae1f5695e10359ed5c9b17d1374a027545891f86fc631410fbc6aff24d0ad6ff",
-    "bytes": 41637,
-    "gzipBytes": 7739
+    "file": "styles-WD4MO5ZL.css",
+    "sha256": "114ad939457e3cdcfa57c7fb724875d7b702bbbfaf94da540df41572d9aa2957",
+    "bytes": 41681,
+    "gzipBytes": 7718
   },
   "htmx": {
     "file": "app-7EHJCHAL.js",
     "sha256": "2f132a3bdbcefb704a5540d97ecd0e3684cba88d85070d363c582cd5ea36facd",
     "bytes": 371470,
-    "gzipBytes": 122803
+    "gzipBytes": 121754
   },
   "alpine": {
     "file": "app-7EHJCHAL.js",
     "sha256": "2f132a3bdbcefb704a5540d97ecd0e3684cba88d85070d363c582cd5ea36facd",
     "bytes": 371470,
-    "gzipBytes": 122803
+    "gzipBytes": 121754
   },
   "chart": {
     "file": "app-7EHJCHAL.js",
     "sha256": "2f132a3bdbcefb704a5540d97ecd0e3684cba88d85070d363c582cd5ea36facd",
     "bytes": 371470,
-    "gzipBytes": 122803
+    "gzipBytes": 121754
   },
   "icons": {
     "file": "app-7EHJCHAL.js",
     "sha256": "2f132a3bdbcefb704a5540d97ecd0e3684cba88d85070d363c582cd5ea36facd",
     "bytes": 371470,
-    "gzipBytes": 122803
+    "gzipBytes": 121754
   },
   "fonts": {
-    "file": "styles-NS4W27HC.css",
-    "sha256": "ae1f5695e10359ed5c9b17d1374a027545891f86fc631410fbc6aff24d0ad6ff",
-    "bytes": 41637,
-    "gzipBytes": 7739
+    "file": "styles-WD4MO5ZL.css",
+    "sha256": "114ad939457e3cdcfa57c7fb724875d7b702bbbfaf94da540df41572d9aa2957",
+    "bytes": 41681,
+    "gzipBytes": 7718
   },
   "showcase": {
     "file": "showcase-95bc8afd020b7d7d.js",
     "sha256": "95bc8afd020b7d7d9f0ef733a76bda43cfeca793ab0dd20f55af106225cc663c",
     "bytes": 6444,
-    "gzipBytes": 2151
+    "gzipBytes": 2144
   },
   "index": {
-    "file": "index-8d426a77ce876fac.html",
-    "sha256": "8d426a77ce876fac74cabbc64af3f2771ab0e39c551ce73fdbc7b8dd311c68a0",
+    "file": "index-14c766898ca9cde4.html",
+    "sha256": "14c766898ca9cde48d06cf50dd43a57d2aa8a6eec78cee2ffed1f0709f11f2c4",
     "bytes": 37022,
-    "gzipBytes": 7725
+    "gzipBytes": 7721
   }
 }

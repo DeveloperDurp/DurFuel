@@ -20,7 +20,13 @@ func display(value, unit string, distance bool) string {
 }
 
 func displayEconomy(value string, request Request) string {
-	ratio := parse(value)
+	return formatRat(displayEconomyRat(parse(value), request))
+}
+
+func displayEconomyRat(ratio *big.Rat, request Request) *big.Rat {
+	if ratio == nil || ratio.Sign() == 0 {
+		return new(big.Rat)
+	}
 	distanceFactor, volumeFactor := parse("1.609344"), parse("3.785411784")
 	if request.DistanceUnit == "km" {
 		distanceFactor = parse("1")
@@ -32,9 +38,9 @@ func displayEconomy(value string, request Request) string {
 		volumeFactor = parse("4.54609")
 	}
 	if request.EconomyUnit == "volume_per_distance" {
-		return formatRat(new(big.Rat).Quo(new(big.Rat).Quo(distanceFactor, volumeFactor), ratio))
+		return new(big.Rat).Quo(new(big.Rat).Quo(distanceFactor, volumeFactor), ratio)
 	}
-	return formatRat(new(big.Rat).Mul(ratio, new(big.Rat).Quo(volumeFactor, distanceFactor)))
+	return new(big.Rat).Mul(ratio, new(big.Rat).Quo(volumeFactor, distanceFactor))
 }
 
 func compare(value, best string, request Request) int {

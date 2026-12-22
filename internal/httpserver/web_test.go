@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"gitlab.com/fueltracker/fueltracker/internal/account"
 	"gitlab.com/fueltracker/fueltracker/internal/auth"
+	"gitlab.com/fueltracker/fueltracker/internal/statistics"
 	"gitlab.com/fueltracker/fueltracker/internal/vehicle"
 )
 
@@ -233,6 +235,148 @@ type webAuthAccountFake struct {
 
 func (webAuthAccountFake) Authenticate(context.Context, string) (auth.Principal, error) {
 	return auth.Principal{UserID: auth.UserID(uuid.NewString())}, nil
+}
+
+type webDashboardFake struct {
+	err     error
+	summary statistics.DashboardSummary
+	calls   int
+}
+
+func (f *webDashboardFake) DashboardSummary(
+	_ context.Context, _ uuid.UUID, _ []vehicle.Vehicle,
+) (statistics.DashboardSummary, error) {
+	f.calls++
+	if f.err != nil {
+		return statistics.DashboardSummary{}, f.err
+	}
+	return f.summary, nil
+}
+
+func TestWebDashboardRendersMetricsAndRecentActivity(t *testing.T) {
+	vehicleID := uuid.New()
+	emptyVehicleID := uuid.New()
+	entryID := uuid.New()
+	filledAt := time.Date(2026, 8, 24, 9, 30, 0, 0, time.UTC)
+	dist, distUnit := "28420", "mi"
+	vol, volUnit := "11.50", "gal_us"
+	price, curr := "3.49", "USD"
+
+	dashFake := &webDashboardFake{
+		summary: statistics.DashboardSummary{
+			TotalEntries:     3,
+			LatestActivityAt: &filledAt,
+			Vehicles: map[uuid.UUID]statistics.VehicleSummary{
+				vehicleID: {
+					VehicleID:          vehicleID,
+					EntryCount:         3,
+					ValidIntervalCount: 1,
+					LatestFillAt:       &filledAt,
+					LatestOdometer:     "28420",
+					LatestOdometerUnit: "mi",
+					AverageEconomy:     "27.826087",
+					LastEconomy:        "27.826087",
+					ChainStatus:        "ok",
+				},
+				emptyVehicleID: {
+					VehicleID:        emptyVehicleID,
+					ChainStatus:      "empty",
+					ChainStatusLabel: "No fill-ups yet",
+				},
+			},
+			RecentActivity: []statistics.RecentActivityItem{
+				{
+					EntryID: entryID, VehicleID: vehicleID, VehicleNickname: "Daily Commuter",
+					OccurredAt: filledAt, FillStatus: "full", VehicleMode: "odometer",
+					Distance: &dist, DistanceUnit: &distUnit, Volume: &vol, VolumeUnit: &volUnit,
+					UnitPrice: &price, Currency: &curr,
+				},
+			},
+		},
+	}
+
+	handler := NewWebHandler(WebDependencies{
+		Account: webAuthAccountFake{},
+		Vehicles: webVehicleFake{vehicles: []vehicle.Vehicle{
+			{
+				ID: vehicleID, Nickname: "Daily Commuter", Currency: vehicle.CurrencyUSD,
+				DistanceUnit: vehicle.DistanceUnitMI, VolumeUnit: vehicle.VolumeUnitUSGallons,
+				EconomyUnit: vehicle.EconomyDistancePerVolume, Mode: vehicle.TrackingModeOdometer,
+			},
+			{
+				ID: emptyVehicleID, Nickname: "Spare Hatch", Currency: vehicle.CurrencyEUR,
+				DistanceUnit: vehicle.DistanceUnitKM, VolumeUnit: vehicle.VolumeUnitL,
+				EconomyUnit: vehicle.EconomyDistancePerVolume, Mode: vehicle.TrackingModeOdometer,
+			},
+		}},
+		Dashboard: dashFake,
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+	req.AddCookie(&http.Cookie{Name: "session", Value: "valid"})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /dashboard status = %d, want 200", rec.Code)
+	}
+	if dashFake.calls != 1 {
+		t.Fatalf("DashboardSummary calls = %d, want 1", dashFake.calls)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"Daily Commuter",
+		"24 Aug 2026",
+		"28420 mi",
+		"27.83 mi/US gal",
+		"No fill-ups yet",
+		"Recent activity",
+		"11.5 US gal",
+		"3.49 USD / unit",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("dashboard HTML missing %q", want)
+		}
+	}
+}
+
+func TestWebDashboardDegradesGracefullyWhenSummaryFails(t *testing.T) {
+	vehicleID := uuid.New()
+	handler := NewWebHandler(WebDependencies{
+		Account: webAuthAccountFake{},
+		Vehicles: webVehicleFake{vehicles: []vehicle.Vehicle{
+			{
+				ID: vehicleID, Nickname: "Daily Commuter", Currency: vehicle.CurrencyUSD,
+				DistanceUnit: vehicle.DistanceUnitMI, VolumeUnit: vehicle.VolumeUnitUSGallons,
+				EconomyUnit: vehicle.EconomyDistancePerVolume, Mode: vehicle.TrackingModeOdometer,
+			},
+		}},
+		Dashboard: &webDashboardFake{err: errors.New("database timeout")},
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+	req.AddCookie(&http.Cookie{Name: "session", Value: "valid"})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /dashboard degraded status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"Daily Commuter",
+		"Fuel metrics are temporarily unavailable.",
+		"Metrics unavailable",
+		"Unavailable",
+		"Log fill-up",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("degraded dashboard HTML missing %q", want)
+		}
+	}
+	if strings.Contains(body, "No fill-ups yet") {
+		t.Errorf("degraded dashboard HTML must not display misleading empty-history state")
+	}
 }
 
 func getResultCookie(result *http.Response, name string) *http.Cookie {

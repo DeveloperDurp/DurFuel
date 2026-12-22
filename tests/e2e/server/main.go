@@ -186,99 +186,188 @@ func (f *fakePATStore) RevokePATForOwner(_ context.Context, userID, id string, n
 }
 
 type fakeVehicles struct {
-	vehicle vehicle.Vehicle
-	mu      sync.Mutex
+	vehicles []vehicle.Vehicle
+	mu       sync.Mutex
 }
 
 func (f *fakeVehicles) ListActive(_ context.Context, owner uuid.UUID) ([]vehicle.Vehicle, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.vehicle.ID == uuid.Nil || f.vehicle.OwnerID != owner || f.vehicle.Retired {
-		return nil, nil
+	result := make([]vehicle.Vehicle, 0, len(f.vehicles))
+	for _, item := range f.vehicles {
+		if item.OwnerID == owner && !item.Retired {
+			result = append(result, item)
+		}
 	}
-	return []vehicle.Vehicle{f.vehicle}, nil
+	return result, nil
 }
 
 func (f *fakeVehicles) List(_ context.Context, owner uuid.UUID) ([]vehicle.Vehicle, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.vehicle.ID == uuid.Nil || f.vehicle.OwnerID != owner {
-		return nil, nil
+	result := make([]vehicle.Vehicle, 0, len(f.vehicles))
+	for _, item := range f.vehicles {
+		if item.OwnerID == owner {
+			result = append(result, item)
+		}
 	}
-	return []vehicle.Vehicle{f.vehicle}, nil
+	return result, nil
 }
 
 func (f *fakeVehicles) Get(_ context.Context, owner uuid.UUID, vehicleID uuid.UUID) (vehicle.Vehicle, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.vehicle.ID == uuid.Nil || f.vehicle.ID != vehicleID || f.vehicle.OwnerID != owner {
-		return vehicle.Vehicle{}, errors.New("not found")
+	for _, item := range f.vehicles {
+		if item.ID == vehicleID && item.OwnerID == owner {
+			return item, nil
+		}
 	}
-	return f.vehicle, nil
+	return vehicle.Vehicle{}, errors.New("not found")
 }
 
 func (f *fakeVehicles) Create(_ context.Context, owner uuid.UUID, input vehicle.Input) (vehicle.Vehicle, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.vehicle = vehicle.Vehicle{
+	created := vehicle.Vehicle{
 		ID: uuid.New(), OwnerID: owner, Nickname: input.Nickname,
 		Make: input.Make, Model: input.Model, Year: input.Year,
 		Currency: vehicle.Currency(input.Currency), DistanceUnit: vehicle.DistanceUnit(input.DistanceUnit),
 		VolumeUnit: vehicle.VolumeUnit(input.VolumeUnit), EconomyUnit: vehicle.EconomyUnit(input.EconomyUnit),
 		Mode: vehicle.TrackingMode(input.Mode), Version: 1,
 	}
-	return f.vehicle, nil
+	f.vehicles = append(f.vehicles, created)
+	return created, nil
 }
 
 func (f *fakeVehicles) Update(
-	_ context.Context, _ uuid.UUID, _ uuid.UUID, input vehicle.Input, version int64,
+	_ context.Context, owner uuid.UUID, vehicleID uuid.UUID, input vehicle.Input, version int64,
 ) (vehicle.Vehicle, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.vehicle.Nickname = input.Nickname
-	f.vehicle.Make = input.Make
-	f.vehicle.Model = input.Model
-	f.vehicle.Year = input.Year
-	f.vehicle.Version = version + 1
-	return f.vehicle, nil
+	for index := range f.vehicles {
+		if f.vehicles[index].ID == vehicleID && f.vehicles[index].OwnerID == owner {
+			f.vehicles[index].Nickname = input.Nickname
+			f.vehicles[index].Make = input.Make
+			f.vehicles[index].Model = input.Model
+			f.vehicles[index].Year = input.Year
+			f.vehicles[index].Version = version + 1
+			return f.vehicles[index], nil
+		}
+	}
+	return vehicle.Vehicle{}, errors.New("not found")
 }
 
 func (f *fakeVehicles) ChangeMode(
-	_ context.Context, _ uuid.UUID, _ uuid.UUID, mode string, _ bool, version int64,
+	_ context.Context, owner uuid.UUID, vehicleID uuid.UUID, mode string, _ bool, version int64,
 ) (vehicle.Vehicle, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.vehicle.Mode, f.vehicle.Version = vehicle.TrackingMode(mode), version+1
-	return f.vehicle, nil
+	for index := range f.vehicles {
+		if f.vehicles[index].ID == vehicleID && f.vehicles[index].OwnerID == owner {
+			f.vehicles[index].Mode, f.vehicles[index].Version = vehicle.TrackingMode(mode), version+1
+			return f.vehicles[index], nil
+		}
+	}
+	return vehicle.Vehicle{}, errors.New("not found")
 }
 
-func (f *fakeVehicles) Retire(context.Context, uuid.UUID, uuid.UUID, int64) (vehicle.Vehicle, error) {
+func (f *fakeVehicles) Retire(
+	_ context.Context, owner uuid.UUID, vehicleID uuid.UUID, _ int64,
+) (vehicle.Vehicle, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.vehicle.Retired = true
-	return f.vehicle, nil
+	for index := range f.vehicles {
+		if f.vehicles[index].ID == vehicleID && f.vehicles[index].OwnerID == owner {
+			f.vehicles[index].Retired = true
+			return f.vehicles[index], nil
+		}
+	}
+	return vehicle.Vehicle{}, errors.New("not found")
 }
 
-func (f *fakeVehicles) Reactivate(context.Context, uuid.UUID, uuid.UUID, int64) (vehicle.Vehicle, error) {
+func (f *fakeVehicles) Reactivate(
+	_ context.Context, owner uuid.UUID, vehicleID uuid.UUID, _ int64,
+) (vehicle.Vehicle, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.vehicle.Retired = false
-	return f.vehicle, nil
+	for index := range f.vehicles {
+		if f.vehicles[index].ID == vehicleID && f.vehicles[index].OwnerID == owner {
+			f.vehicles[index].Retired = false
+			return f.vehicles[index], nil
+		}
+	}
+	return vehicle.Vehicle{}, errors.New("not found")
 }
-func (f *fakeVehicles) reset() { f.mu.Lock(); f.vehicle = vehicle.Vehicle{}; f.mu.Unlock() }
+
+func (f *fakeVehicles) reset() { f.mu.Lock(); f.vehicles = nil; f.mu.Unlock() }
+
 func (f *fakeVehicles) seed(owner uuid.UUID) {
 	f.mu.Lock()
-	f.vehicle = vehicle.Vehicle{
+	f.vehicles = []vehicle.Vehicle{{
 		ID: uuid.MustParse("00000000-0000-0000-0000-000000000020"), OwnerID: owner,
 		Nickname: "E2E vehicle", Currency: vehicle.CurrencyUSD,
 		DistanceUnit: vehicle.DistanceUnitKM, VolumeUnit: vehicle.VolumeUnitL,
 		EconomyUnit: vehicle.EconomyDistancePerVolume, Mode: vehicle.TrackingModeOdometer,
 		Version: 1,
-	}
+	}}
 	f.mu.Unlock()
 }
 
-func (f *fakeVehicles) vehicleID() uuid.UUID { f.mu.Lock(); defer f.mu.Unlock(); return f.vehicle.ID }
+func (f *fakeVehicles) seedDashboard(owner uuid.UUID) (uuid.UUID, uuid.UUID, uuid.UUID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	commuterID := uuid.MustParse("00000000-0000-0000-0000-000000000031")
+	vanID := uuid.MustParse("00000000-0000-0000-0000-000000000032")
+	spareID := uuid.MustParse("00000000-0000-0000-0000-000000000033")
+	subaru, outback, year2022 := "Subaru", "Outback", 2022
+	ford, transit, year2024 := "Ford", "Transit", 2024
+	f.vehicles = []vehicle.Vehicle{
+		{
+			ID: commuterID, OwnerID: owner, Nickname: "Daily Commuter",
+			Make: &subaru, Model: &outback, Year: &year2022,
+			Currency: vehicle.CurrencyUSD, DistanceUnit: vehicle.DistanceUnitMI,
+			VolumeUnit: vehicle.VolumeUnitUSGallons, EconomyUnit: vehicle.EconomyDistancePerVolume,
+			Mode: vehicle.TrackingModeOdometer, Version: 1,
+		},
+		{
+			ID: vanID, OwnerID: owner, Nickname: "Workshop Van",
+			Make: &ford, Model: &transit, Year: &year2024,
+			Currency: vehicle.CurrencyEUR, DistanceUnit: vehicle.DistanceUnitKM,
+			VolumeUnit: vehicle.VolumeUnitL, EconomyUnit: vehicle.EconomyDistancePerVolume,
+			Mode: vehicle.TrackingModeTrip, Version: 1,
+		},
+		{
+			ID: spareID, OwnerID: owner, Nickname: "Weekend Hatch",
+			Currency: vehicle.CurrencyGBP, DistanceUnit: vehicle.DistanceUnitMI,
+			VolumeUnit: vehicle.VolumeUnitImperialGallons, EconomyUnit: vehicle.EconomyDistancePerVolume,
+			Mode: vehicle.TrackingModeOdometer, Version: 1,
+		},
+	}
+	return commuterID, vanID, spareID
+}
+
+func (f *fakeVehicles) seedLongNickname(owner uuid.UUID) uuid.UUID {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := uuid.MustParse("00000000-0000-0000-0000-000000000034")
+	f.vehicles = []vehicle.Vehicle{{
+		ID: id, OwnerID: owner,
+		Nickname: "FleetMaintenanceWorkshopEmergencyResponseVehicle0042",
+		Currency: vehicle.CurrencyUSD, DistanceUnit: vehicle.DistanceUnitMI,
+		VolumeUnit: vehicle.VolumeUnitUSGallons, EconomyUnit: vehicle.EconomyDistancePerVolume,
+		Mode: vehicle.TrackingModeOdometer, Version: 1,
+	}}
+	return id
+}
+
+func (f *fakeVehicles) vehicleID() uuid.UUID {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.vehicles) == 0 {
+		return uuid.Nil
+	}
+	return f.vehicles[0].ID
+}
 
 var (
 	testUser  = uuid.MustParse("00000000-0000-0000-0000-000000000019")
@@ -299,10 +388,11 @@ func main() {
 	csvRoutes := webui.NewCSVRoutes(webui.CSVConfig{
 		Importer: csvFake, Exporter: csvFake, Vehicles: csvFake, CSRF: httpserver.CookieCSRF{},
 	})
-	statisticsRoutes := webui.NewStatisticsRoutes(webui.StatisticsConfig{Service: statistics.NewService(entriesFake)})
+	statsService := statistics.NewService(entriesFake)
+	statisticsRoutes := webui.NewStatisticsRoutes(webui.StatisticsConfig{Service: statsService})
 	patService := security.NewPATService(patStore, fixtureClock{})
 	web := httpserver.NewWebHandler(httpserver.WebDependencies{
-		Account: accountFake, Vehicles: vehicleFake, CSV: csvRoutes,
+		Account: accountFake, Vehicles: vehicleFake, Dashboard: statsService, CSV: csvRoutes,
 		FuelEntries: fuelRoutes, Statistics: statisticsRoutes, PATs: patStore, PAT: &patService,
 	})
 	mounted := httpserver.RoutesWithAPIAndWeb(nil, web)
@@ -330,6 +420,30 @@ func main() {
 			entriesFake.setDuplicate(false)
 			if err := json.NewEncoder(writer).Encode(map[string]string{
 				"vehicleID": vehicleFake.vehicleID().String(),
+			}); err != nil {
+				return
+			}
+			return
+		}
+		if request.URL.Path == "/__e2e/seed-dashboard" {
+			commuterID, vanID, spareID := vehicleFake.seedDashboard(testUser)
+			entriesFake.reset()
+			seedDashboardEntries(entriesFake, testUser, commuterID, vanID)
+			if err := json.NewEncoder(writer).Encode(map[string]string{
+				"commuterID": commuterID.String(),
+				"vanID":      vanID.String(),
+				"spareID":    spareID.String(),
+			}); err != nil {
+				return
+			}
+			return
+		}
+		if request.URL.Path == "/__e2e/seed-dashboard-long" {
+			vehicleID := vehicleFake.seedLongNickname(testUser)
+			entriesFake.reset()
+			seedLongNicknameEntry(entriesFake, testUser, vehicleID)
+			if err := json.NewEncoder(writer).Encode(map[string]string{
+				"vehicleID": vehicleID.String(),
 			}); err != nil {
 				return
 			}

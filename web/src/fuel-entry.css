@@ -58,9 +58,11 @@
 .nav-action-link {
   display: inline-flex;
   align-items: center;
+  max-inline-size: 100%;
   min-block-size: var(--target-min);
   min-inline-size: var(--target-min);
   padding-inline: var(--space-1);
+  overflow-wrap: anywhere;
 }
 
 .field-optional {

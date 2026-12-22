@@ -102,7 +102,7 @@ test("built showcase passes runtime, responsive, accessibility, and progressive 
 
 test("built showcase passes dark mode visual, switcher, contrast, and axe checks", async ({
   browser,
-}) => {
+}, testInfo) => {
   const darkContext = await browser.newContext({
     colorScheme: "dark",
     viewport: { width: 1280, height: 900 },
@@ -136,7 +136,10 @@ test("built showcase passes dark mode visual, switcher, contrast, and axe checks
   for (const width of [375, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 })
     await expect(page.locator("canvas[data-chart]")).toBeVisible()
-    await page.screenshot({ path: `${evidenceDir}/showcase-dark-${width}.png`, fullPage: true })
+    await page.screenshot({
+      path: testInfo.outputPath(`showcase-dark-${width}.png`),
+      fullPage: true,
+    })
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     )

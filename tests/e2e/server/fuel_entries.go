@@ -129,6 +129,40 @@ func (f *fakeFuelEntries) ListStatsInputs(
 	return inputs, nil
 }
 
+func (f *fakeFuelEntries) ListActiveVehicleEntries(
+	_ context.Context, ownerID uuid.UUID,
+) ([]store.DashboardEntry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	result := make([]store.DashboardEntry, 0, len(f.entries))
+	for _, entry := range f.entries {
+		if entry.UserID != ownerID {
+			continue
+		}
+		result = append(result, store.DashboardEntry{
+			StatsInput: store.StatsInput{
+				ID: entry.ID, EpochID: f.epoch,
+				OccurredAt: entry.OccurredAt, FillStatus: entry.FillStatus,
+				VehicleMode: entry.VehicleMode, DistanceInput: entry.DistanceInput,
+				DistanceUnit: entry.DistanceUnit, Volume: entry.Volume,
+				VolumeUnit: entry.VolumeUnit, UnitPrice: entry.UnitPrice,
+				Currency: entry.Currency,
+			},
+			VehicleID: entry.VehicleID,
+		})
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].VehicleID != result[j].VehicleID {
+			return result[i].VehicleID.String() < result[j].VehicleID.String()
+		}
+		if result[i].OccurredAt.Equal(result[j].OccurredAt) {
+			return result[i].ID.String() < result[j].ID.String()
+		}
+		return result[i].OccurredAt.Before(result[j].OccurredAt)
+	})
+	return result, nil
+}
+
 func (f *fakeFuelEntries) GetVehicleEntryContext(context.Context, uuid.UUID, uuid.UUID) (store.EntryContext, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -153,5 +187,53 @@ func entryFromInput(input store.EntryInput, version int64) store.Entry {
 		DistanceUnit: input.DistanceUnit, Volume: input.Volume,
 		VolumeUnit: input.VolumeUnit, UnitPrice: input.UnitPrice,
 		Currency: input.Currency, Notes: input.Notes, RowVersion: version,
+	}
+}
+
+func seedDashboardEntries(f *fakeFuelEntries, owner, commuterID, vanID uuid.UUID) {
+	str := func(value string) *string { return &value }
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	samples := []store.Entry{
+		{
+			ID: uuid.MustParse("00000000-0000-0000-0000-000000000101"), UserID: owner, VehicleID: commuterID,
+			OccurredAt: time.Date(2026, 8, 10, 9, 15, 0, 0, time.UTC), FillStatus: "full", VehicleMode: "odometer",
+			DistanceInput: str("28100"), DistanceUnit: str("mi"), Volume: str("12.00"), VolumeUnit: str("gal_us"),
+			UnitPrice: str("3.45"), Currency: str("USD"), RowVersion: 1,
+		},
+		{
+			ID: uuid.MustParse("00000000-0000-0000-0000-000000000102"), UserID: owner, VehicleID: commuterID,
+			OccurredAt: time.Date(2026, 8, 17, 14, 30, 0, 0, time.UTC), FillStatus: "partial", VehicleMode: "odometer",
+			DistanceInput: str("28260"), DistanceUnit: str("mi"), Volume: str("5.00"), VolumeUnit: str("gal_us"),
+			UnitPrice: str("3.52"), Currency: str("USD"), RowVersion: 1,
+		},
+		{
+			ID: uuid.MustParse("00000000-0000-0000-0000-000000000103"), UserID: owner, VehicleID: commuterID,
+			OccurredAt: time.Date(2026, 8, 24, 8, 45, 0, 0, time.UTC), FillStatus: "full", VehicleMode: "odometer",
+			DistanceInput: str("28420"), DistanceUnit: str("mi"), Volume: str("6.50"), VolumeUnit: str("gal_us"),
+			UnitPrice: str("3.49"), Currency: str("USD"), RowVersion: 1,
+		},
+		{
+			ID: uuid.MustParse("00000000-0000-0000-0000-000000000104"), UserID: owner, VehicleID: vanID,
+			OccurredAt: time.Date(2026, 8, 22, 16, 20, 0, 0, time.UTC), FillStatus: "full", VehicleMode: "trip",
+			DistanceInput: str("420"), DistanceUnit: str("km"), Volume: str("35.00"), VolumeUnit: str("l"),
+			UnitPrice: str("1.82"), Currency: str("EUR"), RowVersion: 1,
+		},
+	}
+	for _, sample := range samples {
+		f.entries[sample.ID] = sample
+	}
+}
+
+func seedLongNicknameEntry(f *fakeFuelEntries, owner, vehicleID uuid.UUID) {
+	str := func(value string) *string { return &value }
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := uuid.MustParse("00000000-0000-0000-0000-000000000105")
+	f.entries[id] = store.Entry{
+		ID: id, UserID: owner, VehicleID: vehicleID,
+		OccurredAt: time.Date(2026, 8, 25, 10, 0, 0, 0, time.UTC), FillStatus: "full", VehicleMode: "odometer",
+		DistanceInput: str("15000"), DistanceUnit: str("mi"), Volume: str("10.00"), VolumeUnit: str("gal_us"),
+		UnitPrice: str("3.65"), Currency: str("USD"), RowVersion: 1,
 	}
 }

@@ -77,6 +77,14 @@ func (d Decimal) String() string {
 // IsZero reports whether the exact value is zero or uninitialized.
 func (d Decimal) IsZero() bool { return d.rat == nil || d.rat.Sign() == 0 }
 
+// Rat returns a defensive copy of the exact rational value (0 when uninitialized).
+func (d Decimal) Rat() *big.Rat {
+	if d.rat == nil {
+		return new(big.Rat)
+	}
+	return new(big.Rat).Set(d.rat)
+}
+
 func (d Decimal) add(other Decimal) Decimal {
 	left, right := d.rat, other.rat
 	if left == nil {

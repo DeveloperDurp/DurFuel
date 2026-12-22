@@ -1,13 +1,18 @@
 package ui
 
-import "gitlab.com/fueltracker/fueltracker/internal/vehicle"
+import (
+	"gitlab.com/fueltracker/fueltracker/internal/statistics"
+	"gitlab.com/fueltracker/fueltracker/internal/vehicle"
+)
 
 // DashboardPageProps configures the authenticated dashboard view.
 type DashboardPageProps struct {
-	CSRF     string
-	Message  string
-	Error    string
-	Vehicles []vehicle.Vehicle
+	CSRF               string
+	Message            string
+	Error              string
+	Vehicles           []vehicle.Vehicle
+	Summary            statistics.DashboardSummary
+	SummaryUnavailable bool
 }
 
 // VehiclesPageProps configures the full vehicles list view.
@@ -46,59 +51,38 @@ templ DashboardPage(props DashboardPageProps) {
 			</a>
 		}
 		if len(props.Vehicles) > 0 {
-			<section class="summary-strip" aria-label="Account summary">
-				<article class="panel stat-card">
-					<p class="stat__label">Active vehicles</p>
-					<p class="stat__value num">{ FormatInt(len(props.Vehicles)) }</p>
-				</article>
-				<article class="panel stat-card stat-card--wide">
-					<p class="stat__label">Quick workflow</p>
-					<p class="small">Select a vehicle below to record a fill-up, inspect economy trends, or import CSV history.</p>
-				</article>
-			</section>
-			<section class="vehicle-grid" aria-label="Active vehicles">
-				for _, item := range props.Vehicles {
-					<article class="panel vehicle-card stack">
-						<div class="vehicle-card__head">
-							<div class="vehicle-card__title stack stack--tight">
-								<h2 class="h3 vehicle-card__name">{ item.Nickname }</h2>
-								if VehicleSubtitle(item) != "" {
-									<p class="small">{ VehicleSubtitle(item) }</p>
-								}
-							</div>
-							@Badge("ok", "Active")
-						</div>
-						<dl class="detail-list">
-							<div class="detail-list__item">
-								<dt>Tracking</dt>
-								<dd>{ ModeLabel(string(item.Mode)) }</dd>
-							</div>
-							<div class="detail-list__item">
-								<dt>Units</dt>
-								<dd class="num">{ UnitsSummary(item) }</dd>
-							</div>
-						</dl>
-						<div class="vehicle-card__actions">
-							<a class="btn btn--primary" href={ templ.SafeURL(VehiclePath(item.ID, "/fuel-entries/new")) }>
-								@IconPlus()
-								<span>Log fill-up</span>
-							</a>
-							<a class="btn btn--secondary" href={ templ.SafeURL(VehiclePath(item.ID, "/fuel-entries")) }>
-								@IconList()
-								<span>History</span>
-							</a>
-							<a class="btn btn--secondary" href={ templ.SafeURL(VehiclePath(item.ID, "/statistics")) }>
-								@IconChart()
-								<span>Statistics</span>
-							</a>
-						</div>
-						<div class="panel__foot cluster cluster--between">
-							<a class="link small nav-action-link" href={ templ.SafeURL(VehiclePath(item.ID, "/data")) }>Import &amp; export CSV</a>
-							<a class="link small nav-action-link" href={ templ.SafeURL(VehiclePath(item.ID, "/edit")) }>Manage vehicle</a>
-						</div>
+			<div class="stack">
+				<section class="summary-strip" aria-label="Account summary">
+					<article class="panel stat-card">
+						<p class="stat__label">Active vehicles</p>
+						<p class="stat__value num">{ FormatInt(len(props.Vehicles)) }</p>
 					</article>
+					<article class="panel stat-card">
+						<p class="stat__label">Recorded fill-ups</p>
+						if props.SummaryUnavailable {
+							<p class="stat__value">Unavailable</p>
+						} else {
+							<p class="stat__value num">{ FormatInt(props.Summary.TotalEntries) }</p>
+						}
+					</article>
+					<article class="panel stat-card">
+						<p class="stat__label">Latest activity</p>
+						if props.SummaryUnavailable {
+							<p class="stat__value">Unavailable</p>
+						} else {
+							<p class="stat__value num">{ FormatOptionalShortDate(props.Summary.LatestActivityAt, "No fill-ups yet") }</p>
+						}
+					</article>
+				</section>
+				<section class="vehicle-grid" aria-label="Active vehicles">
+					for _, item := range props.Vehicles {
+						@dashboardVehicleCard(item, vehicleSummaryFor(props.Summary, item), props.SummaryUnavailable)
+					}
+				</section>
+				if !props.SummaryUnavailable && len(props.Summary.RecentActivity) > 0 {
+					@dashboardRecentActivity(props.Summary.RecentActivity)
 				}
-			</section>
+			</div>
 		} else {
 			<section class="state state-empty">
 				@IconFuel()
@@ -440,4 +424,161 @@ func boolAttr(value bool) string {
 		return "true"
 	}
 	return "false"
+}
+
+func vehicleSummaryFor(summary statistics.DashboardSummary, item vehicle.Vehicle) statistics.VehicleSummary {
+	if summary.Vehicles != nil {
+		if found, ok := summary.Vehicles[item.ID]; ok {
+			return found
+		}
+	}
+	return statistics.VehicleSummary{
+		VehicleID:        item.ID,
+		ChainStatus:      "empty",
+		ChainStatusLabel: "No fill-ups yet",
+	}
+}
+
+templ dashboardVehicleCard(item vehicle.Vehicle, summary statistics.VehicleSummary, unavailable bool) {
+	<article class="panel vehicle-card stack">
+		<div class="vehicle-card__head">
+			<div class="vehicle-card__title stack stack--tight">
+				<h2 class="h3 vehicle-card__name">{ item.Nickname }</h2>
+				if VehicleSubtitle(item) != "" {
+					<p class="small">{ VehicleSubtitle(item) }</p>
+				}
+				<p class="caption">
+					<span>{ ModeLabel(string(item.Mode)) }</span>
+					<span aria-hidden="true"> · </span>
+					<span class="num">{ UnitsSummary(item) }</span>
+				</p>
+			</div>
+			@Badge("ok", "Active")
+		</div>
+		<dl class="detail-list">
+			if unavailable {
+				<div class="detail-list__item">
+					<dt>Last fill-up</dt>
+					<dd>Unavailable</dd>
+				</div>
+				<div class="detail-list__item">
+					if item.Mode == vehicle.TrackingModeTrip {
+						<dt>Latest trip</dt>
+					} else {
+						<dt>Latest odometer</dt>
+					}
+					<dd>Unavailable</dd>
+				</div>
+				<div class="detail-list__item">
+					<dt>Average economy</dt>
+					<dd>@Badge("warn", "Metrics unavailable")</dd>
+				</div>
+				<div class="detail-list__item">
+					<dt>Fill-ups</dt>
+					<dd>Unavailable</dd>
+				</div>
+			} else {
+				<div class="detail-list__item">
+					<dt>Last fill-up</dt>
+					<dd class="num">{ FormatOptionalShortDate(summary.LatestFillAt, "—") }</dd>
+				</div>
+				<div class="detail-list__item">
+					if item.Mode == vehicle.TrackingModeTrip {
+						<dt>Latest trip</dt>
+						<dd class="num">{ FormatDistanceMeasure(summary.LatestTrip, summary.LatestTripUnit) }</dd>
+					} else {
+						<dt>Latest odometer</dt>
+						<dd class="num">{ FormatDistanceMeasure(summary.LatestOdometer, summary.LatestOdometerUnit) }</dd>
+					}
+				</div>
+				<div class="detail-list__item">
+					<dt>Average economy</dt>
+					if summary.AverageEconomy != "" || summary.AverageEconomyRat != nil {
+						<dd class="num">{ FormatEconomyMeasure(summary.AverageEconomy, summary.AverageEconomyRat, EconomyUnitLabel(item)) }</dd>
+					} else if summary.ChainStatus == "empty" {
+						<dd>@Badge("neutral", summary.ChainStatusLabel)</dd>
+					} else {
+						<dd>@Badge("warn", summary.ChainStatusLabel)</dd>
+					}
+				</div>
+				<div class="detail-list__item">
+					if summary.LastEconomy != "" || summary.LastEconomyRat != nil {
+						<dt>Last valid interval</dt>
+						<dd class="num">{ FormatEconomyMeasure(summary.LastEconomy, summary.LastEconomyRat, EconomyUnitLabel(item)) }</dd>
+					} else {
+						<dt>Fill-ups</dt>
+						<dd class="num">{ FormatInt(summary.EntryCount) }</dd>
+					}
+				</div>
+			}
+		</dl>
+		<div class="vehicle-card__actions">
+			<a class="btn btn--primary" href={ templ.SafeURL(VehiclePath(item.ID, "/fuel-entries/new")) }>
+				@IconPlus()
+				<span>Log fill-up</span>
+			</a>
+			<a class="btn btn--secondary" href={ templ.SafeURL(VehiclePath(item.ID, "/fuel-entries")) }>
+				@IconList()
+				<span>History</span>
+			</a>
+			<a class="btn btn--secondary" href={ templ.SafeURL(VehiclePath(item.ID, "/statistics")) }>
+				@IconChart()
+				<span>Statistics</span>
+			</a>
+		</div>
+		<div class="panel__foot cluster cluster--between">
+			<a class="link small nav-action-link" href={ templ.SafeURL(VehiclePath(item.ID, "/data")) }>Import &amp; export CSV</a>
+			<a class="link small nav-action-link" href={ templ.SafeURL(VehiclePath(item.ID, "/edit")) }>Manage vehicle</a>
+		</div>
+	</article>
+}
+
+templ dashboardRecentActivity(items []statistics.RecentActivityItem) {
+	<section class="panel stack" aria-labelledby="recent-activity-title">
+		<div class="panel__head cluster cluster--between">
+			<div class="stack stack--tight">
+				<h2 class="h2" id="recent-activity-title">Recent activity</h2>
+				<p class="small">Latest fuel entries across active vehicles. Currencies remain separate per entry.</p>
+			</div>
+			<span class="badge badge--neutral num">{ FormatInt(len(items)) } shown</span>
+		</div>
+		<div class="entry-list">
+			for _, item := range items {
+				<article class={ entryRowClass(item.FillStatus) }>
+					<div class="entry-row__primary stack stack--tight">
+						<div class="cluster">
+							<a class="link link--standalone num" href={ templ.SafeURL(EntryPath(item.VehicleID, item.EntryID, "")) }>
+								{ FormatDateTime(item.OccurredAt) }
+							</a>
+							@Badge(FillStatusVariant(item.FillStatus), item.FillStatus)
+						</div>
+						<div class="cluster">
+							<a class="link small nav-action-link" href={ templ.SafeURL(VehiclePath(item.VehicleID, "/fuel-entries")) }>{ item.VehicleNickname }</a>
+							<span class="small">
+								<span aria-hidden="true">· </span>
+								<span>{ ModeLabel(item.VehicleMode) }</span>
+								if PtrString(item.Distance) != "" {
+									<span aria-hidden="true"> · </span>
+									<span class="num">{ FormatOptionalMeasure(item.Distance, item.DistanceUnit, false) }</span>
+								}
+							</span>
+						</div>
+					</div>
+					<div class="entry-measure stack stack--tight">
+						if item.FillStatus == "missed" {
+							<span class="small">Missed marker</span>
+						} else {
+							<span class="entry-measure__volume num">{ FormatOptionalMeasure(item.Volume, item.VolumeUnit, true) }</span>
+							if PtrString(item.UnitPrice) != "" {
+								<span class="caption num">{ FormatMeasure(item.UnitPrice, item.Currency) } / unit</span>
+							}
+						}
+					</div>
+					<div class="entry-row__actions cluster">
+						<a class="btn btn--secondary btn--compact" href={ templ.SafeURL(EntryPath(item.VehicleID, item.EntryID, "")) }>Details</a>
+					</div>
+				</article>
+			}
+		</div>
+	</section>
 }

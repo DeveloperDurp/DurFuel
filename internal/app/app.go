@@ -114,7 +114,11 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("build API handler: %w", err)
 	}
-	webHandler := httpserver.NewWebHandler(httpserver.WebDependencies{Account: accountService, Vehicles: vehicleService, CSV: csvRoutes, FuelEntries: fuelRoutes, Statistics: statisticsRoutes, PATs: applicationStore, PAT: &patService, CSRFSecret: configuration.CSRFSecret.Bytes()})
+	webHandler := httpserver.NewWebHandler(httpserver.WebDependencies{
+		Account: accountService, Vehicles: vehicleService, Dashboard: statisticsService,
+		CSV: csvRoutes, FuelEntries: fuelRoutes, Statistics: statisticsRoutes,
+		PATs: applicationStore, PAT: &patService, CSRFSecret: configuration.CSRFSecret.Bytes(),
+	})
 	routes := httpserver.RoutesWithTelemetry(apiHandler, webHandler, metrics, func(readinessContext context.Context) error {
 		if err := drain.Ready(); err != nil {
 			return err
