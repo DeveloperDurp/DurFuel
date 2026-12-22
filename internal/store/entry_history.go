@@ -17,7 +17,7 @@ RETURNING id,user_id,vehicle_id,occurred_at,fill_status,vehicle_mode,
  unit_price::text,currency,notes,created_at,updated_at,row_version`
 
 const activeEntryContextSQL = `
-SELECT v.mode, e.id
+SELECT v.mode, COALESCE(e.id, '00000000-0000-0000-0000-000000000000'::uuid)
 FROM vehicles AS v
 LEFT JOIN LATERAL (
  SELECT id FROM vehicle_calculation_epochs
@@ -37,6 +37,11 @@ WHERE id=$1 AND user_id=$2 AND vehicle_id=$3 AND row_version=$15
 RETURNING id,user_id,vehicle_id,occurred_at,fill_status,vehicle_mode,
  distance_input::text,distance_unit,volume::text,volume_unit,
  unit_price::text,currency,notes,created_at,updated_at,row_version`
+
+const lockEntryForDeleteSQL = `
+SELECT id FROM fuel_entries
+WHERE id=$1 AND user_id=$2 AND vehicle_id=$3 AND row_version=$4
+FOR UPDATE`
 
 const deleteEntryAndGetSQL = `
 DELETE FROM fuel_entries
@@ -93,7 +98,7 @@ func (s *Store) DuplicateExists(ctx context.Context, ownerID, vehicleID uuid.UUI
 	return exists, mapError("check duplicate entry", err)
 }
 
-// UpdateEntryAndGet updates all entry fields under a row-version precondition.
+// UpdateEntryAndGet updates all entry fields and tags under a row-version precondition.
 func (s *Store) UpdateEntryAndGet(ctx context.Context, input EntryInput, version int64) (Entry, error) {
 	distance, err := numericValue(input.DistanceInput)
 	if err != nil {
@@ -107,22 +112,56 @@ func (s *Store) UpdateEntryAndGet(ctx context.Context, input EntryInput, version
 	if err != nil {
 		return Entry{}, err
 	}
-	row := s.db.QueryRow(ctx, updateEntryAndGetSQL,
-		input.ID, input.UserID, input.VehicleID, input.OccurredAt, input.FillStatus,
-		input.VehicleMode, distance, input.DistanceUnit, volume, input.VolumeUnit,
-		price, input.Currency, input.Notes, input.EpochID, version,
-	)
-	return scanEntry(row, "update entry")
+	var updated Entry
+	err = s.runInTx(ctx, func(txCtx context.Context, tx *Store) error {
+		row := tx.db.QueryRow(txCtx, updateEntryAndGetSQL,
+			input.ID, input.UserID, input.VehicleID, input.OccurredAt, input.FillStatus,
+			input.VehicleMode, distance, input.DistanceUnit, volume, input.VolumeUnit,
+			price, input.Currency, input.Notes, input.EpochID, version,
+		)
+		var scanErr error
+		updated, scanErr = scanEntry(row, "update entry")
+		if scanErr != nil {
+			return scanErr
+		}
+		tags, tagErr := tx.ReplaceEntryTags(txCtx, input.UserID, updated.ID, input.Tags)
+		if tagErr != nil {
+			return tagErr
+		}
+		updated.Tags = tags
+		return nil
+	})
+	return updated, err
 }
 
-// DeleteEntryAndGet deletes an entry and returns its deleted row.
+// DeleteEntryAndGet detaches tags and deletes an entry atomically under row-version check.
 func (s *Store) DeleteEntryAndGet(
 	ctx context.Context, ownerID, vehicleID, entryID uuid.UUID, version int64,
 ) (Entry, error) {
-	row := s.db.QueryRow(ctx, deleteEntryAndGetSQL,
-		entryID, ownerID, vehicleID, version,
-	)
-	return scanEntry(row, "delete entry")
+	var deleted Entry
+	err := s.runInTx(ctx, func(txCtx context.Context, tx *Store) error {
+		if lockErr := tx.lockEntryForDelete(txCtx, ownerID, vehicleID, entryID, version); lockErr != nil {
+			return lockErr
+		}
+		if detachErr := tx.DetachEntryTags(txCtx, ownerID, entryID); detachErr != nil {
+			return detachErr
+		}
+		row := tx.db.QueryRow(txCtx, deleteEntryAndGetSQL,
+			entryID, ownerID, vehicleID, version,
+		)
+		var scanErr error
+		deleted, scanErr = scanEntry(row, "delete entry")
+		return scanErr
+	})
+	return deleted, err
+}
+
+func (s *Store) lockEntryForDelete(
+	ctx context.Context, ownerID, vehicleID, entryID uuid.UUID, version int64,
+) error {
+	var id uuid.UUID
+	err := s.db.QueryRow(ctx, lockEntryForDeleteSQL, entryID, ownerID, vehicleID, version).Scan(&id)
+	return mapError("delete entry", err)
 }
 
 func scanEntry(row rowScanner, operation string) (Entry, error) {
@@ -133,6 +172,22 @@ func scanEntry(row rowScanner, operation string) (Entry, error) {
 		&entry.FillStatus, &entry.VehicleMode, &distance, &entry.DistanceUnit,
 		&volume, &entry.VolumeUnit, &price, &entry.Currency, &entry.Notes,
 		&entry.CreatedAt, &entry.UpdatedAt, &entry.RowVersion,
+	)
+	if err != nil {
+		return Entry{}, mapError(operation, err)
+	}
+	entry.DistanceInput, entry.Volume, entry.UnitPrice = distance, volume, price
+	return entry, nil
+}
+
+func scanEntryWithTags(row rowScanner, operation string) (Entry, error) {
+	var entry Entry
+	var distance, volume, price *string
+	err := row.Scan(
+		&entry.ID, &entry.UserID, &entry.VehicleID, &entry.OccurredAt,
+		&entry.FillStatus, &entry.VehicleMode, &distance, &entry.DistanceUnit,
+		&volume, &entry.VolumeUnit, &price, &entry.Currency, &entry.Notes,
+		&entry.CreatedAt, &entry.UpdatedAt, &entry.RowVersion, &entry.Tags,
 	)
 	if err != nil {
 		return Entry{}, mapError(operation, err)

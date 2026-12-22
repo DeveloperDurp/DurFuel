@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"strings"
+
 	"github.com/google/uuid"
 
 	"gitlab.com/fueltracker/fueltracker/internal/fuelentry"
@@ -15,6 +17,7 @@ type FuelFormValues struct {
 	VolumeUnit       string
 	UnitPrice        string
 	Currency         string
+	Tags             string
 	Notes            string
 	FillStatus       string
 	VehicleMode      string
@@ -23,25 +26,28 @@ type FuelFormValues struct {
 
 // FuelHistoryProps configures the chronological fuel history view.
 type FuelHistoryProps struct {
-	Title     string
-	CSRF      string
-	VehicleID uuid.UUID
-	Status    string
-	Mode      string
-	Next      string
-	Flash     string
-	Entries   []fuelentry.Entry
+	Title         string
+	CSRF          string
+	VehicleID     uuid.UUID
+	Status        string
+	Mode          string
+	Tag           string
+	Next          string
+	Flash         string
+	Entries       []fuelentry.Entry
+	AvailableTags []string
 }
 
 // FuelEntryFormProps configures the create/edit fuel entry view.
 type FuelEntryFormProps struct {
-	Title     string
-	CSRF      string
-	VehicleID uuid.UUID
-	Entry     *fuelentry.Entry
-	Version   int64
-	Form      FuelFormValues
-	Error     string
+	Title         string
+	CSRF          string
+	VehicleID     uuid.UUID
+	Entry         *fuelentry.Entry
+	Version       int64
+	Form          FuelFormValues
+	Error         string
+	AvailableTags []string
 }
 
 // FuelEntryDetailProps configures the single fuel entry detail view.
@@ -129,9 +135,20 @@ templ FuelHistoryView(props FuelHistoryProps) {
 					</select>
 				</div>
 			</div>
+			<div class="field-block filter-bar__field">
+				<label class="field-label" for="filter-tag">Tag</label>
+				<div class="select-wrap">
+					<select class="field select" id="filter-tag" name="tag">
+						<option value="" selected?={ props.Tag == "" }>All tags</option>
+						for _, tag := range filterTagOptions(props.AvailableTags, props.Tag) {
+							<option value={ tag } selected?={ strings.EqualFold(props.Tag, tag) }>{ tag }</option>
+						}
+					</select>
+				</div>
+			</div>
 			<div class="filter-bar__actions cluster">
 				<button class="btn btn--secondary" type="submit">Filter</button>
-				if props.Status != "" || props.Mode != "" {
+				if props.Status != "" || props.Mode != "" || props.Tag != "" {
 					<a
 						class="btn btn--ghost"
 						href={ templ.SafeURL(VehiclePath(props.VehicleID, "/fuel-entries")) }
@@ -157,7 +174,7 @@ templ FuelHistoryFragment(props FuelHistoryProps) {
 		<p class="field-hint">
 			Economy is unavailable for first baselines, missed markers, and incomplete chains.
 		</p>
-		<div class="panel stack" data-filter={ "status=" + props.Status + "&mode=" + props.Mode }>
+		<div class="panel stack" data-filter={ "status=" + props.Status + "&mode=" + props.Mode } data-tag-filter={ props.Tag }>
 			<div class="panel__head cluster cluster--between">
 				<h2 class="h2">Recent entries</h2>
 				<span class="badge badge--neutral num">{ FormatInt(len(props.Entries)) } shown</span>
@@ -178,6 +195,22 @@ templ FuelHistoryFragment(props FuelHistoryProps) {
 									<span aria-hidden="true"> · </span>
 									<span class="num">{ FormatMeasure(item.DistanceInput, item.DistanceUnit) }</span>
 								</p>
+								if len(item.Tags) > 0 {
+									<ul class="tag-list" aria-label="Entry tags">
+										for _, tag := range item.Tags {
+											<li>
+												<a
+													class="tag-pill"
+													href={ templ.SafeURL(VehiclePath(item.VehicleID, "/fuel-entries") + FuelHistoryQueryWithTag("", props.Status, props.Mode, tag)) }
+													hx-get={ VehiclePath(item.VehicleID, "/fuel-entries") + FuelHistoryQueryWithTag("", props.Status, props.Mode, tag) }
+													hx-target="#fuel-history-view"
+													hx-swap="outerHTML"
+													hx-push-url="true"
+												>{ tag }</a>
+											</li>
+										}
+									</ul>
+								}
 								if PtrString(item.Notes) != "" {
 									<p class="caption entry-row__notes">{ PtrString(item.Notes) }</p>
 								}
@@ -211,8 +244,8 @@ templ FuelHistoryFragment(props FuelHistoryProps) {
 				<div class="panel__foot">
 					<a
 						class="btn btn--secondary"
-						href={ templ.SafeURL(FuelHistoryQuery(props.Next, props.Status, props.Mode)) }
-						hx-get={ FuelHistoryQuery(props.Next, props.Status, props.Mode) }
+						href={ templ.SafeURL(FuelHistoryQueryWithTag(props.Next, props.Status, props.Mode, props.Tag)) }
+						hx-get={ FuelHistoryQueryWithTag(props.Next, props.Status, props.Mode, props.Tag) }
 						hx-target="#fuel-history-view"
 						hx-swap="outerHTML"
 						hx-sync="this:replace"
@@ -413,6 +446,27 @@ templ FuelEntryFormContent(props FuelEntryFormProps) {
 						<strong class="num" x-text="estimatedTotal"></strong>
 					</div>
 					<div class="field-block wide">
+						<label class="field-label" for="entry-tags">Tags <span class="field-optional">(optional)</span></label>
+						<input
+							class="field"
+							id="entry-tags"
+							name="tags"
+							type="text"
+							autocomplete="off"
+							placeholder="commute, highway, road trip"
+							list="entry-tag-suggestions"
+							value={ props.Form.Tags }
+						/>
+						if len(props.AvailableTags) > 0 {
+							<datalist id="entry-tag-suggestions">
+								for _, tag := range props.AvailableTags {
+									<option value={ tag }></option>
+								}
+							</datalist>
+						}
+						<span class="field-hint">Separate multiple tags with commas (up to 20 tags, 50 characters each).</span>
+					</div>
+					<div class="field-block wide">
 						<label class="field-label" for="entry-notes">Notes</label>
 						<textarea class="field field--textarea" id="entry-notes" name="notes" rows="4">{ props.Form.Notes }</textarea>
 					</div>
@@ -468,6 +522,23 @@ templ FuelEntryDetailContent(props FuelEntryDetailProps) {
 				<dd class="num">{ FormatMeasure(props.Entry.Volume, props.Entry.VolumeUnit) }</dd>
 				<dt>Price</dt>
 				<dd class="num">{ FormatMeasure(props.Entry.UnitPrice, props.Entry.Currency) }</dd>
+				<dt>Tags</dt>
+				<dd>
+					if len(props.Entry.Tags) > 0 {
+						<ul class="tag-list" aria-label="Entry tags">
+							for _, tag := range props.Entry.Tags {
+								<li>
+									<a
+										class="tag-pill"
+										href={ templ.SafeURL(VehiclePath(props.VehicleID, "/fuel-entries") + FuelHistoryQueryWithTag("", "", "", tag)) }
+									>{ tag }</a>
+								</li>
+							}
+						</ul>
+					} else {
+						<span>—</span>
+					}
+				</dd>
 				<dt>Notes</dt>
 				<dd>{ entryNotesOrDash(props.Entry.Notes) }</dd>
 			</dl>
@@ -604,4 +675,19 @@ func entryNotesOrDash(notes *string) string {
 		return text
 	}
 	return "—"
+}
+
+func filterTagOptions(available []string, selected string) []string {
+	options := make([]string, 0, len(available)+1)
+	found := selected == ""
+	for _, tag := range available {
+		options = append(options, tag)
+		if strings.EqualFold(tag, selected) {
+			found = true
+		}
+	}
+	if !found {
+		options = append(options, selected)
+	}
+	return options
 }

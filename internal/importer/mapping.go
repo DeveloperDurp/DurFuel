@@ -2,11 +2,13 @@ package importer
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 
 	"gitlab.com/fueltracker/fueltracker/internal/csvio"
 	"gitlab.com/fueltracker/fueltracker/internal/domain"
+	"gitlab.com/fueltracker/fueltracker/internal/fuelentry"
 	"gitlab.com/fueltracker/fueltracker/internal/store"
 )
 
@@ -35,6 +37,10 @@ func entryInput(ownerID uuid.UUID, record csvio.Record) (store.EntryInput, error
 		value := moneyAmount(record.UnitPrice.String())
 		price = &value
 	}
+	tags, tagErr := normalizeRecordTags(record.Tags)
+	if tagErr != nil {
+		return store.EntryInput{}, fmt.Errorf("tags: %w", tagErr)
+	}
 	currency := record.Currency.String()
 	notes := record.Notes.String()
 	return store.EntryInput{
@@ -42,8 +48,18 @@ func entryInput(ownerID uuid.UUID, record csvio.Record) (store.EntryInput, error
 		OccurredAt: record.Occurrence.Time(), FillStatus: record.Status.String(),
 		VehicleMode: record.TrackingMode.String(), DistanceInput: distance,
 		DistanceUnit: distanceUnit, Volume: volume, VolumeUnit: volumeUnit,
-		UnitPrice: price, Currency: &currency, Notes: &notes,
+		UnitPrice: price, Currency: &currency, Notes: &notes, Tags: tags,
 	}, nil
+}
+
+func normalizeRecordTags(values []csvio.Text) ([]string, error) {
+	rawTags := make([]string, 0, len(values))
+	for _, tag := range values {
+		if trimmed := strings.TrimSpace(tag.String()); trimmed != "" {
+			rawTags = append(rawTags, trimmed)
+		}
+	}
+	return fuelentry.NormalizeTags(rawTags)
 }
 
 func distanceUnitText(unit domain.DistanceUnit) string {

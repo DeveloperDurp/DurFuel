@@ -22,7 +22,7 @@ func (s *Store) CreateEntryTransactional(ctx context.Context, input EntryInput) 
 	var created Entry
 	err := s.InTransaction(ctx, func(txCtx context.Context, tx *Store) error {
 		var err error
-		created, err = tx.CreateEntry(ctx, input)
+		created, err = tx.CreateEntry(txCtx, input)
 		if err != nil {
 			return err
 		}
@@ -36,7 +36,7 @@ func (s *Store) UpdateEntryTransactional(ctx context.Context, input EntryInput, 
 	var updated Entry
 	err := s.InTransaction(ctx, func(txCtx context.Context, tx *Store) error {
 		var err error
-		updated, err = tx.UpdateEntryAndGet(ctx, input, version)
+		updated, err = tx.UpdateEntryAndGet(txCtx, input, version)
 		if err != nil {
 			return err
 		}
@@ -52,7 +52,7 @@ func (s *Store) DeleteEntryTransactional(
 	var deleted Entry
 	err := s.InTransaction(ctx, func(txCtx context.Context, tx *Store) error {
 		var err error
-		deleted, err = tx.DeleteEntryAndGet(ctx, ownerID, vehicleID, entryID, version)
+		deleted, err = tx.DeleteEntryAndGet(txCtx, ownerID, vehicleID, entryID, version)
 		if err != nil {
 			return err
 		}

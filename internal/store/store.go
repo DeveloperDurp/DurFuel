@@ -80,6 +80,15 @@ type Vehicle struct {
 	UserID         uuid.UUID
 }
 
+// Tag is the store representation of an owned fuel-entry tag.
+type Tag struct {
+	CreatedAt  time.Time
+	Name       string
+	RowVersion int64
+	ID         uuid.UUID
+	UserID     uuid.UUID
+}
+
 // Entry is the store representation of an owned fuel entry.
 type Entry struct {
 	UpdatedAt     time.Time
@@ -92,6 +101,7 @@ type Entry struct {
 	Volume        *string
 	VolumeUnit    *string
 	UnitPrice     *string
+	Tags          []string
 	VehicleMode   string
 	FillStatus    string
 	RowVersion    int64
@@ -110,6 +120,7 @@ type EntryInput struct {
 	UnitPrice     *string
 	Currency      *string
 	Notes         *string
+	Tags          []string
 	VehicleMode   string
 	FillStatus    string
 	ID            uuid.UUID
@@ -143,6 +154,7 @@ type ExportEntry struct {
 	UnitPrice     *string
 	Currency      *string
 	Notes         *string
+	Tags          []string
 	VehicleMode   string
 	FillStatus    string
 	VehicleID     uuid.UUID

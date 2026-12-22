@@ -13,6 +13,7 @@ import (
 
 type Querier interface {
 	AddImportRow(ctx context.Context, arg AddImportRowParams) (ImportRow, error)
+	AttachEntryTag(ctx context.Context, arg AttachEntryTagParams) (int64, error)
 	ClaimIdempotency(ctx context.Context, arg ClaimIdempotencyParams) (ClaimIdempotencyRow, error)
 	CompleteIdempotency(ctx context.Context, arg CompleteIdempotencyParams) (int64, error)
 	ConsumeVerificationToken(ctx context.Context, arg ConsumeVerificationTokenParams) (VerificationToken, error)
@@ -28,6 +29,7 @@ type Querier interface {
 	DeleteExpiredIdempotency(ctx context.Context, expiresAt time.Time) error
 	DeleteImportBatch(ctx context.Context, arg DeleteImportBatchParams) (int64, error)
 	DeleteImportRows(ctx context.Context, arg DeleteImportRowsParams) error
+	DetachEntryTags(ctx context.Context, arg DetachEntryTagsParams) (int64, error)
 	GetActiveSession(ctx context.Context, arg GetActiveSessionParams) (Session, error)
 	GetAuthSession(ctx context.Context, arg GetAuthSessionParams) (Session, error)
 	GetEntry(ctx context.Context, arg GetEntryParams) (GetEntryRow, error)
@@ -40,7 +42,11 @@ type Querier interface {
 	ListAudits(ctx context.Context, arg ListAuditsParams) ([]AuditEvent, error)
 	ListAuthSessions(ctx context.Context, userID uuid.UUID) ([]Session, error)
 	ListEntries(ctx context.Context, arg ListEntriesParams) ([]ListEntriesRow, error)
+	ListEntriesByTag(ctx context.Context, arg ListEntriesByTagParams) ([]ListEntriesByTagRow, error)
 	ListStatsInputs(ctx context.Context, arg ListStatsInputsParams) ([]ListStatsInputsRow, error)
+	ListTagsByEntryIDs(ctx context.Context, arg ListTagsByEntryIDsParams) ([]ListTagsByEntryIDsRow, error)
+	ListUserTags(ctx context.Context, userID uuid.UUID) ([]Tag, error)
+	ListVehicleTags(ctx context.Context, arg ListVehicleTagsParams) ([]Tag, error)
 	ListVehicles(ctx context.Context, arg ListVehiclesParams) ([]Vehicle, error)
 	PutIdempotency(ctx context.Context, arg PutIdempotencyParams) (IdempotencyResponse, error)
 	RevokeAllAuthSessions(ctx context.Context, arg RevokeAllAuthSessionsParams) (int64, error)
@@ -55,6 +61,7 @@ type Querier interface {
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) (int64, error)
 	UpdateVehicle(ctx context.Context, arg UpdateVehicleParams) (int64, error)
 	UpsertRateLimit(ctx context.Context, arg UpsertRateLimitParams) (AuthRateLimitWindow, error)
+	UpsertTag(ctx context.Context, arg UpsertTagParams) (Tag, error)
 }
 
 var _ Querier = (*Queries)(nil)

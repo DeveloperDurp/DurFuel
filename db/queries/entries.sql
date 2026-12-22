@@ -4,6 +4,8 @@ INSERT INTO fuel_entries (id, user_id, vehicle_id, occurred_at, fill_status, veh
 SELECT id,user_id,vehicle_id,occurred_at,fill_status,vehicle_mode,distance_input::text,distance_unit,volume::text,volume_unit,unit_price::text,currency,notes,created_at,updated_at,row_version FROM fuel_entries WHERE id = $1 AND user_id = $2;
 -- name: ListEntries :many
 SELECT id,user_id,vehicle_id,occurred_at,fill_status,vehicle_mode,distance_input::text,distance_unit,volume::text,volume_unit,unit_price::text,currency,notes,created_at,updated_at,row_version FROM fuel_entries WHERE user_id = $1 AND vehicle_id = $2 AND ($3::timestamptz = '0001-01-01 00:00:00+00'::timestamptz OR (occurred_at,id) < ($3,$4::uuid)) ORDER BY occurred_at DESC,id DESC LIMIT $5;
+-- name: ListEntriesByTag :many
+SELECT fe.id,fe.user_id,fe.vehicle_id,fe.occurred_at,fe.fill_status,fe.vehicle_mode,fe.distance_input::text,fe.distance_unit,fe.volume::text,fe.volume_unit,fe.unit_price::text,fe.currency,fe.notes,fe.created_at,fe.updated_at,fe.row_version FROM fuel_entries AS fe WHERE fe.user_id = $1 AND fe.vehicle_id = $2 AND ($3::timestamptz = '0001-01-01 00:00:00+00'::timestamptz OR (fe.occurred_at,fe.id) < ($3,$4::uuid)) AND EXISTS (SELECT 1 FROM fuel_entry_tags AS fet JOIN tags AS t ON t.id = fet.tag_id AND t.user_id = fe.user_id WHERE fet.fuel_entry_id = fe.id AND lower(t.name) = lower($5::text)) ORDER BY fe.occurred_at DESC,fe.id DESC LIMIT $6;
 -- name: UpdateEntry :execrows
 UPDATE fuel_entries SET occurred_at=$4, notes=$5, row_version=row_version+1, updated_at=now() WHERE id=$1 AND user_id=$2 AND vehicle_id=$3 AND row_version=$6;
 -- name: DeleteEntry :execrows

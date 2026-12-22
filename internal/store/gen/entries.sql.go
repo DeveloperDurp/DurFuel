@@ -240,6 +240,82 @@ func (q *Queries) ListEntries(ctx context.Context, arg ListEntriesParams) ([]Lis
 	return items, nil
 }
 
+const listEntriesByTag = `-- name: ListEntriesByTag :many
+SELECT fe.id,fe.user_id,fe.vehicle_id,fe.occurred_at,fe.fill_status,fe.vehicle_mode,fe.distance_input::text,fe.distance_unit,fe.volume::text,fe.volume_unit,fe.unit_price::text,fe.currency,fe.notes,fe.created_at,fe.updated_at,fe.row_version FROM fuel_entries AS fe WHERE fe.user_id = $1 AND fe.vehicle_id = $2 AND ($3::timestamptz = '0001-01-01 00:00:00+00'::timestamptz OR (fe.occurred_at,fe.id) < ($3,$4::uuid)) AND EXISTS (SELECT 1 FROM fuel_entry_tags AS fet JOIN tags AS t ON t.id = fet.tag_id AND t.user_id = fe.user_id WHERE fet.fuel_entry_id = fe.id AND lower(t.name) = lower($5::text)) ORDER BY fe.occurred_at DESC,fe.id DESC LIMIT $6
+`
+
+type ListEntriesByTagParams struct {
+	UserID    uuid.UUID
+	VehicleID uuid.UUID
+	Column3   time.Time
+	Column4   uuid.UUID
+	Column5   string
+	Limit     int32
+}
+
+type ListEntriesByTagRow struct {
+	ID              uuid.UUID
+	UserID          uuid.UUID
+	VehicleID       uuid.UUID
+	OccurredAt      time.Time
+	FillStatus      string
+	VehicleMode     string
+	FeDistanceInput string
+	DistanceUnit    *string
+	FeVolume        string
+	VolumeUnit      *string
+	FeUnitPrice     string
+	Currency        *string
+	Notes           *string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	RowVersion      int64
+}
+
+func (q *Queries) ListEntriesByTag(ctx context.Context, arg ListEntriesByTagParams) ([]ListEntriesByTagRow, error) {
+	rows, err := q.db.Query(ctx, listEntriesByTag,
+		arg.UserID,
+		arg.VehicleID,
+		arg.Column3,
+		arg.Column4,
+		arg.Column5,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEntriesByTagRow{}
+	for rows.Next() {
+		var i ListEntriesByTagRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.VehicleID,
+			&i.OccurredAt,
+			&i.FillStatus,
+			&i.VehicleMode,
+			&i.FeDistanceInput,
+			&i.DistanceUnit,
+			&i.FeVolume,
+			&i.VolumeUnit,
+			&i.FeUnitPrice,
+			&i.Currency,
+			&i.Notes,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.RowVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStatsInputs = `-- name: ListStatsInputs :many
 WITH previous AS (
     SELECT id, epoch_id, occurred_at, fill_status, vehicle_mode, COALESCE(distance_input::text, '') AS distance_input, distance_unit, COALESCE(volume::text, '') AS volume, volume_unit, COALESCE(unit_price::text, '') AS unit_price, currency

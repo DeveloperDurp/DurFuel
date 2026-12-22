@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -179,14 +180,100 @@ func (f *fakeFuelEntries) GetEntryEpoch(_ context.Context, ownerID, entryID uuid
 	return f.epoch, nil
 }
 
+func (f *fakeFuelEntries) ListEntriesByTag(
+	_ context.Context, ownerID, vehicleID uuid.UUID, tag string, cursor *store.Cursor, limit int32,
+) ([]store.Entry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	entries := make([]store.Entry, 0, len(f.entries))
+	for _, entry := range f.entries {
+		if entry.UserID != ownerID || entry.VehicleID != vehicleID {
+			continue
+		}
+		if cursor != nil && !entry.OccurredAt.Before(cursor.OccurredAt) {
+			continue
+		}
+		if tag != "" && !entryHasTag(entry.Tags, tag) {
+			continue
+		}
+		entries = append(entries, entry)
+	}
+	sort.Slice(entries, func(left, right int) bool { return entries[left].OccurredAt.After(entries[right].OccurredAt) })
+	if limit > 0 && len(entries) > int(limit) {
+		entries = entries[:int(limit)]
+	}
+	return entries, nil
+}
+
+func (f *fakeFuelEntries) ListUserTags(_ context.Context, ownerID uuid.UUID) ([]store.Tag, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	seen := make(map[string]store.Tag)
+	for _, entry := range f.entries {
+		if entry.UserID != ownerID {
+			continue
+		}
+		for _, name := range entry.Tags {
+			key := strings.ToLower(name)
+			if _, ok := seen[key]; !ok {
+				seen[key] = store.Tag{ID: uuid.New(), UserID: ownerID, Name: name}
+			}
+		}
+	}
+	return sortedFakeTags(seen), nil
+}
+
+func (f *fakeFuelEntries) ListVehicleTags(_ context.Context, ownerID, vehicleID uuid.UUID) ([]store.Tag, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	seen := make(map[string]store.Tag)
+	for _, entry := range f.entries {
+		if entry.UserID != ownerID || entry.VehicleID != vehicleID {
+			continue
+		}
+		for _, name := range entry.Tags {
+			key := strings.ToLower(name)
+			if _, ok := seen[key]; !ok {
+				seen[key] = store.Tag{ID: uuid.New(), UserID: ownerID, Name: name}
+			}
+		}
+	}
+	return sortedFakeTags(seen), nil
+}
+
+func entryHasTag(tags []string, target string) bool {
+	for _, tag := range tags {
+		if strings.EqualFold(tag, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedFakeTags(seen map[string]store.Tag) []store.Tag {
+	result := make([]store.Tag, 0, len(seen))
+	for _, tag := range seen {
+		result = append(result, tag)
+	}
+	sort.Slice(result, func(left, right int) bool {
+		return strings.ToLower(result[left].Name) < strings.ToLower(result[right].Name)
+	})
+	return result
+}
+
 func entryFromInput(input store.EntryInput, version int64) store.Entry {
+	tags := make([]string, len(input.Tags))
+	copy(tags, input.Tags)
+	sort.Slice(tags, func(left, right int) bool {
+		return strings.ToLower(tags[left]) < strings.ToLower(tags[right])
+	})
 	return store.Entry{
 		ID: input.ID, UserID: input.UserID, VehicleID: input.VehicleID,
 		OccurredAt: input.OccurredAt, FillStatus: input.FillStatus,
 		VehicleMode: input.VehicleMode, DistanceInput: input.DistanceInput,
 		DistanceUnit: input.DistanceUnit, Volume: input.Volume,
 		VolumeUnit: input.VolumeUnit, UnitPrice: input.UnitPrice,
-		Currency: input.Currency, Notes: input.Notes, RowVersion: version,
+		Currency: input.Currency, Notes: input.Notes, Tags: tags, RowVersion: version,
 	}
 }
 

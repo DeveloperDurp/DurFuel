@@ -4,6 +4,7 @@ package fuelentry
 import (
 	"context"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,7 +37,7 @@ func (s *Service) Create(ctx context.Context, ownerID, vehicleID uuid.UUID, inpu
 		}
 		input.EpochID = entryContext.EpochID
 	}
-	if err := s.validateChronology(ctx, ownerID, vehicleID, input); err != nil {
+	if err := s.validateChronology(ctx, ownerID, vehicleID, input, uuid.Nil); err != nil {
 		return nil, err
 	}
 	duplicate, err := s.repository.DuplicateExists(ctx, ownerID, vehicleID, input.OccurredAt)
@@ -69,8 +70,29 @@ func (s *Service) Create(ctx context.Context, ownerID, vehicleID uuid.UUID, inpu
 	}, nil
 }
 
+var milesToKilometers = mustRat("1.609344")
+
+func mustRat(raw string) *big.Rat {
+	value, ok := new(big.Rat).SetString(raw)
+	if !ok {
+		panic("invalid rational constant: " + raw)
+	}
+	return value
+}
+
+func canonicalOdometerKm(rawDistance, unit string) (*big.Rat, bool) {
+	value, ok := new(big.Rat).SetString(strings.TrimSpace(rawDistance))
+	if !ok {
+		return nil, false
+	}
+	if canonicalDistanceUnit(unit) == "mi" {
+		return new(big.Rat).Mul(value, milesToKilometers), true
+	}
+	return value, true
+}
+
 func (s *Service) validateChronology(
-	ctx context.Context, ownerID, vehicleID uuid.UUID, input Input,
+	ctx context.Context, ownerID, vehicleID uuid.UUID, input Input, excludeID uuid.UUID,
 ) error {
 	if input.VehicleMode != "odometer" || input.Distance == "" || input.Rollover {
 		return nil
@@ -82,27 +104,45 @@ func (s *Service) validateChronology(
 	if err != nil {
 		return err
 	}
-	current, ok := new(big.Rat).SetString(input.Distance)
+	current, ok := canonicalOdometerKm(input.Distance, input.DistanceUnit)
 	if !ok {
 		return ErrChronology
 	}
-	var previous *big.Rat
-	for _, entry := range entries {
-		if !entry.OccurredAt.Before(input.OccurredAt) {
-			continue
-		}
-		if entry.DistanceInput == nil {
-			continue
-		}
-		value, parsed := new(big.Rat).SetString(*entry.DistanceInput)
-		if parsed && (previous == nil || value.Cmp(previous) > 0) {
-			previous = value
-		}
-	}
+	previous, following := chronologyBounds(entries, input, excludeID)
 	if previous != nil && current.Cmp(previous) < 0 {
 		return ErrChronology
 	}
+	if following != nil && current.Cmp(following) > 0 {
+		return ErrChronology
+	}
 	return nil
+}
+
+func chronologyBounds(entries []store.StatsInput, input Input, excludeID uuid.UUID) (*big.Rat, *big.Rat) {
+	var previous, following *big.Rat
+	for _, entry := range entries {
+		if entry.ID == excludeID || entry.DistanceInput == nil {
+			continue
+		}
+		if input.EpochID != uuid.Nil && entry.EpochID != input.EpochID {
+			continue
+		}
+		unit := ""
+		if entry.DistanceUnit != nil {
+			unit = *entry.DistanceUnit
+		}
+		value, parsed := canonicalOdometerKm(*entry.DistanceInput, unit)
+		if !parsed {
+			continue
+		}
+		if entry.OccurredAt.Before(input.OccurredAt) && (previous == nil || value.Cmp(previous) > 0) {
+			previous = value
+		}
+		if entry.OccurredAt.After(input.OccurredAt) && (following == nil || value.Cmp(following) < 0) {
+			following = value
+		}
+	}
+	return previous, following
 }
 
 // Get returns an owner-scoped fuel entry.
@@ -134,7 +174,14 @@ func (s *Service) DeleteByID(ctx context.Context, ownerID, entryID uuid.UUID, ve
 func (s *Service) List(
 	ctx context.Context, ownerID, vehicleID uuid.UUID, cursor *store.Cursor, limit int32,
 ) (Page, error) {
-	entries, err := s.repository.ListEntries(ctx, ownerID, vehicleID, cursor, limit)
+	return s.ListByTag(ctx, ownerID, vehicleID, "", cursor, limit)
+}
+
+// ListByTag returns a cursor page of owner-scoped fuel entries optionally filtered by tag.
+func (s *Service) ListByTag(
+	ctx context.Context, ownerID, vehicleID uuid.UUID, tag string, cursor *store.Cursor, limit int32,
+) (Page, error) {
+	entries, err := s.fetchEntries(ctx, ownerID, vehicleID, strings.TrimSpace(tag), cursor, limit)
 	if err != nil {
 		return Page{}, err
 	}
@@ -149,11 +196,87 @@ func (s *Service) List(
 	return page, nil
 }
 
+func (s *Service) fetchEntries(
+	ctx context.Context, ownerID, vehicleID uuid.UUID, tag string, cursor *store.Cursor, limit int32,
+) ([]store.Entry, error) {
+	if tag == "" {
+		return s.repository.ListEntries(ctx, ownerID, vehicleID, cursor, limit)
+	}
+	normalized, err := NormalizeTag(tag)
+	if err != nil {
+		return nil, err
+	}
+	if filterable, ok := s.repository.(interface {
+		ListEntriesByTag(context.Context, uuid.UUID, uuid.UUID, string, *store.Cursor, int32) ([]store.Entry, error)
+	}); ok {
+		return filterable.ListEntriesByTag(ctx, ownerID, vehicleID, normalized, cursor, limit)
+	}
+	entries, err := s.repository.ListEntries(ctx, ownerID, vehicleID, cursor, limit)
+	if err != nil {
+		return nil, err
+	}
+	return filterStoreEntriesByTag(entries, normalized), nil
+}
+
+// ListUserTags returns all tag names owned by ownerID.
+func (s *Service) ListUserTags(ctx context.Context, ownerID uuid.UUID) ([]string, error) {
+	reader, ok := s.repository.(interface {
+		ListUserTags(context.Context, uuid.UUID) ([]store.Tag, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	tags, err := reader.ListUserTags(ctx, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		names = append(names, tag.Name)
+	}
+	return names, nil
+}
+
+// ListVehicleTags returns tag names attached to ownerID's entries for vehicleID.
+func (s *Service) ListVehicleTags(ctx context.Context, ownerID, vehicleID uuid.UUID) ([]string, error) {
+	reader, ok := s.repository.(interface {
+		ListVehicleTags(context.Context, uuid.UUID, uuid.UUID) ([]store.Tag, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	tags, err := reader.ListVehicleTags(ctx, ownerID, vehicleID)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		names = append(names, tag.Name)
+	}
+	return names, nil
+}
+
+func filterStoreEntriesByTag(entries []store.Entry, tag string) []store.Entry {
+	filtered := make([]store.Entry, 0, len(entries))
+	for _, entry := range entries {
+		for _, item := range entry.Tags {
+			if strings.EqualFold(item, tag) {
+				filtered = append(filtered, entry)
+				break
+			}
+		}
+	}
+	return filtered
+}
+
 // Update changes an entry under row-version and epoch preconditions.
 func (s *Service) Update(
 	ctx context.Context, ownerID, vehicleID, entryID uuid.UUID, input Input, version int64,
 ) (*Entry, error) {
 	if err := s.enforceEpoch(ctx, ownerID, vehicleID, entryID, &input); err != nil {
+		return nil, err
+	}
+	if err := s.validateChronology(ctx, ownerID, vehicleID, input, entryID); err != nil {
 		return nil, err
 	}
 	parsed, err := parseInput(ownerID, vehicleID, entryID, input)

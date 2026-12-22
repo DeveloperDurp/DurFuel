@@ -41,6 +41,7 @@ type entryService interface {
 	Create(context.Context, uuid.UUID, uuid.UUID, fuelentry.Input) (*fuelentry.Entry, error)
 	Get(context.Context, uuid.UUID, uuid.UUID) (*fuelentry.Entry, error)
 	List(context.Context, uuid.UUID, uuid.UUID, *store.Cursor, int32) (fuelentry.Page, error)
+	ListByTag(context.Context, uuid.UUID, uuid.UUID, string, *store.Cursor, int32) (fuelentry.Page, error)
 	UpdateByID(context.Context, uuid.UUID, uuid.UUID, fuelentry.Input, int64) (*fuelentry.Entry, error)
 	DeleteByID(context.Context, uuid.UUID, uuid.UUID, int64) (*fuelentry.Impact, error)
 }
@@ -155,8 +156,19 @@ func (s Server) DeleteFuelEntry(
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.entries.DeleteByID(ctx, owner, parseID(request.Id), version)
+	entryID := parseID(request.Id)
+	current, err := s.entries.Get(ctx, owner, entryID)
 	if err != nil {
+		return nil, err
+	}
+	if current.RowVersion != version {
+		return nil, security.ErrETagMismatch
+	}
+	_, err = s.entries.DeleteByID(ctx, owner, entryID, version)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, security.ErrETagMismatch
+		}
 		return nil, err
 	}
 	return gen.DeleteFuelEntry204Response{}, nil
@@ -189,16 +201,64 @@ func (s Server) UpdateFuelEntry(
 	if err != nil || request.Body == nil {
 		return nil, err
 	}
-	input := fuelentry.Input{
-		OccurredAt: dateTime(request.Body.OccurredOn), Volume: value(request.Body.Quantity),
-		VolumeUnit: volumeUnit(request.Body.Unit), UnitPrice: value(request.Body.Total),
-		Currency: currency(request.Body.Currency), FillStatus: "full",
-	}
-	entry, err := s.entries.UpdateByID(ctx, owner, parseID(request.Id), input, version)
+	entryID := parseID(request.Id)
+	current, err := s.entries.Get(ctx, owner, entryID)
 	if err != nil {
 		return nil, err
 	}
+	if current.RowVersion != version {
+		return nil, security.ErrETagMismatch
+	}
+	input := mergeEntryPatch(current, request.Body)
+	entry, err := s.entries.UpdateByID(ctx, owner, entryID, input, version)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, security.ErrETagMismatch
+		}
+		return nil, err
+	}
 	return gen.UpdateFuelEntry200JSONResponse{FuelEntryJSONResponse: entryResponse(*entry)}, nil
+}
+
+func mergeEntryPatch(current *fuelentry.Entry, body *gen.UpdateFuelEntryJSONRequestBody) fuelentry.Input {
+	input := fuelentry.Input{
+		OccurredAt:   current.OccurredAt,
+		Distance:     ptrString(current.DistanceInput),
+		DistanceUnit: ptrString(current.DistanceUnit),
+		Volume:       ptrString(current.Volume),
+		VolumeUnit:   ptrString(current.VolumeUnit),
+		UnitPrice:    ptrString(current.UnitPrice),
+		Currency:     ptrString(current.Currency),
+		Notes:        ptrString(current.Notes),
+		FillStatus:   current.FillStatus,
+		VehicleMode:  current.VehicleMode,
+		Tags:         current.Tags,
+	}
+	if body.OccurredOn != nil {
+		input.OccurredAt = dateTime(body.OccurredOn)
+	}
+	if body.Distance != nil {
+		input.Distance = *body.Distance
+	}
+	if body.DistanceUnit != nil {
+		input.DistanceUnit = string(*body.DistanceUnit)
+	}
+	if body.Quantity != nil {
+		input.Volume = *body.Quantity
+	}
+	if body.Unit != nil {
+		input.VolumeUnit = storeVolumeUnit(*body.Unit)
+	}
+	if body.Total != nil {
+		input.UnitPrice = *body.Total
+	}
+	if body.Currency != nil {
+		input.Currency = string(*body.Currency)
+	}
+	if body.Tags != nil {
+		input.Tags = *body.Tags
+	}
+	return input
 }
 
 // GetMe returns the authenticated account profile.
@@ -392,7 +452,11 @@ func (s Server) ListVehicleFuelEntries(
 		}
 		cursor = &decoded
 	}
-	page, err := s.entries.List(ctx, owner, parseID(request.Id), cursor, limit)
+	tag := ""
+	if request.Params.Tag != nil {
+		tag = *request.Params.Tag
+	}
+	page, err := s.entries.ListByTag(ctx, owner, parseID(request.Id), tag, cursor, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -424,15 +488,50 @@ func (s Server) CreateVehicleFuelEntry(
 	if request.Params.IdempotencyKey == "" {
 		return nil, security.ErrIdempotencyKeyInvalid
 	}
-	entry, err := s.entries.Create(ctx, owner, parseID(request.Id), fuelentry.Input{
-		OccurredAt: dateTime(&request.Body.OccurredOn), Volume: request.Body.Quantity,
-		VolumeUnit: string(request.Body.Unit), UnitPrice: request.Body.Total,
+	vehicleID := parseID(request.Id)
+	vehicleMode, distanceUnit, err := s.apiEntryVehicleDefaults(ctx, owner, vehicleID)
+	if err != nil {
+		return nil, err
+	}
+	if request.Body.DistanceUnit != nil {
+		distanceUnit = string(*request.Body.DistanceUnit)
+	}
+	var tags []string
+	if request.Body.Tags != nil {
+		tags = *request.Body.Tags
+	}
+	entry, err := s.entries.Create(ctx, owner, vehicleID, fuelentry.Input{
+		OccurredAt: dateTime(&request.Body.OccurredOn), Distance: ptrString(request.Body.Distance),
+		DistanceUnit: distanceUnit, Volume: request.Body.Quantity,
+		VolumeUnit: storeVolumeUnit(request.Body.Unit), UnitPrice: request.Body.Total,
 		Currency: string(request.Body.Currency), FillStatus: "full",
+		VehicleMode: vehicleMode, Tags: tags,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return gen.CreateVehicleFuelEntry201JSONResponse{FuelEntryJSONResponse: entryResponse(*entry)}, nil
+}
+
+func (s Server) apiEntryVehicleDefaults(
+	ctx context.Context, owner, vehicleID uuid.UUID,
+) (string, string, error) {
+	if s.vehicles == nil {
+		return "odometer", "km", nil
+	}
+	item, err := s.vehicles.Get(ctx, owner, vehicleID)
+	if err != nil {
+		return "", "", err
+	}
+	mode := string(item.Mode)
+	if mode == "" {
+		mode = "odometer"
+	}
+	unit := string(item.DistanceUnit)
+	if unit == "" {
+		unit = "km"
+	}
+	return mode, unit, nil
 }
 
 func unavailable(err error) error {
@@ -481,25 +580,11 @@ func dateTime(value *gen.LocalDate) time.Time {
 	return value.Time
 }
 
-func value(value *gen.Decimal) string {
+func ptrString(value *string) string {
 	if value == nil {
 		return ""
 	}
 	return *value
-}
-
-func volumeUnit(value *gen.FuelUnit) string {
-	if value == nil {
-		return "liter"
-	}
-	return string(*value)
-}
-
-func currency(value *gen.Currency) string {
-	if value == nil {
-		return "USD"
-	}
-	return string(*value)
 }
 
 func requestDate(value *gen.LocalDate) string {

@@ -23,6 +23,24 @@ const (
 	BearerPATScopes bearerPATContextKey = "bearerPAT.Scopes"
 )
 
+// Defines values for CreateFuelEntryRequestDistanceUnit.
+const (
+	CreateFuelEntryRequestDistanceUnitKm CreateFuelEntryRequestDistanceUnit = "km"
+	CreateFuelEntryRequestDistanceUnitMi CreateFuelEntryRequestDistanceUnit = "mi"
+)
+
+// Valid indicates whether the value is a known member of the CreateFuelEntryRequestDistanceUnit enum.
+func (e CreateFuelEntryRequestDistanceUnit) Valid() bool {
+	switch e {
+	case CreateFuelEntryRequestDistanceUnitKm:
+		return true
+	case CreateFuelEntryRequestDistanceUnitMi:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateTokenRequestScopes.
 const (
 	CreateTokenRequestScopesExportsRead      CreateTokenRequestScopes = "exports:read"
@@ -146,6 +164,24 @@ func (e TokenScopes) Valid() bool {
 	}
 }
 
+// Defines values for UpdateFuelEntryRequestDistanceUnit.
+const (
+	UpdateFuelEntryRequestDistanceUnitKm UpdateFuelEntryRequestDistanceUnit = "km"
+	UpdateFuelEntryRequestDistanceUnitMi UpdateFuelEntryRequestDistanceUnit = "mi"
+)
+
+// Valid indicates whether the value is a known member of the UpdateFuelEntryRequestDistanceUnit enum.
+func (e UpdateFuelEntryRequestDistanceUnit) Valid() bool {
+	switch e {
+	case UpdateFuelEntryRequestDistanceUnitKm:
+		return true
+	case UpdateFuelEntryRequestDistanceUnitMi:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for VehicleStatus.
 const (
 	Active   VehicleStatus = "active"
@@ -180,11 +216,18 @@ type CreateFuelEntryRequest struct {
 	// Currency ISO 4217 currency code.
 	Currency Currency `json:"currency"`
 
+	// Distance Non-negative decimal string, scale 4, never JSON number.
+	Distance     *Decimal                            `json:"distance,omitempty"`
+	DistanceUnit *CreateFuelEntryRequestDistanceUnit `json:"distance_unit,omitempty"`
+
 	// OccurredOn ISO 8601 calendar date with no timezone.
 	OccurredOn LocalDate `json:"occurred_on"`
 
 	// Quantity Non-negative decimal string, scale 4, never JSON number.
 	Quantity Decimal `json:"quantity"`
+
+	// Tags Owner-scoped tags attached to a fuel entry.
+	Tags *TagList `json:"tags,omitempty"`
 
 	// Total Non-negative decimal string, scale 4, never JSON number.
 	Total Decimal `json:"total"`
@@ -192,6 +235,9 @@ type CreateFuelEntryRequest struct {
 	// Unit Explicit volume unit; gallon means US liquid gallon only.
 	Unit FuelUnit `json:"unit"`
 }
+
+// CreateFuelEntryRequestDistanceUnit defines model for CreateFuelEntryRequest.DistanceUnit.
+type CreateFuelEntryRequestDistanceUnit string
 
 // CreateTokenRequest defines model for CreateTokenRequest.
 type CreateTokenRequest struct {
@@ -244,6 +290,9 @@ type FuelEntry struct {
 	// Quantity Non-negative decimal string, scale 4, never JSON number.
 	Quantity Decimal         `json:"quantity"`
 	Status   FuelEntryStatus `json:"status"`
+
+	// Tags Owner-scoped tags attached to a fuel entry.
+	Tags TagList `json:"tags"`
 
 	// Total Non-negative decimal string, scale 4, never JSON number.
 	Total Decimal `json:"total"`
@@ -315,6 +364,12 @@ type Statistics struct {
 	Unit FuelUnit `json:"unit"`
 }
 
+// TagList Owner-scoped tags attached to a fuel entry.
+type TagList = []TagName
+
+// TagName Owner-scoped tag label without comma or pipe delimiters.
+type TagName = string
+
 // Token defines model for Token.
 type Token struct {
 	// CreatedAt RFC 3339 timestamp with explicit offset or Z.
@@ -334,6 +389,10 @@ type UpdateFuelEntryRequest struct {
 	// Currency ISO 4217 currency code.
 	Currency *Currency `json:"currency,omitempty"`
 
+	// Distance Non-negative decimal string, scale 4, never JSON number.
+	Distance     *Decimal                            `json:"distance,omitempty"`
+	DistanceUnit *UpdateFuelEntryRequestDistanceUnit `json:"distance_unit,omitempty"`
+
 	// OccurredOn ISO 8601 calendar date with no timezone.
 	OccurredOn *LocalDate `json:"occurred_on,omitempty"`
 
@@ -341,12 +400,18 @@ type UpdateFuelEntryRequest struct {
 	Quantity *Decimal         `json:"quantity,omitempty"`
 	Status   *FuelEntryStatus `json:"status,omitempty"`
 
+	// Tags Owner-scoped tags attached to a fuel entry.
+	Tags *TagList `json:"tags,omitempty"`
+
 	// Total Non-negative decimal string, scale 4, never JSON number.
 	Total *Decimal `json:"total,omitempty"`
 
 	// Unit Explicit volume unit; gallon means US liquid gallon only.
 	Unit *FuelUnit `json:"unit,omitempty"`
 }
+
+// UpdateFuelEntryRequestDistanceUnit defines model for UpdateFuelEntryRequest.DistanceUnit.
+type UpdateFuelEntryRequestDistanceUnit string
 
 // UpdateVehicleRequest defines model for UpdateVehicleRequest.
 type UpdateVehicleRequest struct {
@@ -400,6 +465,9 @@ type IfMatch = string
 
 // Limit defines model for Limit.
 type Limit = int
+
+// Tag Owner-scoped tag label without comma or pipe delimiters.
+type Tag = TagName
 
 // ToDate ISO 8601 calendar date with no timezone.
 type ToDate = LocalDate
@@ -503,6 +571,9 @@ type ListVehicleFuelEntriesParams struct {
 	// Cursor Opaque continuation cursor.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Tag Filter entries by exact tag name (case-insensitive).
+	Tag *Tag `form:"tag,omitempty" json:"tag,omitempty"`
 }
 
 // CreateVehicleFuelEntryParams defines parameters for CreateVehicleFuelEntry.
@@ -1616,6 +1687,18 @@ func NewListVehicleFuelEntriesRequest(server string, id VehicleID, params *ListV
 
 		}
 
+		if params.Tag != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "tag", *params.Tag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -2089,6 +2172,8 @@ type UpdateFuelEntryResponse struct {
 	ApplicationproblemJSON404 *NotFound
 	// ApplicationproblemJSON412 the response for an HTTP 412 `application/problem+json` response
 	ApplicationproblemJSON412 *PreconditionFailed
+	// ApplicationproblemJSON422 the response for an HTTP 422 `application/problem+json` response
+	ApplicationproblemJSON422 *UnprocessableEntity
 	// ApplicationproblemJSON429 the response for an HTTP 429 `application/problem+json` response
 	ApplicationproblemJSON429 *RateLimited
 	// Headers200 the parsed response headers for an HTTP 200 response
@@ -2122,6 +2207,11 @@ func (r UpdateFuelEntryResponse) GetApplicationproblemJSON404() *NotFound {
 // GetApplicationproblemJSON412 returns the response for an HTTP 412 `application/problem+json` response
 func (r UpdateFuelEntryResponse) GetApplicationproblemJSON412() *PreconditionFailed {
 	return r.ApplicationproblemJSON412
+}
+
+// GetApplicationproblemJSON422 returns the response for an HTTP 422 `application/problem+json` response
+func (r UpdateFuelEntryResponse) GetApplicationproblemJSON422() *UnprocessableEntity {
+	return r.ApplicationproblemJSON422
 }
 
 // GetApplicationproblemJSON429 returns the response for an HTTP 429 `application/problem+json` response
@@ -3475,6 +3565,13 @@ func ParseUpdateFuelEntryResponse(rsp *http.Response) (*UpdateFuelEntryResponse,
 			return nil, err
 		}
 		response.ApplicationproblemJSON412 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest UnprocessableEntity
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON422 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
 		var dest RateLimited
@@ -5168,6 +5265,19 @@ func (siw *ServerInterfaceWrapper) ListVehicleFuelEntries(w http.ResponseWriter,
 		return
 	}
 
+	// ------------- Optional query parameter "tag" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tag", r.URL.Query(), &params.Tag, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tag"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tag", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListVehicleFuelEntries(w, r, id, params)
 	}))
@@ -5893,6 +6003,22 @@ func (response UpdateFuelEntry412ApplicationProblemPlusJSONResponse) VisitUpdate
 		w.Header().Set("ETag", v)
 	}
 	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateFuelEntry422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableEntityApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateFuelEntry422ApplicationProblemPlusJSONResponse) VisitUpdateFuelEntryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableEntityApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
 	_, err := buf.WriteTo(w)
 	return err
 }

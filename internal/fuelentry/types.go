@@ -40,6 +40,7 @@ type Input struct {
 	Notes            string
 	FillStatus       string
 	VehicleMode      string
+	Tags             []string
 	EpochID          uuid.UUID
 	ConfirmDuplicate bool
 	Rollover         bool

@@ -50,6 +50,12 @@ type FuelEntry struct {
 	RowVersion    int64
 }
 
+type FuelEntryTag struct {
+	FuelEntryID uuid.UUID
+	TagID       uuid.UUID
+	CreatedAt   time.Time
+}
+
 type IdempotencyResponse struct {
 	ID              uuid.UUID
 	UserID          uuid.UUID
@@ -111,6 +117,14 @@ type Session struct {
 	CreatedAt        time.Time
 	LastSeenAt       time.Time
 	RowVersion       int64
+}
+
+type Tag struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	Name       string
+	CreatedAt  time.Time
+	RowVersion int64
 }
 
 type User struct {

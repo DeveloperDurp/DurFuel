@@ -40,7 +40,7 @@ func (s *Store) CreateEntryRolloverTransactional(
 			return epochErr
 		}
 		var createErr error
-		created, createErr = tx.CreateEntry(ctx, input)
+		created, createErr = tx.CreateEntry(txCtx, input)
 		if createErr != nil {
 			return createErr
 		}

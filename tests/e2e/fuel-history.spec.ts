@@ -17,7 +17,7 @@ async function openCreate(page: Page, vehicleID: string) {
   await expect(page.getByRole("heading", { name: "Add fuel entry" })).toBeVisible()
 }
 
-async function fillEntry(page: Page, date: string, status = "full") {
+async function fillEntry(page: Page, date: string, status = "full", tags = "") {
   await page.getByLabel("Date and time").fill(date)
   await page.locator('input[name="distance"]').fill("12300")
   await page
@@ -29,6 +29,9 @@ async function fillEntry(page: Page, date: string, status = "full") {
     await page.locator('input[name="volume"]').fill(status === "partial" ? "20" : "40")
     await page.locator('input[name="unit_price"]').fill("1.80")
     await page.locator('input[name="currency"]').fill("USD")
+  }
+  if (tags !== "") {
+    await page.locator('input[name="tags"]').fill(tags)
   }
 }
 
@@ -50,14 +53,23 @@ test("fuel history supports chains, duplicate safety, impact, filters, and owner
   await expect(page.getByText("Economy is unavailable")).toBeVisible()
 
   await openCreate(page, vehicleID)
-  await fillEntry(page, "2026-08-20T09:00", "full")
+  await fillEntry(page, "2026-08-20T09:00", "full", "highway, commute")
   await page.getByRole("button", { name: "Save entry" }).click()
   await expect(page).toHaveURL(new RegExp(`/vehicles/${vehicleID}/fuel-entries$`))
+  await expect(page.locator(".tag-pill", { hasText: "highway" })).toBeVisible()
+  await expect(page.locator(".tag-pill", { hasText: "commute" })).toBeVisible()
 
   await openCreate(page, vehicleID)
-  await fillEntry(page, "2026-08-21T09:00", "partial")
+  await fillEntry(page, "2026-08-21T09:00", "partial", "vacation")
   await page.getByRole("button", { name: "Save entry" }).click()
   await expect(page.locator(".entry-row").filter({ hasText: "partial" })).toBeVisible()
+
+  await page.locator('select[name="tag"]').selectOption("highway")
+  await page.getByRole("button", { name: "Filter" }).click()
+  await expect(page.locator('[data-tag-filter="highway"]')).toBeVisible()
+  await expect(page.locator(".entry-row")).toHaveCount(1)
+  await page.getByRole("link", { name: "Reset" }).click()
+  await expect(page.locator('[data-tag-filter=""]')).toBeVisible()
 
   await openCreate(page, vehicleID)
   await fillEntry(page, "2026-08-22T09:00", "full")
@@ -154,8 +166,9 @@ test("fuel entry POST remains usable without JavaScript", async ({ browser }) =>
   const page = await context.newPage()
   const vehicleID = await seed(page)
   await page.goto(`/vehicles/${vehicleID}/fuel-entries/new`)
-  await fillEntry(page, "2026-08-24T09:00")
+  await fillEntry(page, "2026-08-24T09:00", "full", "nojs-tag")
   await page.getByRole("button", { name: "Save entry" }).click()
   await expect(page).toHaveURL(new RegExp(`/vehicles/${vehicleID}/fuel-entries$`))
+  await expect(page.locator(".tag-pill", { hasText: "nojs-tag" })).toBeVisible()
   await context.close()
 })

@@ -107,7 +107,7 @@ func (routes *FuelEntryRoutes) dispatch(
 		routes.collection(writer, request, ownerID, path.vehicleID)
 	case "new":
 		if request.Method == http.MethodGet {
-			routes.form(writer, request, path.vehicleID, nil)
+			routes.form(writer, request, ownerID, path.vehicleID, nil)
 			return
 		}
 		http.NotFound(writer, request)
@@ -157,21 +157,29 @@ func (routes *FuelEntryRoutes) collection(
 		}
 		cursor = &decoded
 	}
-	page, err := routes.service.List(request.Context(), ownerID, vehicleID, cursor, 25)
+	status := normalizeFillStatus(request.URL.Query().Get("status"))
+	mode := normalizeVehicleMode(request.URL.Query().Get("mode"))
+	tag := normalizeTagFilter(request.URL.Query().Get("tag"))
+	page, err := routes.service.ListByTag(request.Context(), ownerID, vehicleID, tag, cursor, 25)
 	if err != nil {
 		http.Error(writer, "history unavailable", http.StatusInternalServerError)
 		return
 	}
-	status := normalizeFillStatus(request.URL.Query().Get("status"))
-	mode := normalizeVehicleMode(request.URL.Query().Get("mode"))
+	availableTags, err := routes.service.ListVehicleTags(request.Context(), ownerID, vehicleID)
+	if err != nil {
+		http.Error(writer, "history unavailable", http.StatusInternalServerError)
+		return
+	}
 	props := ui.FuelHistoryProps{
-		Title:     "Fuel history",
-		CSRF:      routes.csrfToken(request),
-		VehicleID: vehicleID,
-		Entries:   filterEntries(page.Entries, status, mode),
-		Next:      nextCursor(page.NextCursor),
-		Status:    status,
-		Mode:      mode,
+		Title:         "Fuel history",
+		CSRF:          routes.csrfToken(request),
+		VehicleID:     vehicleID,
+		Entries:       filterEntries(page.Entries, status, mode),
+		Next:          nextCursor(page.NextCursor),
+		Status:        status,
+		Mode:          mode,
+		Tag:           tag,
+		AvailableTags: availableTags,
 	}
 	if isHX(request) {
 		routes.renderComponent(writer, request, http.StatusOK, ui.FuelHistoryView(props))
@@ -181,14 +189,19 @@ func (routes *FuelEntryRoutes) collection(
 }
 
 func (routes *FuelEntryRoutes) form(
-	writer http.ResponseWriter, request *http.Request, vehicleID uuid.UUID, entry *fuelentry.Entry,
+	writer http.ResponseWriter, request *http.Request, ownerID, vehicleID uuid.UUID, entry *fuelentry.Entry,
 ) {
+	availableTags, err := routes.service.ListUserTags(request.Context(), ownerID)
+	if err != nil {
+		availableTags = nil
+	}
 	props := ui.FuelEntryFormProps{
-		Title:     "Add fuel entry",
-		CSRF:      routes.csrfToken(request),
-		VehicleID: vehicleID,
-		Entry:     entry,
-		Form:      ui.FuelFormValues{VehicleMode: "odometer", FillStatus: "full"},
+		Title:         "Add fuel entry",
+		CSRF:          routes.csrfToken(request),
+		VehicleID:     vehicleID,
+		Entry:         entry,
+		Form:          ui.FuelFormValues{VehicleMode: "odometer", FillStatus: "full"},
+		AvailableTags: availableTags,
 	}
 	if isHX(request) {
 		routes.renderComponent(writer, request, http.StatusOK, ui.FuelEntryFormContent(props))
@@ -205,13 +218,18 @@ func (routes *FuelEntryRoutes) edit(
 		http.NotFound(writer, request)
 		return
 	}
+	availableTags, tagErr := routes.service.ListUserTags(request.Context(), ownerID)
+	if tagErr != nil {
+		availableTags = nil
+	}
 	props := ui.FuelEntryFormProps{
-		Title:     "Edit fuel entry",
-		CSRF:      routes.csrfToken(request),
-		VehicleID: vehicleID,
-		Entry:     entry,
-		Version:   entry.RowVersion,
-		Form:      formFromEntry(entry),
+		Title:         "Edit fuel entry",
+		CSRF:          routes.csrfToken(request),
+		VehicleID:     vehicleID,
+		Entry:         entry,
+		Version:       entry.RowVersion,
+		Form:          formFromEntry(entry),
+		AvailableTags: availableTags,
 	}
 	if isHX(request) {
 		routes.renderComponent(writer, request, http.StatusOK, ui.FuelEntryFormContent(props))
@@ -314,6 +332,8 @@ func safeFuelEntryError(err error, allowConflict bool) (int, error) {
 		return http.StatusUnprocessableEntity, fuelentry.ErrEpochMismatch
 	case errors.Is(err, fuelentry.ErrPriceCurrencyPair):
 		return http.StatusUnprocessableEntity, fuelentry.ErrPriceCurrencyPair
+	case errors.Is(err, fuelentry.ErrInvalidTag):
+		return http.StatusUnprocessableEntity, err
 	case errors.Is(err, fuelentry.ErrInvalidInput):
 		return http.StatusUnprocessableEntity, errors.New("check the fuel entry measurements, price, and currency and try again")
 	default:
@@ -402,14 +422,19 @@ func (routes *FuelEntryRoutes) formError(
 	if entry != nil {
 		title = "Edit fuel entry"
 	}
+	availableTags, tagErr := routes.service.ListUserTags(request.Context(), ownerIDFromContext(request))
+	if tagErr != nil {
+		availableTags = nil
+	}
 	props := ui.FuelEntryFormProps{
-		Title:     title,
-		CSRF:      routes.csrfToken(request),
-		VehicleID: vehicleID,
-		Entry:     entry,
-		Version:   version,
-		Form:      form,
-		Error:     err.Error(),
+		Title:         title,
+		CSRF:          routes.csrfToken(request),
+		VehicleID:     vehicleID,
+		Entry:         entry,
+		Version:       version,
+		Form:          form,
+		Error:         err.Error(),
+		AvailableTags: availableTags,
 	}
 	if isHX(request) {
 		routes.renderComponent(writer, request, status, ui.FuelEntryFormContent(props))
@@ -482,6 +507,22 @@ func normalizeFillStatus(raw string) string {
 	default:
 		return ""
 	}
+}
+
+func ownerIDFromContext(request *http.Request) uuid.UUID {
+	id, err := ownerID(request)
+	if err != nil {
+		return uuid.Nil
+	}
+	return id
+}
+
+func normalizeTagFilter(raw string) string {
+	normalized, err := fuelentry.NormalizeTag(raw)
+	if err != nil {
+		return ""
+	}
+	return normalized
 }
 
 func normalizeVehicleMode(raw string) string {

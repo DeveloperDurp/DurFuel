@@ -13,3 +13,7 @@ CREATE TABLE import_batches (id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENC
 CREATE TABLE import_rows (id uuid PRIMARY KEY, batch_id uuid NOT NULL REFERENCES import_batches(id), row_number integer NOT NULL, raw_data jsonb NOT NULL, status text NOT NULL, error_detail text, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (batch_id, row_number));
 CREATE TABLE auth_rate_limit_windows (id uuid PRIMARY KEY, subject_key text NOT NULL, window_started_at timestamptz NOT NULL, request_count integer NOT NULL DEFAULT 0, blocked_until timestamptz, UNIQUE (subject_key, window_started_at));
 CREATE TABLE audit_events (id uuid PRIMARY KEY, user_id uuid REFERENCES users(id), action text NOT NULL, entity_type text NOT NULL, entity_id uuid, occurred_at timestamptz NOT NULL DEFAULT now(), request_id uuid, metadata jsonb NOT NULL DEFAULT '{}'::jsonb);
+CREATE TABLE tags (id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id), name text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), row_version bigint NOT NULL DEFAULT 1);
+CREATE UNIQUE INDEX tags_user_name_uq ON tags (user_id, lower(name));
+CREATE INDEX tags_user_name_idx ON tags (user_id, lower(name), id);
+CREATE TABLE fuel_entry_tags (fuel_entry_id uuid NOT NULL REFERENCES fuel_entries(id), tag_id uuid NOT NULL REFERENCES tags(id), created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (fuel_entry_id, tag_id));

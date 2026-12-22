@@ -10,6 +10,10 @@ import (
 )
 
 func parseInput(ownerID, vehicleID, entryID uuid.UUID, input Input) (store.EntryInput, error) {
+	tags, tagErr := NormalizeTags(input.Tags)
+	if tagErr != nil {
+		return store.EntryInput{}, tagErr
+	}
 	if input.FillStatus == "missed" {
 		if input.Volume != "" || input.UnitPrice != "" || input.Currency != "" {
 			return store.EntryInput{}, ErrMissedVolume
@@ -35,7 +39,7 @@ func parseInput(ownerID, vehicleID, entryID uuid.UUID, input Input) (store.Entry
 			ID: entryID, UserID: ownerID, VehicleID: vehicleID, EpochID: input.EpochID,
 			OccurredAt: input.OccurredAt, FillStatus: input.FillStatus,
 			VehicleMode: input.VehicleMode, DistanceInput: distancePtr,
-			DistanceUnit: distanceUnitPtr, Notes: textPtr(input.Notes),
+			DistanceUnit: distanceUnitPtr, Notes: textPtr(input.Notes), Tags: tags,
 		}, nil
 	}
 	if input.Volume == "" {
@@ -52,11 +56,14 @@ func parseInput(ownerID, vehicleID, entryID uuid.UUID, input Input) (store.Entry
 		return store.EntryInput{}, ErrChronology
 	}
 	if input.Distance != "" {
-		_, err = domain.NewDistance(
+		distance, distErr := domain.NewDistance(
 			domain.RawDecimal(input.Distance), parseDistanceUnit(input.DistanceUnit),
 		)
-		if err != nil {
-			return store.EntryInput{}, fmt.Errorf("%w: distance: %w", ErrInvalidInput, err)
+		if distErr != nil {
+			return store.EntryInput{}, fmt.Errorf("%w: distance: %w", ErrInvalidInput, distErr)
+		}
+		if input.VehicleMode == "odometer" && distance.String() == "0" {
+			return store.EntryInput{}, ErrChronology
 		}
 	}
 	if (input.UnitPrice == "") != (input.Currency == "") {
@@ -77,7 +84,7 @@ func parseInput(ownerID, vehicleID, entryID uuid.UUID, input Input) (store.Entry
 		VehicleMode: input.VehicleMode, DistanceInput: textPtr(input.Distance),
 		DistanceUnit: textPtr(input.DistanceUnit), Volume: textPtr(input.Volume),
 		VolumeUnit: textPtr(input.VolumeUnit), UnitPrice: textPtr(input.UnitPrice),
-		Currency: textPtr(input.Currency), Notes: textPtr(input.Notes),
+		Currency: textPtr(input.Currency), Notes: textPtr(input.Notes), Tags: tags,
 	}, nil
 }
 

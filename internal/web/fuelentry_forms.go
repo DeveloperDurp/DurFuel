@@ -25,6 +25,7 @@ func parseForm(request *http.Request, _ uuid.UUID) (ui.FuelFormValues, fuelentry
 		VolumeUnit:       request.FormValue("volume_unit"),
 		UnitPrice:        request.FormValue("unit_price"),
 		Currency:         request.FormValue("currency"),
+		Tags:             request.FormValue("tags"),
 		Notes:            request.FormValue("notes"),
 		FillStatus:       request.FormValue("fill_status"),
 		VehicleMode:      request.FormValue("vehicle_mode"),
@@ -33,6 +34,10 @@ func parseForm(request *http.Request, _ uuid.UUID) (ui.FuelFormValues, fuelentry
 	when, err := time.Parse("2006-01-02T15:04", form.OccurredAt)
 	if err != nil {
 		return form, fuelentry.Input{}, errors.New("occurred_at: enter a valid date and time")
+	}
+	tags, err := fuelentry.ParseTagInput(form.Tags)
+	if err != nil {
+		return form, fuelentry.Input{}, err
 	}
 	if form.FillStatus == "" {
 		form.FillStatus = "full"
@@ -54,6 +59,7 @@ func parseForm(request *http.Request, _ uuid.UUID) (ui.FuelFormValues, fuelentry
 		VolumeUnit:       form.VolumeUnit,
 		UnitPrice:        strings.TrimSpace(form.UnitPrice),
 		Currency:         form.Currency,
+		Tags:             tags,
 		Notes:            strings.TrimSpace(form.Notes),
 		FillStatus:       form.FillStatus,
 		VehicleMode:      form.VehicleMode,
@@ -70,6 +76,7 @@ func formFromEntry(entry *fuelentry.Entry) ui.FuelFormValues {
 		VolumeUnit:   ui.PtrString(entry.VolumeUnit),
 		UnitPrice:    ui.PtrString(entry.UnitPrice),
 		Currency:     ui.PtrString(entry.Currency),
+		Tags:         ui.FormatTagInput(entry.Tags),
 		Notes:        ui.PtrString(entry.Notes),
 		FillStatus:   entry.FillStatus,
 		VehicleMode:  entry.VehicleMode,

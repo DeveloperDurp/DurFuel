@@ -57,13 +57,16 @@ func (s *Service) Preview(
 	}
 	preview := Preview{Batch: batch}
 	report, parseErr := csvio.Parse(ctx, source, s.options.CSV, func(record csvio.Record) error {
-		raw, exportErr := recordCSV(ctx, record)
-		if exportErr != nil {
-			return exportErr
-		}
 		rowNumber, numberErr := checkedRowNumber(preview.RowCount + 2)
 		if numberErr != nil {
 			return numberErr
+		}
+		if _, tagErr := normalizeRecordTags(record.Tags); tagErr != nil {
+			return &csvio.RowError{Row: int(rowNumber), Field: "tags", Code: "invalid_tags", Err: tagErr}
+		}
+		raw, exportErr := recordCSV(ctx, record)
+		if exportErr != nil {
+			return exportErr
 		}
 		staged := store.ImportRow{
 			ID: uuid.New(), BatchID: batch.ID, RowNumber: rowNumber,
@@ -252,6 +255,13 @@ func commitRows(ctx context.Context, tx *store.Store, query store.ImportQuery) (
 		input, err := entryInput(query.OwnerID, record)
 		if err != nil {
 			return fmt.Errorf("map row %d: %w", row.RowNumber, err)
+		}
+		entryContext, ctxErr := tx.GetVehicleEntryContext(ctx, query.OwnerID, input.VehicleID)
+		if ctxErr != nil && !errors.Is(ctxErr, store.ErrNotFound) {
+			return fmt.Errorf("resolve vehicle epoch row %d: %w", row.RowNumber, ctxErr)
+		}
+		if ctxErr == nil {
+			input.EpochID = entryContext.EpochID
 		}
 		_, createErr := tx.CreateEntry(ctx, input)
 		if createErr != nil {

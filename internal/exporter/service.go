@@ -94,7 +94,17 @@ func recordFor(ctx context.Context, entry store.ExportEntry) (csvio.Record, erro
 	row[19] = ""
 	row[20] = ""
 	row[21] = valueOrEmpty(entry.Notes)
-	return parseRawRow(ctx, row)
+	record, err := parseRawRow(ctx, row)
+	if err != nil {
+		return csvio.Record{}, err
+	}
+	if len(entry.Tags) > 0 {
+		record.Tags = make([]csvio.Text, 0, len(entry.Tags))
+		for _, tag := range entry.Tags {
+			record.Tags = append(record.Tags, csvio.NewText(tag))
+		}
+	}
+	return record, nil
 }
 
 func parseRawRow(ctx context.Context, row []string) (csvio.Record, error) {

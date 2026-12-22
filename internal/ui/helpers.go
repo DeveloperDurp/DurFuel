@@ -322,6 +322,11 @@ func FormatOptionalMeasure(value, unit *string, isVolume bool) string {
 
 // FuelHistoryQuery builds an encoded query string for fuel history pagination.
 func FuelHistoryQuery(cursor, status, mode string) string {
+	return FuelHistoryQueryWithTag(cursor, status, mode, "")
+}
+
+// FuelHistoryQueryWithTag builds an encoded query string for fuel history filtering and pagination.
+func FuelHistoryQueryWithTag(cursor, status, mode, tag string) string {
 	values := url.Values{}
 	if cursor != "" {
 		values.Set("cursor", cursor)
@@ -332,11 +337,19 @@ func FuelHistoryQuery(cursor, status, mode string) string {
 	if mode != "" {
 		values.Set("mode", mode)
 	}
+	if tag != "" {
+		values.Set("tag", tag)
+	}
 	encoded := values.Encode()
 	if encoded == "" {
 		return ""
 	}
 	return "?" + encoded
+}
+
+// FormatTagInput formats a slice of tags for the comma-separated form input.
+func FormatTagInput(tags []string) string {
+	return strings.Join(tags, ", ")
 }
 
 // RoundReportForDisplay returns a copy of a statistics report with all decimal strings

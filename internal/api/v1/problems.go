@@ -14,6 +14,7 @@ import (
 	"gitlab.com/fueltracker/fueltracker/internal/api/gen"
 	"gitlab.com/fueltracker/fueltracker/internal/auth"
 	"gitlab.com/fueltracker/fueltracker/internal/domain"
+	"gitlab.com/fueltracker/fueltracker/internal/fuelentry"
 	"gitlab.com/fueltracker/fueltracker/internal/security"
 )
 
@@ -123,8 +124,14 @@ func mapDomainError(err error) (Problem, bool) {
 	case hasCause(err, "store: invalid cursor"), errors.Is(err, domain.ErrInvalidUnit),
 		errors.Is(err, domain.ErrDecimalPrecision), errors.Is(err, domain.ErrInvalidTime),
 		errors.Is(err, domain.ErrEmptyValue), errors.Is(err, domain.ErrNegativeValue),
-		errors.Is(err, domain.ErrInvalidCurrency), errors.Is(err, domain.ErrZeroDenominator):
+		errors.Is(err, domain.ErrInvalidCurrency), errors.Is(err, domain.ErrZeroDenominator),
+		errors.Is(err, fuelentry.ErrInvalidTag), errors.Is(err, fuelentry.ErrInvalidInput),
+		errors.Is(err, fuelentry.ErrZeroVolume), errors.Is(err, fuelentry.ErrMissedVolume),
+		errors.Is(err, fuelentry.ErrChronology), errors.Is(err, fuelentry.ErrEpochMismatch),
+		errors.Is(err, fuelentry.ErrPriceCurrencyPair):
 		return problem("validation", "Validation failed", http.StatusUnprocessableEntity), true
+	case errors.Is(err, fuelentry.ErrDuplicateConfirmationRequired):
+		return problem("conflict", "Conflict", http.StatusConflict), true
 	case errors.Is(err, context.DeadlineExceeded):
 		return problem("timeout", "Gateway timeout", http.StatusGatewayTimeout), true
 	case errors.Is(err, context.Canceled):

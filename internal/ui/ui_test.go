@@ -62,6 +62,7 @@ func TestFullPages_enforce_strict_CSP_and_shared_shell(t *testing.T) {
 			UnitPrice:     &price,
 			Currency:      &currency,
 			Notes:         &notes,
+			Tags:          []string{"commute", "highway"},
 			RowVersion:    2,
 		},
 	}
@@ -81,8 +82,8 @@ func TestFullPages_enforce_strict_CSP_and_shared_shell(t *testing.T) {
 		{name: "dashboard", component: ui.DashboardPage(ui.DashboardPageProps{CSRF: "csrf-1", Vehicles: []vehicle.Vehicle{sampleVehicle}}), wantNav: true},
 		{name: "vehicles", component: ui.VehiclesPage(ui.VehiclesPageProps{CSRF: "csrf-1", Vehicles: []vehicle.Vehicle{sampleVehicle}}), wantNav: true},
 		{name: "vehicle-form", component: ui.VehicleFormPage(ui.VehicleFormPageProps{Title: "Edit vehicle", CSRF: "csrf-1", Vehicle: sampleVehicle, IsEdit: true}), wantNav: true},
-		{name: "fuel-history", component: ui.FuelHistoryPage(ui.FuelHistoryProps{Title: "Fuel history", CSRF: "csrf-1", VehicleID: vehicleID, Entries: []fuelentry.Entry{*sampleEntry}}), wantNav: true},
-		{name: "fuel-form", component: ui.FuelEntryFormPage(ui.FuelEntryFormProps{Title: "Add fuel entry", CSRF: "csrf-1", VehicleID: vehicleID, Form: ui.FuelFormValues{VehicleMode: "odometer", FillStatus: "full"}}), wantNav: true},
+		{name: "fuel-history", component: ui.FuelHistoryPage(ui.FuelHistoryProps{Title: "Fuel history", CSRF: "csrf-1", VehicleID: vehicleID, Tag: "commute", AvailableTags: []string{"commute", "highway"}, Entries: []fuelentry.Entry{*sampleEntry}}), wantNav: true},
+		{name: "fuel-form", component: ui.FuelEntryFormPage(ui.FuelEntryFormProps{Title: "Add fuel entry", CSRF: "csrf-1", VehicleID: vehicleID, AvailableTags: []string{"commute", "highway"}, Form: ui.FuelFormValues{VehicleMode: "odometer", FillStatus: "full", Tags: "commute, highway"}}), wantNav: true},
 		{name: "fuel-detail", component: ui.FuelEntryDetailPage(ui.FuelEntryDetailProps{Title: "Detail", CSRF: "csrf-1", VehicleID: vehicleID, Entry: sampleEntry}), wantNav: true},
 		{name: "fuel-delete", component: ui.FuelEntryDeletePage(ui.FuelEntryDetailProps{Title: "Delete", CSRF: "csrf-1", VehicleID: vehicleID, Entry: sampleEntry}), wantNav: true},
 		{name: "fuel-impact", component: ui.FuelEntryImpactPage(ui.FuelEntryImpactProps{Title: "Updated", CSRF: "csrf-1", VehicleID: vehicleID, Flash: "Deleted"}), wantNav: true},
@@ -160,6 +161,10 @@ func TestFuelHistoryQuery_and_RoundReportForDisplay(t *testing.T) {
 	q := ui.FuelHistoryQuery("cur+1/2=", "partial", "odometer")
 	if !strings.Contains(q, "cursor=cur%2B1%2F2%3D") || !strings.Contains(q, "status=partial") || !strings.Contains(q, "mode=odometer") {
 		t.Fatalf("unexpected encoded query: %q", q)
+	}
+	qt := ui.FuelHistoryQueryWithTag("cur1", "full", "odometer", "road trip")
+	if !strings.Contains(qt, "tag=road+trip") || !strings.Contains(qt, "cursor=cur1") {
+		t.Fatalf("unexpected tagged query: %q", qt)
 	}
 
 	report := statistics.Report{

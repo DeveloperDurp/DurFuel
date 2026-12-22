@@ -61,6 +61,13 @@ func CheckETag(value string, rowVersion int64) error {
 	return security.CheckIfMatch(value, rowVersion)
 }
 
+func storeVolumeUnit(unit gen.FuelUnit) string {
+	if unit == gen.GallonUs {
+		return string(vehicle.VolumeUnitUSGallons)
+	}
+	return string(vehicle.VolumeUnitL)
+}
+
 func mapVehicle(item vehicle.Vehicle) gen.Vehicle {
 	status := gen.Active
 	if item.Retired {
@@ -74,7 +81,7 @@ func mapVehicle(item vehicle.Vehicle) gen.Vehicle {
 
 func mapEntry(item fuelentry.Entry) gen.FuelEntry {
 	unit := gen.Liter
-	if item.VolumeUnit != nil && *item.VolumeUnit == "gal_us" {
+	if item.VolumeUnit != nil && (*item.VolumeUnit == "gal_us" || *item.VolumeUnit == string(gen.GallonUs)) {
 		unit = gen.GallonUs
 	}
 	currency := gen.USD
@@ -92,9 +99,11 @@ func mapEntry(item fuelentry.Entry) gen.FuelEntry {
 	if item.FillStatus == "voided" {
 		status = gen.Voided
 	}
+	tags := make(gen.TagList, 0, len(item.Tags))
+	tags = append(tags, item.Tags...)
 	return gen.FuelEntry{
 		Id: item.ID.String(), VehicleId: item.VehicleID.String(), OccurredOn: gen.LocalDate{Time: item.OccurredAt},
-		Quantity: quantity, Unit: unit, Total: total, Currency: currency, Status: status,
+		Quantity: quantity, Unit: unit, Total: total, Currency: currency, Status: status, Tags: tags,
 		CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt,
 	}
 }

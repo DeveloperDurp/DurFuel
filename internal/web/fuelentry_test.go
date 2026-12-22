@@ -193,6 +193,81 @@ func TestFuelEntryRoutes_stale_edit_preserves_submitted_version_and_validates_fi
 	}
 }
 
+func TestFuelEntryRoutes_tags_create_and_filter(t *testing.T) {
+	ownerID, vehicleID := uuid.New(), uuid.New()
+	repository := &webEntryRepository{}
+	routes := NewFuelEntryRoutes(FuelEntryConfig{Service: fuelentry.NewService(repository, time.Now), CSRF: fixedCSRF{}})
+
+	invalidForm := "occurred_at=2026-08-20T09%3A00&distance=12000&distance_unit=km&volume=40&volume_unit=l&fill_status=full&vehicle_mode=odometer&tags=bad%7Cpipe&csrf_token=test"
+	invalidRec := serveWebRequest(routes, ownerID, http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries", invalidForm)
+	if invalidRec.Code != http.StatusUnprocessableEntity || !strings.Contains(invalidRec.Body.String(), `value="bad|pipe"`) {
+		t.Fatalf("invalid tag response = %d %s", invalidRec.Code, invalidRec.Body.String())
+	}
+
+	for _, item := range []struct {
+		at   string
+		tags string
+	}{
+		{at: "2026-08-20T09%3A00", tags: "highway%2C+work%2C+Highway"},
+		{at: "2026-08-21T09%3A00", tags: "vacation"},
+	} {
+		form := "occurred_at=" + item.at + "&distance=12000&distance_unit=km&volume=40&volume_unit=l&fill_status=full&vehicle_mode=odometer&tags=" + item.tags + "&csrf_token=test"
+		rec := serveWebRequest(routes, ownerID, http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries", form)
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("create tagged entry status = %d, want 303", rec.Code)
+		}
+	}
+
+	listRec := serveWebRequest(routes, ownerID, http.MethodGet, "/vehicles/"+vehicleID.String()+"/fuel-entries?tag=HIGHWAY", "")
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("filtered list status = %d, want 200", listRec.Code)
+	}
+	body := listRec.Body.String()
+	if !strings.Contains(body, `data-tag-filter="HIGHWAY"`) || !strings.Contains(body, ">highway</a>") || !strings.Contains(body, ">work</a>") || strings.Contains(body, ">vacation</a>") {
+		t.Fatalf("unexpected filtered history body: %s", body)
+	}
+}
+
+func TestFuelEntryRoutes_tags_detail_edit_and_clear(t *testing.T) {
+	ownerID, vehicleID, entryID := uuid.New(), uuid.New(), uuid.New()
+	repository := &webEntryRepository{entries: []store.Entry{{
+		ID: entryID, UserID: ownerID, VehicleID: vehicleID, RowVersion: 1,
+		OccurredAt: time.Date(2026, 8, 20, 9, 0, 0, 0, time.UTC),
+		FillStatus: "full", VehicleMode: "odometer",
+		DistanceInput: text("12000"), DistanceUnit: text("km"),
+		Volume: text("40"), VolumeUnit: text("l"),
+		Tags: []string{"highway", "work"},
+	}}}
+	routes := NewFuelEntryRoutes(FuelEntryConfig{Service: fuelentry.NewService(repository, time.Now), CSRF: fixedCSRF{}})
+
+	detailRec := serveWebRequest(routes, ownerID, http.MethodGet, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String(), "")
+	if detailRec.Code != http.StatusOK || !strings.Contains(detailRec.Body.String(), ">highway</a>") {
+		t.Fatalf("detail page missing tags: %d %s", detailRec.Code, detailRec.Body.String())
+	}
+
+	editPageRec := serveWebRequest(routes, ownerID, http.MethodGet, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String()+"/edit", "")
+	if editPageRec.Code != http.StatusOK || !strings.Contains(editPageRec.Body.String(), `value="highway, work"`) {
+		t.Fatalf("edit page missing pre-filled tags: %d %s", editPageRec.Code, editPageRec.Body.String())
+	}
+
+	clearForm := "occurred_at=2026-08-20T09%3A00&distance=12000&distance_unit=km&volume=40&volume_unit=l&fill_status=full&vehicle_mode=odometer&tags=&version=1&csrf_token=test"
+	clearRec := serveWebRequest(routes, ownerID, http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String()+"/edit", clearForm)
+	if clearRec.Code != http.StatusSeeOther || len(repository.entries[0].Tags) != 0 {
+		t.Fatalf("clearing tags failed: status=%d tags=%#v", clearRec.Code, repository.entries[0].Tags)
+	}
+}
+
+func serveWebRequest(routes http.Handler, ownerID uuid.UUID, method, target, form string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, strings.NewReader(form))
+	if form != "" {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	req = req.WithContext(auth.WithPrincipal(req.Context(), auth.Principal{UserID: auth.UserID(ownerID.String())}))
+	rec := httptest.NewRecorder()
+	routes.ServeHTTP(rec, req)
+	return rec
+}
+
 type fixedCSRF struct{}
 
 func (fixedCSRF) Token(*http.Request) string                { return "test" }
@@ -211,7 +286,7 @@ func (r *webEntryRepository) DuplicateExists(context.Context, uuid.UUID, uuid.UU
 
 func (r *webEntryRepository) CreateEntry(_ context.Context, input store.EntryInput) (store.Entry, error) {
 	r.created = true
-	entry := store.Entry{ID: input.ID, UserID: input.UserID, VehicleID: input.VehicleID, OccurredAt: input.OccurredAt, FillStatus: input.FillStatus, VehicleMode: input.VehicleMode, DistanceInput: input.DistanceInput, DistanceUnit: input.DistanceUnit, Volume: input.Volume, VolumeUnit: input.VolumeUnit, UnitPrice: input.UnitPrice, Currency: input.Currency, Notes: input.Notes, RowVersion: 1}
+	entry := store.Entry{ID: input.ID, UserID: input.UserID, VehicleID: input.VehicleID, OccurredAt: input.OccurredAt, FillStatus: input.FillStatus, VehicleMode: input.VehicleMode, DistanceInput: input.DistanceInput, DistanceUnit: input.DistanceUnit, Volume: input.Volume, VolumeUnit: input.VolumeUnit, UnitPrice: input.UnitPrice, Currency: input.Currency, Notes: input.Notes, Tags: append([]string(nil), input.Tags...), RowVersion: 1}
 	r.entries = append(r.entries, entry)
 	return entry, nil
 }
@@ -250,7 +325,7 @@ func (r *webEntryRepository) UpdateEntryAndGet(_ context.Context, input store.En
 				DistanceInput: input.DistanceInput, DistanceUnit: input.DistanceUnit,
 				Volume: input.Volume, VolumeUnit: input.VolumeUnit,
 				UnitPrice: input.UnitPrice, Currency: input.Currency,
-				Notes: input.Notes, RowVersion: entry.RowVersion + 1,
+				Notes: input.Notes, Tags: append([]string(nil), input.Tags...), RowVersion: entry.RowVersion + 1,
 			}
 			r.entries[index] = updated
 			return updated, nil

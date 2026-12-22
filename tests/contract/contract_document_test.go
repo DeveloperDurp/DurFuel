@@ -117,6 +117,19 @@ func TestContract_rejectsMalformedBoundaryValues(t *testing.T) {
 	if numericMoneyError == nil || ambiguousUnitError == nil {
 		t.Fatal("malformed money or ambiguous unit unexpectedly passed schema validation")
 	}
+
+	tagRef := document.Components.Schemas["TagName"]
+	if tagRef == nil || tagRef.Value == nil {
+		t.Fatal("TagName schema is missing")
+	}
+	if tagRef.Value.VisitJSON("highway") != nil || tagRef.Value.VisitJSON("road trip") != nil {
+		t.Fatal("valid tag names were rejected by TagName schema")
+	}
+	for _, bad := range []string{"", "   ", "a,b", "a|b", "012345678901234567890123456789012345678901234567890"} {
+		if tagRef.Value.VisitJSON(bad) == nil {
+			t.Errorf("malformed tag %q unexpectedly passed TagName schema validation", bad)
+		}
+	}
 }
 
 func TestContract_validatesAllDocumentedExamples(t *testing.T) {
