@@ -136,6 +136,7 @@ func (f *fakePATStore) FindPATByHash(_ context.Context, hash string) (security.P
 	}
 	return security.PATRecord{}, security.ErrInvalidPAT
 }
+
 func (f *fakePATStore) TouchPAT(_ context.Context, id string, now time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -147,6 +148,7 @@ func (f *fakePATStore) TouchPAT(_ context.Context, id string, now time.Time) err
 	}
 	return security.ErrInvalidPAT
 }
+
 func (f *fakePATStore) RevokePAT(_ context.Context, id string, now time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -275,6 +277,7 @@ func (f *fakeVehicles) seed(owner uuid.UUID) {
 	}
 	f.mu.Unlock()
 }
+
 func (f *fakeVehicles) vehicleID() uuid.UUID { f.mu.Lock(); defer f.mu.Unlock(); return f.vehicle.ID }
 
 var (

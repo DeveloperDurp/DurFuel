@@ -61,9 +61,7 @@ async function resolveRuntime() {
 
 const { runtime, socket } = await resolveRuntime()
 const engineArgs =
-  runtime === "podman"
-    ? ["--remote", `--url=unix://${socket}`]
-    : [`--host=unix://${socket}`]
+  runtime === "podman" ? ["--remote", `--url=unix://${socket}`] : [`--host=unix://${socket}`]
 const env = { ...process.env, DEV_STACK_RUNTIME: runtime, DEV_STACK_SOCKET: socket }
 const directory = await realpath(
   await mkdtemp(join(process.env.DEV_STACK_TEST_PARENT || tmpdir(), "durfuel-stack-test-")),
@@ -124,8 +122,7 @@ const engine = (...args) => run(runtime, [...engineArgs, ...args])
 const cleanupRun = (command, args, options = {}) =>
   run(command, args, { ...options, allowDuringCleanup: true })
 const cleanupEngine = (...args) => cleanupRun(runtime, [...engineArgs, ...args])
-const record = async (state) =>
-  JSON.parse(await readFile(join(state, "connection.json"), "utf8"))
+const record = async (state) => JSON.parse(await readFile(join(state, "connection.json"), "utf8"))
 const appName = (stack) => `${stack.stack_id}-app`
 const postgresName = (stack) => `${stack.stack_id}-postgres`
 const stackFilter = (stack) => `label=io.durfuel.dev-stack=${stack.stack_id}`
@@ -263,19 +260,13 @@ async function launch(state, source, image, extraEnv = {}) {
 function request(baseUrl, path, { method = "GET", headers = {}, body } = {}) {
   const url = new URL(path, baseUrl)
   return new Promise((resolveResponse, reject) => {
-    const req = http.request(
-      url,
-      { method, headers, family: 4 },
-      (res) => {
-        let data = ""
-        res.on("data", (chunk) => {
-          data += chunk
-        })
-        res.on("end", () =>
-          resolveResponse({ status: res.statusCode, headers: res.headers, data }),
-        )
-      },
-    )
+    const req = http.request(url, { method, headers, family: 4 }, (res) => {
+      let data = ""
+      res.on("data", (chunk) => {
+        data += chunk
+      })
+      res.on("end", () => resolveResponse({ status: res.statusCode, headers: res.headers, data }))
+    })
     req.setTimeout(5000, () => req.destroy(new Error("HTTP deadline")))
     req.on("error", reject)
     req.end(body)
@@ -368,7 +359,9 @@ async function verifySeededDemoLogin(stack) {
     headers: { Cookie: cookieHeader(jar) },
   })
   assert.equal(vehicles.status, 200)
-  const vehicleIds = [...new Set([...vehicles.data.matchAll(/\/vehicles\/([0-9a-f-]{36})\/edit/g)].map((m) => m[1]))]
+  const vehicleIds = [
+    ...new Set([...vehicles.data.matchAll(/\/vehicles\/([0-9a-f-]{36})\/edit/g)].map((m) => m[1])),
+  ]
   assert.equal(vehicleIds.length, 2, `Expected 2 seeded vehicles, found ${vehicleIds.length}`)
 
   let sawOutbackEntries = false
@@ -378,10 +371,18 @@ async function verifySeededDemoLogin(stack) {
       headers: { Cookie: cookieHeader(jar) },
     })
     assert.equal(entries.status, 200)
-    if (entries.data.includes("6 shown") && entries.data.includes("30110") && entries.data.includes("28420")) {
+    if (
+      entries.data.includes("6 shown") &&
+      entries.data.includes("30110") &&
+      entries.data.includes("28420")
+    ) {
       sawOutbackEntries = true
     }
-    if (entries.data.includes("3 shown") && entries.data.includes("12158") && entries.data.includes("11420")) {
+    if (
+      entries.data.includes("3 shown") &&
+      entries.data.includes("12158") &&
+      entries.data.includes("11420")
+    ) {
       sawMaverickEntries = true
     }
 
@@ -463,7 +464,10 @@ try {
     }
     const pgInspect = JSON.parse(await engine("container", "inspect", postgresName(stack)))[0]
     const pgEnvText = (pgInspect.Config.Env || []).join("\n")
-    assert.ok(!pgEnvText.includes("POSTGRES_PASSWORD="), "PostgreSQL container env exposed POSTGRES_PASSWORD")
+    assert.ok(
+      !pgEnvText.includes("POSTGRES_PASSWORD="),
+      "PostgreSQL container env exposed POSTGRES_PASSWORD",
+    )
 
     // Volumes must carry independent creation IDs matching their io.durfuel.dev-volume-id labels.
     const pgVolName = `${stack.stack_id}-postgres-data`
@@ -486,7 +490,9 @@ try {
     ]) {
       assert.ok(!statusText.includes(secret), "Status output exposed a secret")
     }
-    assert.ok((await run(launcher, ["logs", stack.state_dir, "app"])).includes("application.started"))
+    assert.ok(
+      (await run(launcher, ["logs", stack.state_dir, "app"])).includes("application.started"),
+    )
     assert.ok((await run(launcher, ["logs", stack.state_dir, "postgres"])).length > 0)
     assert.ok((await run(launcher, ["logs", stack.state_dir, "mailpit"])).length > 0)
   }
@@ -702,7 +708,11 @@ exec "$DEV_STACK_TEST_ENGINE" "$@"
   await writeFile(evilCurlCfg, `output = "${evilOutput}"\n`)
   await writeFile(
     join(b.state_dir, "connection.json"),
-    JSON.stringify({ ...JSON.parse(originalB), url: `-K ${evilCurlCfg}`, mailpit_url: `-K ${evilCurlCfg}` }),
+    JSON.stringify({
+      ...JSON.parse(originalB),
+      url: `-K ${evilCurlCfg}`,
+      mailpit_url: `-K ${evilCurlCfg}`,
+    }),
   )
   try {
     const seedRes = await start(launcher, ["seed", b.state_dir], {
@@ -808,7 +818,15 @@ exec "$DEV_STACK_TEST_ENGINE" "$@"
   const lockGate = join(directory, "thread-lock.gate")
   const lock = start(
     "flock",
-    ["--no-fork", `${registration}.lock`, "sh", "-c", 'touch "$1"; exec sleep 60', "lock", lockGate],
+    [
+      "--no-fork",
+      `${registration}.lock`,
+      "sh",
+      "-c",
+      'touch "$1"; exec sleep 60',
+      "lock",
+      lockGate,
+    ],
     threadOptions,
   )
   await waitFor(() => exists(lockGate), "Registration lock was not acquired")
@@ -824,7 +842,9 @@ exec "$DEV_STACK_TEST_ENGINE" "$@"
     JSON.parse(await run("bash", [threadLauncher, "status"], threadOptions)).container_state,
     "running",
   )
-  assert.ok((await run("bash", [threadLauncher, "logs"], threadOptions)).includes("application.started"))
+  assert.ok(
+    (await run("bash", [threadLauncher, "logs"], threadOptions)).includes("application.started"),
+  )
 
   // Copied registration and mismatched T3CODE_WORKTREE_PATH are rejected, and recovery preserves original owner.
   await mkdir(dirname(siblingRegistration), { recursive: true, mode: 0o700 })

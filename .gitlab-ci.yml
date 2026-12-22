@@ -1,13 +1,86 @@
-stages:
-  - script
-
-ci-noop:
-  stage: script
-  image:
-    name: harbor.durp.info/dockerhub/library/busybox:stable
-    entrypoint: [""]
-  script:
-    - echo "no-op CI check"
+workflow:
   rules:
-    - if: '$CI_PROJECT_PATH == "durfy/apps/durfuel"'
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+
+stages:
+  - verify
+
+variables:
+  GO_IMAGE: "harbor.durp.info/dockerhub/library/golang:1.27.5-bookworm"
+  BUN_IMAGE: "harbor.durp.info/dockerhub/oven/bun:1.5.0-debian"
+  GOTOOLCHAIN: "local"
+
+go-fmt-lint:
+  stage: verify
+  image: $GO_IMAGE
+  interruptible: true
+  timeout: 15 minutes
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - go mod tidy -diff
+    - go mod verify
+    - |
+      set -eu
+      gofumpt_diff=$(go tool gofumpt -l .)
+      if [ -n "$gofumpt_diff" ]; then
+        printf 'gofumpt check failed:\n%s\n' "$gofumpt_diff" >&2
+        exit 1
+      fi
+    - |
+      set -euo pipefail
+      goimports_diff=$(
+        find . \( -path './.git' -o -path './node_modules' \) -prune -o \
+          -name '*.go' ! -name '*_templ.go' ! -name '*.gen.go' ! -path './internal/store/gen/*' -print0 |
+          xargs -0 -r go tool goimports -l -local gitlab.com/fueltracker/fueltracker
+      )
+      if [ -n "$goimports_diff" ]; then
+        printf 'goimports check failed:\n%s\n' "$goimports_diff" >&2
+        exit 1
+      fi
+    - go vet ./...
+    - go tool golangci-lint run --new-from-rev="${CI_MERGE_REQUEST_DIFF_BASE_SHA:?}" ./...
+
+go-test:
+  stage: verify
+  image: $GO_IMAGE
+  interruptible: true
+  timeout: 15 minutes
+  variables:
+    CGO_ENABLED: "1"
+  script:
+    - |
+      set -eu
+      pkgs=$(go list ./... | grep -v '^gitlab\.com/fueltracker/fueltracker/tests/integration$')
+      go test -race -shuffle=on -count=1 $pkgs
+
+go-build:
+  stage: verify
+  image: $GO_IMAGE
+  interruptible: true
+  timeout: 10 minutes
+  script:
+    - go build -buildvcs=false ./...
+    - go test -run '^$' ./tests/integration/...
+
+web-verify:
+  stage: verify
+  image: $BUN_IMAGE
+  interruptible: true
+  timeout: 10 minutes
+  script:
+    - bun install --frozen-lockfile
+    - bunx --no-install biome format .
+    - bun run lint
+    - bun run assets
+    - |
+      bun -e '
+        import { existsSync, readFileSync, statSync } from "node:fs";
+        const manifest = JSON.parse(readFileSync("internal/webassets/dist/manifest.json", "utf8"));
+        for (const key of ["app", "styles", "index", "showcase"]) {
+          const entry = manifest[key];
+          if (!entry?.file) throw new Error(`missing manifest entry: ${key}`);
+          const path = `internal/webassets/dist/${entry.file}`;
+          if (!existsSync(path) || statSync(path).size <= 0) throw new Error(`missing built asset: ${path}`);
+        }
+      '

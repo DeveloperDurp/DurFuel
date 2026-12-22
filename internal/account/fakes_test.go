@@ -165,6 +165,7 @@ type fakeTokens struct {
 }
 
 func newFakeTokens() *fakeTokens { return &fakeTokens{records: make(map[[32]byte]auth.TokenRecord)} }
+
 func (f *fakeTokens) Put(_ context.Context, record auth.TokenRecord) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

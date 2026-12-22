@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.3.11/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
   "files": {
     "includes": [
       "**",
@@ -11,7 +11,11 @@
       "!test-results",
       "!bin",
       "!coverage",
-      "!internal/web/templates"
+      "!internal/web/templates",
+      "!**/*.md",
+      "!**/*.yml",
+      "!**/*.yaml",
+      "!web/showcase/**/*.html"
     ]
   },
   "formatter": {
@@ -29,7 +33,7 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "recommended": true,
+      "preset": "recommended",
       "complexity": {
         "noBannedTypes": "error",
         "noImportantStyles": "off",
