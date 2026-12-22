@@ -1,5 +1,3 @@
-import { mkdirSync } from "node:fs"
-
 import type { Page } from "@playwright/test"
 import { test as base, expect } from "@playwright/test"
 
@@ -30,10 +28,14 @@ export const test = base.extend<{
     },
     { auto: true },
   ],
-  audit: async ({ page: _page }, use) => {
-    const evidenceDir = process.env["TASK25_EVIDENCE_DIR"] ?? ".omo/evidence/start-work/task-25-fix"
-    mkdirSync(evidenceDir, { recursive: true })
-    await use(async (page, name) => audit(page, name, evidenceDir))
+  audit: async ({ page: _page }, use, testInfo) => {
+    await use(async (page, name) => {
+      expect(name).toMatch(/^[a-z-]+$/)
+      await page.screenshot({ path: testInfo.outputPath(`${name}-audit.png`), fullPage: false })
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+      ).toBe(true)
+    })
   },
 })
 
@@ -60,12 +62,4 @@ export async function seedFuel(page: Page): Promise<string> {
     .context()
     .addCookies([{ name: "session", value: "e2e-session", domain: "127.0.0.1", path: "/" }])
   return body.vehicleID
-}
-
-async function audit(page: Page, name: string, evidenceDir: string): Promise<void> {
-  expect(name).toMatch(/^[a-z-]+$/)
-  await page.screenshot({ path: `${evidenceDir}/${name}-audit.png`, fullPage: false })
-  expect(
-    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
-  ).toBe(true)
 }

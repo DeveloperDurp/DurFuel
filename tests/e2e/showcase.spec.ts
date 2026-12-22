@@ -1,19 +1,17 @@
-import { mkdirSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "@playwright/test"
-
-const evidenceDir =
-  process.env["TASK11_EVIDENCE_DIR"] ?? ".omo/evidence/start-work/task-11-final-confirm2"
-mkdirSync(evidenceDir, { recursive: true })
 
 test("built showcase passes runtime, responsive, accessibility, and progressive enhancement checks", async ({
   browser,
   page,
-}) => {
+  baseURL,
+}, testInfo) => {
+  const origin = baseURL ?? "http://127.0.0.1:4173"
   const external: string[] = []
   const errors: string[] = []
   page.on("request", (request) => {
-    if (!request.url().startsWith("http://127.0.0.1:4173")) external.push(request.url())
+    if (!request.url().startsWith(origin)) external.push(request.url())
   })
   page.on("console", (message) => {
     if (message.type() === "error") errors.push(message.text())
@@ -49,7 +47,7 @@ test("built showcase passes runtime, responsive, accessibility, and progressive 
     await page.setViewportSize({ width, height: 900 })
     await expect(page.locator("canvas[data-chart]")).toBeVisible()
     await expect(page.locator("main")).toBeVisible()
-    await page.screenshot({ path: `${evidenceDir}/showcase-${width}.png`, fullPage: true })
+    await page.screenshot({ path: testInfo.outputPath(`showcase-${width}.png`), fullPage: true })
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     )
@@ -76,7 +74,7 @@ test("built showcase passes runtime, responsive, accessibility, and progressive 
     viewport: { width: 375, height: 900 },
   })
   const reducedPage = await reduced.newPage()
-  await reducedPage.goto("http://127.0.0.1:4173/", { waitUntil: "networkidle" })
+  await reducedPage.goto(`${origin}/`, { waitUntil: "networkidle" })
   expect(
     await reducedPage.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior),
   ).toBe("auto")
@@ -87,7 +85,7 @@ test("built showcase passes runtime, responsive, accessibility, and progressive 
     viewport: { width: 1280, height: 900 },
   })
   const forcedPage = await forced.newPage()
-  await forcedPage.goto("http://127.0.0.1:4173/", { waitUntil: "networkidle" })
+  await forcedPage.goto(`${origin}/`, { waitUntil: "networkidle" })
   expect(await forcedPage.locator("canvas[data-chart]").isVisible()).toBe(true)
   await forced.close()
 
@@ -96,7 +94,7 @@ test("built showcase passes runtime, responsive, accessibility, and progressive 
     viewport: { width: 375, height: 900 },
   })
   const noScriptPage = await noScript.newPage()
-  await noScriptPage.goto("http://127.0.0.1:4173/", { waitUntil: "networkidle" })
+  await noScriptPage.goto(`${origin}/`, { waitUntil: "networkidle" })
   expect(await noScriptPage.locator("main").count()).toBe(1)
   expect(await noScriptPage.locator("nav").count()).toBeGreaterThan(0)
   await noScript.close()

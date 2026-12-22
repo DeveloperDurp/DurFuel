@@ -1,8 +1,6 @@
 import AxeBuilder from "@axe-core/playwright"
 import { expect, test } from "@playwright/test"
 
-const evidenceDir = process.env["TASK19_EVIDENCE_DIR"] ?? ".omo/evidence/start-work/task-19-fix"
-
 test.describe("account and vehicle web surface", () => {
   test.beforeEach(async ({ request }) => {
     const reset = await request.post("/__mailpit/reset")
@@ -50,7 +48,9 @@ test.describe("account and vehicle web surface", () => {
     await expect(page).toHaveURL(/\/login$/)
   })
 
-  test("vehicle lifecycle exposes year and confirms a tracking epoch change", async ({ page }) => {
+  test("vehicle lifecycle exposes year and confirms a tracking epoch change", async ({
+    page,
+  }, testInfo) => {
     await page.goto("/login")
     await page.getByLabel("Email address").fill("driver@example.test")
     await page.getByLabel("Password").fill("new correct horse")
@@ -61,7 +61,7 @@ test.describe("account and vehicle web surface", () => {
         ["critical", "serious"].includes(violation.impact ?? ""),
       ),
     ).toEqual([])
-    await page.screenshot({ path: `${evidenceDir}/dashboard-1280.png`, fullPage: true })
+    await page.screenshot({ path: testInfo.outputPath("dashboard-1280.png"), fullPage: true })
     await page.getByRole("link", { name: "Add vehicle" }).first().click()
     await page.getByLabel("Nickname").fill("通勤用の車")
     await page.getByLabel("Year").fill("2020")
@@ -77,7 +77,7 @@ test.describe("account and vehicle web surface", () => {
           ["critical", "serious"].includes(violation.impact ?? ""),
         ),
       ).toEqual([])
-      await page.screenshot({ path: `${evidenceDir}/vehicles-${width}.png`, fullPage: true })
+      await page.screenshot({ path: testInfo.outputPath(`vehicles-${width}.png`), fullPage: true })
     }
     await page.goto("/dashboard")
     for (const width of [375, 768, 1280]) {
@@ -87,7 +87,7 @@ test.describe("account and vehicle web surface", () => {
           ["critical", "serious"].includes(violation.impact ?? ""),
         ),
       ).toEqual([])
-      await page.screenshot({ path: `${evidenceDir}/dashboard-${width}.png`, fullPage: true })
+      await page.screenshot({ path: testInfo.outputPath(`dashboard-${width}.png`), fullPage: true })
     }
     await page.goto("/vehicles")
 
@@ -105,7 +105,10 @@ test.describe("account and vehicle web surface", () => {
     await expect(page.getByText("Active", { exact: true })).toBeVisible()
   })
 
-  test("CSRF, HX, no-JS, ownership, responsive, and axe checks", async ({ page, context }) => {
+  test("CSRF, HX, no-JS, ownership, responsive, and axe checks", async ({
+    page,
+    context,
+  }, testInfo) => {
     await page.goto("/login")
     const referencedAssets = await page
       .locator('script[src], link[rel="stylesheet"]')
@@ -145,7 +148,7 @@ test.describe("account and vehicle web surface", () => {
         ),
       ).toEqual([])
       await expect(page.locator("body")).toHaveCSS("overflow-x", "visible")
-      await page.screenshot({ path: `${evidenceDir}/login-${width}.png`, fullPage: true })
+      await page.screenshot({ path: testInfo.outputPath(`login-${width}.png`), fullPage: true })
     }
 
     await page.getByLabel("Email address").fill("driver@example.test")
@@ -157,7 +160,7 @@ test.describe("account and vehicle web surface", () => {
 
   test("core login form submits without JavaScript", async ({ browser, baseURL }) => {
     const noJS = await browser.newPage({ javaScriptEnabled: false })
-    await noJS.goto(`${baseURL ?? "http://127.0.0.1:4173"}/login`)
+    await noJS.goto(`${baseURL ?? "http://127.0.0.1:4195"}/login`)
     await noJS.getByLabel("Email address").fill("driver@example.test")
     await noJS.getByLabel("Password").fill("new correct horse")
     await noJS.getByRole("button", { name: "Sign in" }).click()

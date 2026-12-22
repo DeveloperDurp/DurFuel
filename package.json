@@ -7,9 +7,9 @@
   "scripts": {
     "assets": "node web/src/build-assets.mjs",
     "build": "bun run assets",
-    "e2e": "node tests/e2e/run-task25.mjs",
+    "e2e": "bun run build && bunx --no-install playwright test",
     "lint": "bunx --no-install biome check . && bunx --no-install tsc --noEmit",
-    "test": "node tests/e2e/run-task25.mjs"
+    "test": "bun run e2e"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

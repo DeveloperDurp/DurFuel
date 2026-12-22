@@ -28,4 +28,5 @@ const server = createServer((request, response) => {
     )
     .catch(() => response.writeHead(404).end())
 })
-server.listen(4173, "127.0.0.1")
+const port = Number(process.env["SHOWCASE_PORT"] ?? "4173")
+server.listen(port, "127.0.0.1")

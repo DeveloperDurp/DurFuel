@@ -2,6 +2,7 @@
 .local/
 .omo/
 .codegraph/
+.playwright-mcp/
 evidence/
 
 # Environment and secrets

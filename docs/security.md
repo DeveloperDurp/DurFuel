@@ -42,6 +42,10 @@ passwords or token secrets.
 
 The deployment must alert on health readiness failures, repeated process restarts, database connection
 failures, SMTP delivery failures, sustained 429s, backup age/checksum failure, and restore-drill
-failure. The application currently exports no metrics or alert rules, so these alerts require proxy,
-database, log, or job monitoring. Threat modeling, dependency scanning (`task security`), TLS policy,
-and secret rotation remain deployment responsibilities.
+failure. The application exports Prometheus text metrics at `GET /metrics` (`internal/telemetry`) for
+HTTP request counts, HTTP 5xx error counts, cumulative HTTP request duration, and PostgreSQL
+connection pool counts; restrict `/metrics` access at the reverse proxy or network boundary because it
+is unauthenticated. The application does not ship alert rules or export per-status 429, SMTP delivery,
+or backup/restore metrics, so alert rules and remaining signal coverage still require metrics scraping
+alongside proxy, database, log, or job monitoring. Threat modeling, dependency scanning
+(`task security`), TLS policy, and secret rotation remain deployment responsibilities.

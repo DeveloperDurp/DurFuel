@@ -1,12 +1,11 @@
-import { mkdirSync } from "node:fs"
 import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "@playwright/test"
 
-const evidenceDir = process.env["TASK21_EVIDENCE_DIR"] ?? ".omo/evidence/start-work/task-21"
-mkdirSync(evidenceDir, { recursive: true })
 const sessionCookie = { name: "session", value: "e2e-session", domain: "127.0.0.1", path: "/" }
 
-test("vehicle statistics stays accessible and leak-free across HTMX swaps", async ({ page }) => {
+test("vehicle statistics stays accessible and leak-free across HTMX swaps", async ({
+  page,
+}, testInfo) => {
   test.setTimeout(60_000)
   const errors: string[] = []
   page.on("console", (message) => {
@@ -23,7 +22,7 @@ test("vehicle statistics stays accessible and leak-free across HTMX swaps", asyn
 
   for (const width of [375, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 })
-    await page.screenshot({ path: `${evidenceDir}/statistics-${width}.png`, fullPage: true })
+    await page.screenshot({ path: testInfo.outputPath(`statistics-${width}.png`), fullPage: true })
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true)
@@ -37,7 +36,7 @@ test("vehicle statistics stays accessible and leak-free across HTMX swaps", asyn
   }
   expect(await page.locator("canvas[data-chart]").count()).toBe(4)
   await page.emulateMedia({ media: "print" })
-  await page.screenshot({ path: `${evidenceDir}/statistics-print.png`, fullPage: true })
+  await page.screenshot({ path: testInfo.outputPath("statistics-print.png"), fullPage: true })
   await page.emulateMedia({ media: "screen", reducedMotion: "reduce" })
   await page.reload()
   await expect(page.locator('canvas[data-chart][data-chart-ready="true"]').first()).toBeVisible()

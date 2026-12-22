@@ -3,13 +3,11 @@ import { createHash } from "node:crypto"
 import AxeBuilder from "@axe-core/playwright"
 import { expect, test } from "@playwright/test"
 
-const evidenceDir = process.env["TASK24_EVIDENCE_DIR"] ?? ".omo/evidence/start-work/task-24-fix2"
-
-test("Todo 24 protected settings and developer docs use the fixture server", async ({
+test("protected settings and developer docs use the fixture server", async ({
   page,
   request,
   context,
-}) => {
+}, testInfo) => {
   const unauthenticated = await request.get("/settings/tokens", { maxRedirects: 0 })
   expect(unauthenticated.status()).toBe(303)
 
@@ -90,6 +88,6 @@ test("Todo 24 protected settings and developer docs use the fixture server", asy
         ["critical", "serious"].includes(item.impact ?? ""),
       ),
     ).toEqual([])
-    await page.screenshot({ path: `${evidenceDir}/sessions-${width}.png`, fullPage: true })
+    await page.screenshot({ path: testInfo.outputPath(`sessions-${width}.png`), fullPage: true })
   }
 })

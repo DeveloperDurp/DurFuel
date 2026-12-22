@@ -1,7 +1,6 @@
 import AxeBuilder from "@axe-core/playwright"
 import { expect, type Page, test } from "@playwright/test"
 
-const evidenceDir = process.env["TASK22_EVIDENCE_DIR"] ?? ".omo/evidence/start-work/task-22-fix"
 const vehicleID = "00000000-0000-0000-0000-000000000020"
 const validCSV = "schema_version,vehicle_id\n1,vehicle\n"
 
@@ -29,13 +28,15 @@ test.describe("CSV portability", () => {
     expect(reset.ok()).toBeTruthy()
   })
 
-  test("valid preview confirms once, exports, reparses, and passes axe", async ({ page }) => {
+  test("valid preview confirms once, exports, reparses, and passes axe", async ({
+    page,
+  }, testInfo) => {
     await signIn(page)
     await openImport(page, validCSV)
     await expect(page.getByText("Review batch", { exact: true })).toBeVisible()
     await expect(page.getByText("No entries have been committed")).toBeVisible()
     await expect(page.getByText("Schema mapping:")).toBeVisible()
-    await page.screenshot({ path: `${evidenceDir}/valid-preview.png`, fullPage: true })
+    await page.screenshot({ path: testInfo.outputPath("valid-preview.png"), fullPage: true })
     const confirm = page.getByRole("button", { name: "Confirm import" })
     await confirm.focus()
     await expect(confirm).toBeFocused()
@@ -60,7 +61,7 @@ test.describe("CSV portability", () => {
           ["critical", "serious"].includes(violation.impact ?? ""),
         ),
       ).toEqual([])
-      await page.screenshot({ path: `${evidenceDir}/valid-${width}.png`, fullPage: true })
+      await page.screenshot({ path: testInfo.outputPath(`valid-${width}.png`), fullPage: true })
     }
   })
 

@@ -1,10 +1,6 @@
-import { mkdirSync } from "node:fs"
 import { AxeBuilder } from "@axe-core/playwright"
 import type { Page } from "@playwright/test"
 import { expect, test } from "@playwright/test"
-
-const evidenceDir = process.env["TASK20_EVIDENCE_DIR"] ?? ".omo/evidence/start-work/task-20-fix"
-mkdirSync(evidenceDir, { recursive: true })
 
 const sessionCookie = { name: "session", value: "e2e-session", domain: "127.0.0.1", path: "/" }
 
@@ -39,7 +35,7 @@ async function fillEntry(page: Page, date: string, status = "full") {
 test("fuel history supports chains, duplicate safety, impact, filters, and ownership", async ({
   page,
   baseURL,
-}) => {
+}, testInfo) => {
   const errors: string[] = []
   page.on("console", (message) => {
     if (message.type() !== "error") return
@@ -122,7 +118,7 @@ test("fuel history supports chains, duplicate safety, impact, filters, and owner
   if (!browser) throw new Error("anonymous browser context unavailable")
   const anonymous = await browser.newContext()
   const anonymousResponse = await anonymous.request.get(
-    `${baseURL ?? "http://127.0.0.1:4173"}/vehicles/${vehicleID}/fuel-entries`,
+    `${baseURL ?? "http://127.0.0.1:4195"}/vehicles/${vehicleID}/fuel-entries`,
     { maxRedirects: 0 },
   )
   expect(anonymousResponse.status()).toBe(303)
@@ -136,11 +132,11 @@ test("fuel history supports chains, duplicate safety, impact, filters, and owner
   await expect(page.getByRole("heading", { name: "History recalculated" })).toBeVisible()
 
   await page.setViewportSize({ width: 375, height: 900 })
-  await page.screenshot({ path: `${evidenceDir}/fuel-history-375.png`, fullPage: true })
+  await page.screenshot({ path: testInfo.outputPath("fuel-history-375.png"), fullPage: true })
   await page.setViewportSize({ width: 768, height: 900 })
-  await page.screenshot({ path: `${evidenceDir}/fuel-history-768.png`, fullPage: true })
+  await page.screenshot({ path: testInfo.outputPath("fuel-history-768.png"), fullPage: true })
   await page.setViewportSize({ width: 1280, height: 900 })
-  await page.screenshot({ path: `${evidenceDir}/fuel-history-1280.png`, fullPage: true })
+  await page.screenshot({ path: testInfo.outputPath("fuel-history-1280.png"), fullPage: true })
   await page.keyboard.press("Tab")
   await expect(page.locator(":focus")).toBeVisible()
   const axe = await new AxeBuilder({ page }).analyze()

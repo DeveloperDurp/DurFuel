@@ -3,14 +3,14 @@ import { expect, resetFixture, seedFuel, signIn, test } from "./fixtures"
 
 const viewports = [375, 768, 1280] as const
 
-test.describe("Todo 25 cross-route regression narrative", () => {
+test.describe("cross-route regression narrative", () => {
   test.beforeEach(async ({ page }) => resetFixture(page))
 
   test("registers, verifies, records, reports, exports, and calls the API", async ({
     page,
     audit,
     request,
-  }) => {
+  }, testInfo) => {
     test.setTimeout(120_000)
     await page.goto("/signup")
     await page.getByLabel("Email address").fill("driver@example.test")
@@ -72,13 +72,13 @@ test.describe("Todo 25 cross-route regression narrative", () => {
       await page.setViewportSize({ width, height: 900 })
       await expect(page.locator("body")).toHaveCSS("overflow-x", "visible")
       await page.screenshot({
-        path: `${process.env["TASK25_EVIDENCE_DIR"]}/statistics-${width}.png`,
+        path: testInfo.outputPath(`statistics-${width}.png`),
         fullPage: true,
       })
     }
     await page.emulateMedia({ media: "print" })
     await page.screenshot({
-      path: `${process.env["TASK25_EVIDENCE_DIR"]}/statistics-print.png`,
+      path: testInfo.outputPath("statistics-print.png"),
       fullPage: true,
     })
     await page.emulateMedia({ media: "screen" })
@@ -92,7 +92,7 @@ test.describe("Todo 25 cross-route regression narrative", () => {
     expect((await csv.text()).split("\n", 1)[0]).toContain("schema_version")
 
     await page.goto("/settings/tokens")
-    await page.getByLabel("Name").fill("Todo 25 API")
+    await page.getByLabel("Name").fill("E2E API")
     await page.getByLabel("vehicles:read").check()
     await page.getByRole("button", { name: "Create token" }).click()
     const token = await page.getByLabel("Personal access token").inputValue()

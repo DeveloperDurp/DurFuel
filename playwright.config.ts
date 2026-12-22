@@ -1,34 +1,76 @@
+import { spawnSync } from "node:child_process"
+import { mkdirSync } from "node:fs"
+
 import { defineConfig } from "@playwright/test"
 
-const evidenceDir =
-  process.env["TASK22_EVIDENCE_DIR"] ??
-  process.env["TASK20_EVIDENCE_DIR"] ??
-  process.env["TASK19_EVIDENCE_DIR"] ??
-  ".omo/evidence/start-work/task-19-fix"
-const managedServer =
-  process.env["TASK22_MANAGED_SERVER"] === "1" || process.env["TASK19_MANAGED_SERVER"] === "1"
-const csvRun = process.argv.some((argument) => argument.includes("csv.spec.ts"))
-const csvServerCommand = `docker run --rm --network host -v "${process.cwd()}:/workspace" -w /workspace -v fueltracker-go-mod:/go/pkg/mod -v fueltracker-go-build:/root/.cache/go-build golang:1.26 go run ./tests/e2e/server`
+const e2ePort = process.env["E2E_PORT"] ?? "4195"
+const showcasePort = process.env["SHOWCASE_PORT"] ?? "4173"
+const outputDir = process.env["E2E_OUTPUT_DIR"] ?? "test-results"
+mkdirSync(outputDir, { recursive: true })
+
+const e2eBaseURL = process.env["E2E_BASE_URL"] ?? `http://127.0.0.1:${e2ePort}`
+const showcaseBaseURL = process.env["SHOWCASE_BASE_URL"] ?? `http://127.0.0.1:${showcasePort}`
+const hasGo = spawnSync("go", ["version"], { stdio: "ignore" }).status === 0
+const e2eServerCommand =
+  process.env["E2E_SERVER_COMMAND"] ??
+  (hasGo
+    ? `E2E_ADDR=127.0.0.1:${e2ePort} go run ./tests/e2e/server`
+    : `docker run --rm --network host -e E2E_ADDR=127.0.0.1:${e2ePort} -v "${process.cwd()}:/workspace" -w /workspace -v fueltracker-go-mod:/go/pkg/mod -v fueltracker-go-build:/root/.cache/go-build golang:1.26 go run ./tests/e2e/server`)
+const showcaseServerCommand =
+  process.env["SHOWCASE_SERVER_COMMAND"] ??
+  `SHOWCASE_PORT=${showcasePort} node tests/e2e/serve-built.mjs`
 
 // biome-ignore lint/style/noDefaultExport: Playwright discovers configuration through the default export.
 export default defineConfig({
   testDir: "./tests/e2e",
-  timeout: 30_000,
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
   fullyParallel: false,
+  workers: 1,
+  forbidOnly: true,
+  retries: process.env["CI"] ? 2 : 0,
+  outputDir,
   use: {
-    baseURL: process.env["TASK19_BASE_URL"] ?? "http://127.0.0.1:4173",
+    baseURL: e2eBaseURL,
     trace: "retain-on-failure",
+    screenshot: "only-on-failure",
+    video: "retain-on-failure",
   },
-  reporter: [["list"], ["json", { outputFile: `${evidenceDir}/playwright.json` }]],
-  ...(managedServer
-    ? {}
-    : {
-        webServer: {
-          command: csvRun ? csvServerCommand : "bun run build && node tests/e2e/serve-built.mjs",
-          url: "http://127.0.0.1:4173/",
-          reuseExistingServer: false,
-          timeout: 120_000,
-        },
-      }),
-  projects: [{ name: "chromium", use: { browserName: "chromium" } }],
+  reporter: [["list"], ["json", { outputFile: `${outputDir}/playwright.json` }]],
+  webServer: [
+    {
+      command: e2eServerCommand,
+      url: `${e2eBaseURL}/health/live`,
+      reuseExistingServer: false,
+      timeout: 300_000,
+    },
+    {
+      command: showcaseServerCommand,
+      url: `${showcaseBaseURL}/`,
+      reuseExistingServer: false,
+      timeout: 120_000,
+    },
+  ],
+  projects: [
+    {
+      name: "chromium",
+      testIgnore: "**/showcase.spec.ts",
+      use: { browserName: "chromium", baseURL: e2eBaseURL },
+    },
+    {
+      name: "chromium-reduced-motion",
+      testIgnore: "**/showcase.spec.ts",
+      use: { browserName: "chromium", baseURL: e2eBaseURL, reducedMotion: "reduce" },
+    },
+    {
+      name: "chromium-forced-colors",
+      testIgnore: "**/showcase.spec.ts",
+      use: { browserName: "chromium", baseURL: e2eBaseURL, forcedColors: "active" },
+    },
+    {
+      name: "showcase",
+      testMatch: "**/showcase.spec.ts",
+      use: { browserName: "chromium", baseURL: showcaseBaseURL },
+    },
+  ],
 })

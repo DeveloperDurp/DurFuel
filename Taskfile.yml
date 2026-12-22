@@ -58,7 +58,6 @@ tasks:
     desc: Run browser tests
     cmds:
       - "bun run e2e"
-      - "bunx --no-install playwright test --config=playwright.config.ts tests/e2e/showcase.spec.ts"
 
   build:
     desc: Build all currently available artifacts
