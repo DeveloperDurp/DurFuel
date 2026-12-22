@@ -10,9 +10,9 @@ go generate ./internal/api/gen
 go test ./internal/api/... ./tests/contract/...
 ```
 
-The generator directive pins `oapi-codegen` v2.5.0 because the generated output and its
-`kin-openapi` dependency shape are coupled. Do not run an unpinned generator when checking
-determinism.
+The generator directive uses `go tool oapi-codegen` pinned via `go.mod` (`v2.9.0`) because the
+generated output, runtime module, and `kin-openapi` dependency shape are coupled. Do not run an
+unpinned generator when checking determinism.
 
 The repository Taskfile has extension points, so `task generate` runs generation and `task api-test`
 runs the contract suite. `Idempotency-Key` is an application draft header, not an RFC claim.
