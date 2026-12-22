@@ -58,6 +58,24 @@
   border-block-start: var(--stroke-thin) solid var(--border);
   padding-block: var(--space-6);
 }
+.shell__footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+}
+.theme-switcher {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.theme-switcher__btn.is-selected {
+  background: var(--green-100);
+  border-color: var(--green-700);
+  color: var(--green-900);
+}
 
 .spec {
   scroll-margin-block-start: var(--space-8);

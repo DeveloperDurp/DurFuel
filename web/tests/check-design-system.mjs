@@ -19,7 +19,12 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { assembleShowcase } from "../showcase/assemble.mjs"
-import { contrastPairs, primitiveStates, requiredTokens } from "./design-system-data.mjs"
+import {
+  contrastPairs,
+  darkColorTokens,
+  primitiveStates,
+  requiredTokens,
+} from "./design-system-data.mjs"
 
 const root =
   process.env.DESIGN_SYSTEM_ROOT ?? join(dirname(fileURLToPath(import.meta.url)), "..", "..")
@@ -54,8 +59,17 @@ if (design) {
   ]
   for (const [needle, label] of sections)
     check(design.includes(needle), `DESIGN.md contains ${label}`)
-  for (const word of ["chart-point/table-row", "reduced motion", "44px"])
+  for (const word of [
+    "chart-point/table-row",
+    "reduced motion",
+    "44px",
+    "prefers-color-scheme: dark",
+  ])
     check(design.toLowerCase().includes(word.toLowerCase()), `DESIGN.md mentions ${word}`)
+  check(
+    !design.includes("Dark theme tokens not yet defined"),
+    "DESIGN.md removed deferred dark-theme accepted-debt entry",
+  )
 }
 
 /* ---------- 2. Showcase files ---------- */
@@ -109,6 +123,15 @@ if (existsSync(cssDir)) {
     }
   }
 }
+const srcCssDir = join(root, "web", "src")
+if (existsSync(srcCssDir)) {
+  for (const name of readdirSync(srcCssDir)) {
+    if (name.endsWith(".css")) {
+      const rel = `web/src/${name}`
+      scanFile(rel, read(rel))
+    }
+  }
+}
 if (html) {
   check(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(html), "index.html has no inline <script> blocks")
   check(!/\sstyle="/i.test(html), 'index.html has no style="" attributes')
@@ -152,7 +175,7 @@ if (html) {
   check(html.includes('dir="ltr"') || html.includes("<html lang="), "document declares language")
 }
 
-/* ---------- 7. Contrast (WCAG AA) ---------- */
+/* ---------- 7. Contrast (WCAG AA — light and dark themes) ---------- */
 const lum = (hex) => {
   const c = hex.replace("#", "")
   const f = (i) => {
@@ -165,30 +188,82 @@ const ratio = (a, b) => {
   const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m)
   return (x + 0.05) / (y + 0.05)
 }
-const tokenHex = (name) => {
-  if (!tokens) return null
-  const m = tokens.match(new RegExp(`\\${name}:\\s*(#[0-9a-fA-F]{6})\\b`))
-  return m ? m[1] : null
+const extractBlock = (css, selectorPattern) => {
+  if (!css) return null
+  const match = css.match(selectorPattern)
+  return match ? match[1] : null
 }
-for (const [fg, bg, min, label] of contrastPairs) {
-  const f = tokenHex(fg),
-    b = tokenHex(bg)
-  if (!f || !b) {
-    failures.push(`contrast: missing token for ${label}`)
-    continue
+const parseTokenValues = (block) => {
+  const map = new Map()
+  if (!block) return map
+  for (const match of block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+    map.set(match[1], match[2].trim().toLowerCase())
   }
-  check(ratio(f, b) >= min, `contrast ${label} >= ${min} (got ${ratio(f, b).toFixed(2)})`)
+  return map
 }
-if (tokens) {
-  const onAction = tokenHex("--on-action")
-  const actionBg = tokenHex("--green-800")
-  if (onAction && actionBg)
+const cleanTokens = tokens ? stripCssComments(tokens) : null
+const lightBlock = extractBlock(cleanTokens, /(?:^|\n)\s*:root\s*\{([^}]*)\}/)
+const darkAttrBlock = extractBlock(cleanTokens, /:root\[data-theme="dark"\]\s*\{([^}]*)\}/)
+const darkMediaBlock = extractBlock(
+  cleanTokens,
+  /@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{([^}]*)\}/,
+)
+check(lightBlock !== null, "tokens.css defines :root light theme block")
+check(darkAttrBlock !== null, 'tokens.css defines :root[data-theme="dark"] block')
+check(
+  darkMediaBlock !== null,
+  'tokens.css defines @media (prefers-color-scheme: dark) :root:not([data-theme="light"]) block',
+)
+check(
+  lightBlock?.includes("color-scheme: light") ?? false,
+  "light theme declares color-scheme: light",
+)
+check(
+  darkAttrBlock?.includes("color-scheme: dark") ?? false,
+  'dark [data-theme="dark"] block declares color-scheme: dark',
+)
+check(
+  darkMediaBlock?.includes("color-scheme: dark") ?? false,
+  "dark prefers-color-scheme block declares color-scheme: dark",
+)
+
+const lightMap = parseTokenValues(lightBlock)
+const darkAttrMap = parseTokenValues(darkAttrBlock)
+const darkMediaMap = parseTokenValues(darkMediaBlock)
+
+for (const token of darkColorTokens) {
+  const attrVal = darkAttrMap.get(token)
+  const mediaVal = darkMediaMap.get(token)
+  check(attrVal !== undefined, `dark [data-theme="dark"] defines ${token}`)
+  check(mediaVal !== undefined, `dark prefers-color-scheme defines ${token}`)
+  if (attrVal !== undefined && mediaVal !== undefined) {
+    check(attrVal === mediaVal, `dark blocks agree on ${token} (${attrVal} vs ${mediaVal})`)
+  }
+  if (design && attrVal?.startsWith("#")) {
     check(
-      ratio(onAction, actionBg) >= 4.5,
-      `contrast primary action label >= 4.5 (got ${ratio(onAction, actionBg).toFixed(2)})`,
+      design.toLowerCase().includes(attrVal),
+      `DESIGN.md documents dark token ${token} (${attrVal})`,
     )
-  else failures.push("contrast: --on-action/--green-800 missing")
+  }
 }
+
+const isHex = (v) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v)
+const checkThemeContrast = (themeName, tokenMap) => {
+  for (const [fg, bg, min, label] of contrastPairs) {
+    const f = tokenMap.get(fg)
+    const b = tokenMap.get(bg)
+    if (!isHex(f) || !isHex(b)) {
+      failures.push(`contrast (${themeName}): missing hex token for ${label} (${fg}/${bg})`)
+      continue
+    }
+    check(
+      ratio(f, b) >= min,
+      `contrast (${themeName}) ${label} >= ${min} (got ${ratio(f, b).toFixed(2)})`,
+    )
+  }
+}
+checkThemeContrast("light", lightMap)
+checkThemeContrast("dark", darkAttrMap)
 
 /* ---------- report ---------- */
 console.log(`design-system checker: ${ok.length} passed, ${failures.length} failed`)

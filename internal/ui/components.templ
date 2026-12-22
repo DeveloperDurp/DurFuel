@@ -113,6 +113,65 @@ templ IconSettings() {
 	</svg>
 }
 
+// IconMonitor renders a display icon for system theme preference.
+templ IconMonitor() {
+	<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+		<rect x="2" y="2.5" width="12" height="8.5" rx="1.5"></rect>
+		<path d="M5.5 13.5h5M8 11v2.5"></path>
+	</svg>
+}
+
+// IconSun renders a sun icon for light theme preference.
+templ IconSun() {
+	<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+		<circle cx="8" cy="8" r="2.75"></circle>
+		<path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.05 1.05M11.55 11.55l1.05 1.05M12.6 3.4l-1.05 1.05M4.45 11.55L3.4 12.6"></path>
+	</svg>
+}
+
+// IconMoon renders a crescent moon icon for dark theme preference.
+templ IconMoon() {
+	<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+		<path d="M13 9.75A5.25 5.25 0 0 1 6.25 3a5.25 5.25 0 1 0 6.75 6.75Z"></path>
+	</svg>
+}
+
+// ThemeSwitcher renders the CSP-safe AlpineJS theme selector (system / light / dark).
+templ ThemeSwitcher() {
+	<div class="theme-switcher" x-data="themeSwitcher" role="group" aria-label="Theme">
+		<button
+			class="btn btn--secondary btn--compact theme-switcher__btn"
+			type="button"
+			:class="systemClass"
+			:aria-pressed="isSystem"
+			@click="selectSystem"
+		>
+			@IconMonitor()
+			<span>System</span>
+		</button>
+		<button
+			class="btn btn--secondary btn--compact theme-switcher__btn"
+			type="button"
+			:class="lightClass"
+			:aria-pressed="isLight"
+			@click="selectLight"
+		>
+			@IconSun()
+			<span>Light</span>
+		</button>
+		<button
+			class="btn btn--secondary btn--compact theme-switcher__btn"
+			type="button"
+			:class="darkClass"
+			:aria-pressed="isDark"
+			@click="selectDark"
+		>
+			@IconMoon()
+			<span>Dark</span>
+		</button>
+	</div>
+}
+
 // Badge renders a non-color-only semantic badge pairing icon shape and label.
 templ Badge(variant, label string) {
 	if variant == "ok" {

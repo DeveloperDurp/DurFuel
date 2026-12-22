@@ -102,9 +102,11 @@ func TestFullPages_enforce_strict_CSP_and_shared_shell(t *testing.T) {
 
 			for _, required := range []string{
 				`<link rel="stylesheet" href="/styles.css">`,
+				`<script src="/theme.js"></script>`,
 				`<script src="/app.js" defer></script>`,
 				`<meta name="csrf-token" content="csrf-1">`,
 				`x-data="fueltrackerShell"`,
+				`x-data="themeSwitcher"`,
 			} {
 				if !strings.Contains(html, required) {
 					t.Errorf("%s missing %q", tc.name, required)

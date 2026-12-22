@@ -567,7 +567,7 @@ func StatisticsReportFragment(props StatisticsPageProps) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "\"></canvas></div><div class=\"table-wrap\"><table class=\"table\"><caption>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "\"></canvas></div><div class=\"table-wrap\" tabindex=\"0\"><table class=\"table\"><caption>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -697,7 +697,7 @@ func StatisticsReportFragment(props StatisticsPageProps) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 56, "\"></canvas></div><div class=\"table-wrap\"><table class=\"table\"><caption>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 56, "\"></canvas></div><div class=\"table-wrap\" tabindex=\"0\"><table class=\"table\"><caption>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -956,7 +956,7 @@ func seriesChartSection(id, title, summary string, points []statistics.Point) te
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 79, "<div class=\"table-wrap\"><table class=\"table\"><caption>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 79, "<div class=\"table-wrap\" tabindex=\"0\"><table class=\"table\"><caption>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1127,7 +1127,7 @@ func monthChartSection(months []statistics.MonthBucket) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 92, "<section class=\"chart-shell panel stack\" x-data=\"statisticsChart\" aria-labelledby=\"months-title\"><div class=\"stack stack--tight\"><h2 class=\"h2\" id=\"months-title\">Monthly distance, volume, and spend</h2><p class=\"small\" id=\"months-summary\">Monthly valid intervals are assigned to their ending month. Cross-period intervals are labeled in the table.</p></div><div class=\"chart-canvas-wrap\"><canvas data-chart=\"months\" role=\"img\" aria-labelledby=\"months-title\" aria-describedby=\"months-summary\"></canvas></div><div class=\"table-wrap\"><table class=\"table\"><caption>Monthly distance, volume, and spend data table.</caption> <thead><tr><th scope=\"col\">Month</th><th scope=\"col\" class=\"num\">Distance</th><th scope=\"col\" class=\"num\">Volume</th><th scope=\"col\">Spend by currency</th><th scope=\"col\">Boundary</th></tr></thead> <tbody>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 92, "<section class=\"chart-shell panel stack\" x-data=\"statisticsChart\" aria-labelledby=\"months-title\"><div class=\"stack stack--tight\"><h2 class=\"h2\" id=\"months-title\">Monthly distance, volume, and spend</h2><p class=\"small\" id=\"months-summary\">Monthly valid intervals are assigned to their ending month. Cross-period intervals are labeled in the table.</p></div><div class=\"chart-canvas-wrap\"><canvas data-chart=\"months\" role=\"img\" aria-labelledby=\"months-title\" aria-describedby=\"months-summary\"></canvas></div><div class=\"table-wrap\" tabindex=\"0\"><table class=\"table\"><caption>Monthly distance, volume, and spend data table.</caption> <thead><tr><th scope=\"col\">Month</th><th scope=\"col\" class=\"num\">Distance</th><th scope=\"col\" class=\"num\">Volume</th><th scope=\"col\">Spend by currency</th><th scope=\"col\">Boundary</th></tr></thead> <tbody>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

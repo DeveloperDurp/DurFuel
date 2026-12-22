@@ -15,7 +15,6 @@
   display: block;
   inline-size: 100%;
   max-inline-size: 100%;
-  aspect-ratio: 2 / 1;
 }
 
 .summary-grid {
@@ -30,6 +29,7 @@
 }
 
 .chart-shell {
+  min-inline-size: 0;
   margin-block-end: var(--space-6);
 }
 
@@ -90,6 +90,7 @@
   .report-controls,
   .chart-points,
   .chart-runtime,
+  .theme-switcher,
   .shell__footer {
     display: none;
   }
@@ -103,12 +104,59 @@
 @media (forced-colors: active) {
   a.btn--primary,
   a.btn--destructive {
-    color: var(--on-action);
+    background: ButtonFace;
+    color: ButtonText;
+    border-color: ButtonText;
   }
 
   a.btn--secondary,
-  a.btn--ghost {
+  a.btn--ghost,
+  .wordmark,
+  .nav-link,
+  .eyebrow,
+  .field-optional,
+  .vehicle-subnav__name,
+  .detail-list__item dt,
+  .detail-list__item dd,
+  .detail-grid dt,
+  .entry-measure__volume,
+  .mapping-note,
+  .scope-item__code,
+  .code-inline,
+  .code-block,
+  .chart-point,
+  .theme-switcher__btn {
     color: CanvasText;
+  }
+
+  .theme-switcher__btn.is-selected,
+  .filter-pill.is-selected {
+    background: ButtonFace;
+    color: ButtonText;
+    border-width: var(--tab-indicator-w);
+    border-color: Highlight;
+  }
+
+  .nav-link[aria-current="page"] {
+    background: Canvas;
+    color: CanvasText;
+    border: var(--tab-indicator-w) solid Highlight;
+  }
+
+  .vehicle-tab[aria-current="page"],
+  .tab[aria-selected="true"] {
+    background: Canvas;
+    color: CanvasText;
+    border-block-end: var(--focus-ring-w) solid Highlight;
+  }
+
+  .theme-switcher__btn.is-selected:focus-visible,
+  .filter-pill.is-selected:focus-visible,
+  .nav-link[aria-current="page"]:focus-visible,
+  .vehicle-tab[aria-current="page"]:focus-visible,
+  .tab[aria-selected="true"]:focus-visible {
+    outline: var(--focus-ring-w) solid Highlight;
+    outline-offset: var(--focus-ring-offset);
   }
 }
 

@@ -18,9 +18,19 @@ if (existsSync(manifestPath)) {
     if (!/[-_A-Za-z0-9]{8,}\.(?:html|js|css|woff2)$/.test(asset.file ?? ""))
       failures.push(`${logicalName} is not immutable-hashed: ${asset.file}`)
   }
-  if (!manifest.app || !manifest.styles || !manifest.htmx || !manifest.alpine || !manifest.chart)
+  if (
+    !manifest.app ||
+    !manifest.theme ||
+    !manifest.styles ||
+    !manifest.htmx ||
+    !manifest.alpine ||
+    !manifest.chart
+  )
     failures.push("manifest is missing a required runtime entry")
-  const bundleSize = (manifest.app?.gzipBytes ?? 0) + (manifest.styles?.gzipBytes ?? 0)
+  const bundleSize =
+    (manifest.app?.gzipBytes ?? 0) +
+    (manifest.theme?.gzipBytes ?? 0) +
+    (manifest.styles?.gzipBytes ?? 0)
   if (bundleSize > 250 * 1024)
     failures.push(`application JS+CSS gzip budget exceeded: ${bundleSize} bytes`)
 }

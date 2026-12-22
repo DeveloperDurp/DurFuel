@@ -1,0 +1,1 @@
+"use strict";(()=>{var t="fueltracker-theme",o=()=>{try{let e=window.localStorage.getItem(t);if(e==="light"||e==="dark"){document.documentElement.dataset.theme=e;return}}catch{}delete document.documentElement.dataset.theme};o();})();

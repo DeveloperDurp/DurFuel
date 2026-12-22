@@ -21,6 +21,7 @@ templ Shell(props ShellProps) {
 			<meta name="csrf-token" content={ props.CSRF }/>
 			<title>{ props.Title } · Fueltracker</title>
 			<link rel="stylesheet" href="/styles.css"/>
+			<script src="/theme.js"></script>
 			<script src="/app.js" defer></script>
 		</head>
 		<body x-data="fueltrackerShell">
@@ -71,8 +72,11 @@ templ Shell(props ShellProps) {
 			</main>
 			<footer class="shell__footer">
 				<div class="wrap shell__footer-inner">
-					<p class="small">Fueltracker · Private vehicle fuel ledger</p>
-					<p class="caption">Exact source measurements · Tabular logbook</p>
+					<div class="shell__footer-meta">
+						<p class="small">Fueltracker · Private vehicle fuel ledger</p>
+						<p class="caption">Exact source measurements · Tabular logbook</p>
+					</div>
+					@ThemeSwitcher()
 				</div>
 			</footer>
 		</body>

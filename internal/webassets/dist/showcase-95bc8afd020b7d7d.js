@@ -115,4 +115,39 @@
     row.addEventListener("focus", on)
     row.addEventListener("blur", off)
   }
+
+  /* ---------- standalone showcase theme switcher fallback (when app.js/Alpine is not loaded) ---------- */
+  if (!document.body.hasAttribute("data-fueltracker-showcase")) {
+    const storageKey = "fueltracker-theme"
+    const buttons = [...document.querySelectorAll("[data-theme-choice]")]
+    const readMode = () => {
+      try {
+        const stored = window.localStorage.getItem(storageKey)
+        if (stored === "light" || stored === "dark") return stored
+      } catch {
+        // Ignore restricted storage environments.
+      }
+      return "system"
+    }
+    const apply = (mode, persist) => {
+      if (mode === "light" || mode === "dark") document.documentElement.dataset.theme = mode
+      else delete document.documentElement.dataset.theme
+      if (persist) {
+        try {
+          if (mode === "system") window.localStorage.removeItem(storageKey)
+          else window.localStorage.setItem(storageKey, mode)
+        } catch {
+          // Ignore restricted storage environments.
+        }
+      }
+      for (const btn of buttons) {
+        const active = btn.dataset.themeChoice === mode
+        btn.setAttribute("aria-pressed", String(active))
+        btn.classList.toggle("is-selected", active)
+      }
+    }
+    apply(readMode(), false)
+    for (const btn of buttons)
+      btn.addEventListener("click", () => apply(btn.dataset.themeChoice || "system", true))
+  }
 })()

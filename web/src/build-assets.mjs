@@ -18,7 +18,11 @@ const main = async () => {
   await mkdir(dist, { recursive: true })
   await mkdir(embedded, { recursive: true })
   const result = await build({
-    entryPoints: [join(root, "web", "src", "app.ts"), join(root, "web", "src", "styles.css")],
+    entryPoints: [
+      join(root, "web", "src", "app.ts"),
+      join(root, "web", "src", "theme.ts"),
+      join(root, "web", "src", "styles.css"),
+    ],
     bundle: true,
     minify: true,
     metafile: true,
@@ -34,8 +38,10 @@ const main = async () => {
     file.slice(file.lastIndexOf("/") + 1),
   )
   const app = outputs.find((file) => file.startsWith("app-"))
+  const theme = outputs.find((file) => file.startsWith("theme-"))
   const styles = outputs.find((file) => file.startsWith("styles-"))
-  if (!app || !styles) throw new Error("esbuild did not produce app and styles entries")
+  if (!app || !theme || !styles)
+    throw new Error("esbuild did not produce app, theme, and styles entries")
 
   const showcaseBody = await readFile(join(root, "web", "showcase", "showcase.js"))
   const showcase = `showcase-${digest(showcaseBody).slice(0, 16)}.js`
@@ -44,7 +50,7 @@ const main = async () => {
   const html = sourceHtml
     .replace(
       '<link rel="stylesheet" href="./tokens.css">\n<link rel="stylesheet" href="./primitives.css">',
-      `<link rel="stylesheet" href="./${styles}">`,
+      `<link rel="stylesheet" href="./${styles}">\n<script src="./${theme}"></script>`,
     )
     .replace(
       '<script src="./showcase.js" defer></script>',
@@ -56,7 +62,7 @@ const main = async () => {
     )
     .replace(
       "<body>",
-      '<body x-data="fueltrackerShell" data-fueltracker-showcase><span x-cloak class="visually-hidden">Loading</span><section class="panel chart-runtime chart-shell" x-data="statisticsChart" data-chart-payload=\'{"chart":{"points":[{"label":"Aug 1","value":"6.2"},{"label":"Aug 2","value":"6.5"},{"label":"Aug 3","value":"6.4"}]},"rolling":[],"months":[],"odometer":[]}\' aria-labelledby="runtime-chart-title"><h2 class="h2" id="runtime-chart-title">Live economy trend</h2><canvas data-chart="economy" width="800" height="400" role="img" aria-label="Live economy trend chart"></canvas></section>',
+      '<body x-data="fueltrackerShell" data-fueltracker-showcase><span x-cloak class="visually-hidden">Loading</span><section class="panel chart-runtime chart-shell" x-data="statisticsChart" data-chart-payload=\'{"chart":{"points":[{"label":"Aug 1","value":"6.2"},{"label":"Aug 2","value":"6.5"},{"label":"Aug 3","value":"6.4"}]},"rolling":[],"months":[],"odometer":[]}\' aria-labelledby="runtime-chart-title"><h2 class="h2" id="runtime-chart-title">Live economy trend</h2><div class="chart-canvas-wrap"><canvas data-chart="economy" width="800" height="400" role="img" aria-label="Live economy trend chart"></canvas></div></section>',
     )
   const htmlBody = Buffer.from(html)
   const index = `index-${digest(htmlBody).slice(0, 16)}.html`
@@ -64,10 +70,12 @@ const main = async () => {
   await writeFile(join(dist, "index.html"), htmlBody)
   await cp(join(dist, styles), join(dist, "styles.css"))
   await cp(join(dist, app), join(dist, "app.js"))
+  await cp(join(dist, theme), join(dist, "theme.js"))
 
   const manifest = {}
   for (const [logicalName, file] of Object.entries({
     app,
+    theme,
     styles,
     htmx: app,
     alpine: app,

@@ -32,6 +32,8 @@
 }
 
 :root {
+  color-scheme: light;
+
   /* surfaces */
   --canvas: #f8f6f2;
   --panel: #ffffff;
@@ -145,4 +147,176 @@
   --toast-lift: 8px;
   --tab-indicator-w: 2px;
   --row-rule-w: 3px;
+}
+
+/* Dark theme tokens (DESIGN.md §2, §7) — explicit toggle */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* surfaces */
+  --canvas: #111714;
+  --panel: #18201c;
+  --panel-raised: #202a25;
+
+  /* ink */
+  --ink: #e8eeeb;
+  --ink-2: #b8c5be;
+  --ink-3: #92a39a;
+
+  /* borders */
+  --border: #2f3d36;
+  --border-strong: #6e7f76;
+
+  /* focus + action */
+  --focus-ring: #43c677;
+  --on-action: #0b120e;
+
+  /* fuel green ramp (primary / positive) */
+  --green-50: #13291c;
+  --green-100: #1b3b27;
+  --green-600: #3bb86c;
+  --green-700: #43c677;
+  --green-800: #4fd180;
+  --green-900: #6ee09a;
+
+  /* amber ramp (incomplete-chain warning) */
+  --amber-50: #2b2110;
+  --amber-100: #3d2e14;
+  --amber-600: #e5a229;
+  --amber-800: #f2be5c;
+
+  /* red ramp (destructive / error) */
+  --red-50: #2c1615;
+  --red-100: #3d1c1a;
+  --red-600: #eb675f;
+  --red-700: #f4847d;
+  --red-800: #f8a39d;
+
+  /* slate neutrals */
+  --slate-50: #1f2924;
+  --slate-200: #2c3832;
+  --slate-500: #9aa8a0;
+  --slate-700: #cfd9d3;
+
+  /* chart series (color + dash + marker shape; never color-only) */
+  --chart-1: #4fd180;
+  --chart-2: #cfd9d3;
+  --chart-3: #e5a229;
+  --chart-4: #f4847d;
+
+  /* depth (dark ink-tinted, restrained) */
+  --shadow-1: 0 1px 2px rgb(5 10 8 / 0.45);
+  --shadow-2: 0 2px 10px rgb(5 10 8 / 0.55);
+  --shadow-3: 0 8px 24px rgb(5 10 8 / 0.65);
+  --backdrop: rgb(5 10 8 / 0.7);
+}
+
+/* Dark theme tokens — system preference when user has not forced light mode */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    /* surfaces */
+    --canvas: #111714;
+    --panel: #18201c;
+    --panel-raised: #202a25;
+
+    /* ink */
+    --ink: #e8eeeb;
+    --ink-2: #b8c5be;
+    --ink-3: #92a39a;
+
+    /* borders */
+    --border: #2f3d36;
+    --border-strong: #6e7f76;
+
+    /* focus + action */
+    --focus-ring: #43c677;
+    --on-action: #0b120e;
+
+    /* fuel green ramp (primary / positive) */
+    --green-50: #13291c;
+    --green-100: #1b3b27;
+    --green-600: #3bb86c;
+    --green-700: #43c677;
+    --green-800: #4fd180;
+    --green-900: #6ee09a;
+
+    /* amber ramp (incomplete-chain warning) */
+    --amber-50: #2b2110;
+    --amber-100: #3d2e14;
+    --amber-600: #e5a229;
+    --amber-800: #f2be5c;
+
+    /* red ramp (destructive / error) */
+    --red-50: #2c1615;
+    --red-100: #3d1c1a;
+    --red-600: #eb675f;
+    --red-700: #f4847d;
+    --red-800: #f8a39d;
+
+    /* slate neutrals */
+    --slate-50: #1f2924;
+    --slate-200: #2c3832;
+    --slate-500: #9aa8a0;
+    --slate-700: #cfd9d3;
+
+    /* chart series (color + dash + marker shape; never color-only) */
+    --chart-1: #4fd180;
+    --chart-2: #cfd9d3;
+    --chart-3: #e5a229;
+    --chart-4: #f4847d;
+
+    /* depth (dark ink-tinted, restrained) */
+    --shadow-1: 0 1px 2px rgb(5 10 8 / 0.45);
+    --shadow-2: 0 2px 10px rgb(5 10 8 / 0.55);
+    --shadow-3: 0 8px 24px rgb(5 10 8 / 0.65);
+    --backdrop: rgb(5 10 8 / 0.7);
+  }
+}
+
+/* Always restore light tokens for printed reports */
+@media print {
+  :root,
+  :root[data-theme="dark"],
+  :root:not([data-theme="light"]) {
+    color-scheme: light;
+    --canvas: #f8f6f2;
+    --panel: #ffffff;
+    --panel-raised: #ffffff;
+    --ink: #1a2420;
+    --ink-2: #40514a;
+    --ink-3: #5f6e67;
+    --border: #d3dbd6;
+    --border-strong: #79867e;
+    --focus-ring: #167a3c;
+    --on-action: #ffffff;
+    --green-50: #f0f7f1;
+    --green-100: #dcedde;
+    --green-600: #1e9e50;
+    --green-700: #167a3c;
+    --green-800: #136332;
+    --green-900: #0e4a26;
+    --amber-50: #fcf6e9;
+    --amber-100: #f7eac8;
+    --amber-600: #c07f10;
+    --amber-800: #7a5310;
+    --red-50: #fbefee;
+    --red-100: #f6dedd;
+    --red-600: #c93a32;
+    --red-700: #a62b24;
+    --red-800: #8a231d;
+    --slate-50: #f4f6f5;
+    --slate-200: #dfe4e1;
+    --slate-500: #64716a;
+    --slate-700: #3b4640;
+    --chart-1: #136332;
+    --chart-2: #3b4640;
+    --chart-3: #c07f10;
+    --chart-4: #c93a32;
+    --shadow-1: 0 1px 2px rgb(26 36 32 / 0.06);
+    --shadow-2: 0 2px 8px rgb(26 36 32 / 0.08);
+    --shadow-3: 0 8px 24px rgb(26 36 32 / 0.12);
+    --backdrop: rgb(26 36 32 / 0.4);
+  }
 }

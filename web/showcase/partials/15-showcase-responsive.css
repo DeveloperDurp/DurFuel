@@ -45,6 +45,39 @@
 
 /* ---------- forced colors ---------- */
 @media (forced-colors: active) {
+  body,
+  .panel,
+  .shell__header,
+  .shell__footer,
+  .table,
+  .field,
+  .dialog,
+  .toast {
+    background: Canvas;
+    color: CanvasText;
+  }
+  .small,
+  .caption,
+  .lead,
+  .field-label,
+  .field-hint,
+  .field-error,
+  .badge,
+  .alert,
+  .alert__body,
+  .table caption,
+  .table thead th,
+  .tab,
+  .legend,
+  .spec-label,
+  .stat__label {
+    color: CanvasText;
+  }
+  .skip-link {
+    background: Canvas;
+    color: LinkText;
+    border: var(--stroke-thin) solid CanvasText;
+  }
   .link,
   :link {
     color: LinkText;
@@ -57,6 +90,9 @@
   .btn--ghost,
   .btn--destructive {
     forced-color-adjust: auto;
+    background: ButtonFace;
+    color: ButtonText;
+    border-color: ButtonText;
   }
   .badge,
   .alert,

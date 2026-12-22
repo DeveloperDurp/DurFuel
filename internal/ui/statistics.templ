@@ -197,7 +197,7 @@ templ StatisticsReportFragment(props StatisticsPageProps) {
 						aria-describedby={ "price-" + item.Currency + "-summary" }
 					></canvas>
 				</div>
-				<div class="table-wrap">
+				<div class="table-wrap" tabindex="0">
 					<table class="table">
 						<caption>{ item.Currency } fuel price equivalent data table.</caption>
 						<tbody>
@@ -225,7 +225,7 @@ templ StatisticsReportFragment(props StatisticsPageProps) {
 						aria-describedby={ "cost-" + item.Currency + "-summary" }
 					></canvas>
 				</div>
-				<div class="table-wrap">
+				<div class="table-wrap" tabindex="0">
 					<table class="table">
 						<caption>{ item.Currency } cost per distance equivalent data table.</caption>
 						<tbody>
@@ -271,7 +271,7 @@ templ seriesChartSection(id, title, summary string, points []statistics.Point) {
 				}
 			</ul>
 		}
-		<div class="table-wrap">
+		<div class="table-wrap" tabindex="0">
 			<table class="table">
 				<caption>{ title } data table. The table is the exact source for the chart.</caption>
 				<thead>
@@ -331,7 +331,7 @@ templ monthChartSection(months []statistics.MonthBucket) {
 				aria-describedby="months-summary"
 			></canvas>
 		</div>
-		<div class="table-wrap">
+		<div class="table-wrap" tabindex="0">
 			<table class="table">
 				<caption>Monthly distance, volume, and spend data table.</caption>
 				<thead>

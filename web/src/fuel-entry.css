@@ -155,12 +155,14 @@
   font-size: var(--text-sm);
 }
 
-.shell__footer-inner {
+.shell__footer-meta {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-2);
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+html:not([data-fueltracker-ready="true"]) .theme-switcher {
+  display: none;
 }
 
 /* ---------- flash banners ---------- */
@@ -586,7 +588,9 @@
 .chart-canvas-wrap {
   position: relative;
   inline-size: 100%;
+  max-inline-size: 100%;
   block-size: var(--chart-block);
+  overflow: hidden;
 }
 
 .gap-chip {

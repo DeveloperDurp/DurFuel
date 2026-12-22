@@ -15,6 +15,23 @@ type ShellComponent = {
   readonly ready: boolean
 }
 
+type ThemeMode = "system" | "light" | "dark"
+
+type ThemeSwitcherComponent = {
+  mode: ThemeMode
+  readonly isSystem: string
+  readonly isLight: string
+  readonly isDark: string
+  readonly systemClass: string
+  readonly lightClass: string
+  readonly darkClass: string
+  init: () => void
+  destroy: () => void
+  selectSystem: () => void
+  selectLight: () => void
+  selectDark: () => void
+}
+
 type MobileNavComponent = {
   open: boolean
   readonly expandedText: string
@@ -169,6 +186,8 @@ const series = (
   data,
   borderColor: color,
   backgroundColor: color,
+  pointBorderColor: color,
+  pointBackgroundColor: color,
   borderDash: dash,
   borderWidth: 2,
   pointStyle,
@@ -178,6 +197,129 @@ const series = (
   tension: 0.15,
 })
 
+const THEME_STORAGE_KEY = "fueltracker-theme"
+const THEME_CHANGE_EVENT = "fueltracker:theme-change"
+
+const readThemeMode = (): ThemeMode => {
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY)
+    if (stored === "light" || stored === "dark") return stored
+  } catch {
+    // Ignore storage access errors in privacy-restricted environments.
+  }
+  return "system"
+}
+
+const applyThemeMode = (mode: ThemeMode, persist: boolean): void => {
+  if (mode === "light" || mode === "dark") {
+    document.documentElement.dataset["theme"] = mode
+  } else {
+    delete document.documentElement.dataset["theme"]
+  }
+  if (persist) {
+    try {
+      if (mode === "system") window.localStorage.removeItem(THEME_STORAGE_KEY)
+      else window.localStorage.setItem(THEME_STORAGE_KEY, mode)
+    } catch {
+      // Ignore storage access errors in privacy-restricted environments.
+    }
+  }
+  document.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT, { detail: { mode } }))
+}
+
+type ChartThemePalette = {
+  readonly green: string
+  readonly slate: string
+  readonly amber: string
+  readonly red: string
+  readonly border: string
+  readonly borderStrong: string
+  readonly ink: string
+  readonly ink2: string
+  readonly inkMuted: string
+  readonly panelRaised: string
+  readonly monoFont: string
+}
+
+const readChartPalette = (): ChartThemePalette => {
+  const styles = getComputedStyle(document.documentElement)
+  const monoFont = styles.getPropertyValue("--font-mono").trim() || "monospace"
+  if (window.matchMedia("(forced-colors: active)").matches) {
+    const bodyStyles = getComputedStyle(document.body)
+    const canvasText = bodyStyles.color || "CanvasText"
+    const canvasBg = bodyStyles.backgroundColor || "Canvas"
+    return {
+      green: canvasText,
+      slate: canvasText,
+      amber: canvasText,
+      red: canvasText,
+      border: canvasText,
+      borderStrong: canvasText,
+      ink: canvasText,
+      ink2: canvasText,
+      inkMuted: canvasText,
+      panelRaised: canvasBg,
+      monoFont,
+    }
+  }
+  return {
+    green: styles.getPropertyValue("--chart-1").trim() || "#136332",
+    slate: styles.getPropertyValue("--chart-2").trim() || "#3b4640",
+    amber: styles.getPropertyValue("--chart-3").trim() || "#c07f10",
+    red: styles.getPropertyValue("--chart-4").trim() || "#c93a32",
+    border: styles.getPropertyValue("--border").trim() || "#d3dbd6",
+    borderStrong: styles.getPropertyValue("--border-strong").trim() || "#79867e",
+    ink: styles.getPropertyValue("--ink").trim() || "#1a2420",
+    ink2: styles.getPropertyValue("--ink-2").trim() || "#40514a",
+    inkMuted: styles.getPropertyValue("--ink-3").trim() || "#5f6e67",
+    panelRaised: styles.getPropertyValue("--panel-raised").trim() || "#ffffff",
+    monoFont,
+  }
+}
+
+const setDatasetColor = (dataset: ChartDataset<"line"> | undefined, color: string): void => {
+  if (!dataset) return
+  dataset.borderColor = color
+  dataset.backgroundColor = color
+  dataset.pointBorderColor = color
+  dataset.pointBackgroundColor = color
+}
+
+const syncChartTheme = (chart: Chart<"line">, kind: string): void => {
+  const palette = readChartPalette()
+  const datasets = chart.data.datasets
+  if (kind === "months") {
+    setDatasetColor(datasets[0], palette.slate)
+    setDatasetColor(datasets[1], palette.amber)
+  } else if (kind === "price" || kind === "cost") {
+    setDatasetColor(datasets[0], kind === "price" ? palette.red : palette.amber)
+  } else {
+    setDatasetColor(datasets[0], palette.green)
+  }
+  const legendLabels = chart.options.plugins?.legend?.labels
+  if (legendLabels) legendLabels.color = palette.inkMuted
+  const tooltip = chart.options.plugins?.tooltip
+  if (tooltip) {
+    tooltip.backgroundColor = palette.panelRaised
+    tooltip.titleColor = palette.ink
+    tooltip.bodyColor = palette.ink2
+    tooltip.borderColor = palette.borderStrong
+    tooltip.borderWidth = 1
+  }
+  const scales = chart.options.scales
+  const xScale = scales?.["x"]
+  if (xScale) {
+    if (xScale.grid) xScale.grid.color = palette.border
+    if (xScale.ticks) xScale.ticks.color = palette.inkMuted
+  }
+  const yScale = scales?.["y"]
+  if (yScale) {
+    if (yScale.grid) yScale.grid.color = palette.border
+    if (yScale.ticks) yScale.ticks.color = palette.inkMuted
+  }
+  chart.update("resize")
+}
+
 const chartConfig = (
   canvas: HTMLCanvasElement,
   payload: ReportPayload,
@@ -185,11 +327,8 @@ const chartConfig = (
   const kind = canvas.dataset["chart"] ?? "interval"
   const root = canvas.closest<HTMLElement>("[data-chart-payload]")
   const raw = root?.dataset["chartPayload"]
-  const colors = getComputedStyle(document.documentElement)
-  const green = colors.getPropertyValue("--chart-1").trim() || "#136332"
-  const slate = colors.getPropertyValue("--chart-2").trim() || "#3b4640"
-  const amber = colors.getPropertyValue("--chart-3").trim() || "#c07f10"
-  const red = colors.getPropertyValue("--chart-4").trim() || "#c93a32"
+  const palette = readChartPalette()
+  const { green, slate, amber, red } = palette
   const points =
     kind === "rolling"
       ? payload.rolling
@@ -267,10 +406,8 @@ const options = (
   singlePoint: boolean,
   singleValue?: number,
 ): ChartConfiguration<"line">["options"] => {
-  const styles = getComputedStyle(document.documentElement)
-  const border = styles.getPropertyValue("--border").trim() || "#d3dbd6"
-  const inkMuted = styles.getPropertyValue("--ink-3").trim() || "#5f6e67"
-  const monoFont = styles.getPropertyValue("--font-mono").trim() || "monospace"
+  const palette = readChartPalette()
+  const { border, borderStrong, ink, ink2, inkMuted, panelRaised, monoFont } = palette
   const beginAtZero = kind === "price" || kind === "cost" || kind === "months"
   const suggestedMax =
     singlePoint && singleValue !== undefined
@@ -293,6 +430,11 @@ const options = (
       },
       tooltip: {
         enabled: true,
+        backgroundColor: panelRaised,
+        titleColor: ink,
+        bodyColor: ink2,
+        borderColor: borderStrong,
+        borderWidth: 1,
         callbacks: {
           label: (context) => {
             const label = context.dataset.label ? `${context.dataset.label}: ` : ""
@@ -385,6 +527,68 @@ export const destroyStatisticsCharts = (target: HTMLElement): void => {
 export const registerAlpineComponents = (): void => {
   Alpine.data("fueltrackerShell", (): ShellComponent => ({ ready: true }))
   Alpine.data("statisticsCharts", (): ShellComponent => ({ ready: true }))
+
+  Alpine.data("themeSwitcher", (): ThemeSwitcherComponent => {
+    let mediaQuery: MediaQueryList | undefined
+    let onMediaChange: (() => void) | undefined
+    let onStorage: ((event: StorageEvent) => void) | undefined
+    return {
+      mode: readThemeMode(),
+      get isSystem() {
+        return this.mode === "system" ? "true" : "false"
+      },
+      get isLight() {
+        return this.mode === "light" ? "true" : "false"
+      },
+      get isDark() {
+        return this.mode === "dark" ? "true" : "false"
+      },
+      get systemClass() {
+        return this.mode === "system" ? "is-selected" : ""
+      },
+      get lightClass() {
+        return this.mode === "light" ? "is-selected" : ""
+      },
+      get darkClass() {
+        return this.mode === "dark" ? "is-selected" : ""
+      },
+      init() {
+        this.mode = readThemeMode()
+        applyThemeMode(this.mode, false)
+        mediaQuery = window.matchMedia("(prefers-color-scheme: dark)")
+        onMediaChange = () => {
+          if (this.mode === "system") {
+            document.dispatchEvent(
+              new CustomEvent(THEME_CHANGE_EVENT, { detail: { mode: "system" } }),
+            )
+          }
+        }
+        mediaQuery.addEventListener("change", onMediaChange)
+        onStorage = (event: StorageEvent) => {
+          if (event.key !== null && event.key !== THEME_STORAGE_KEY) return
+          this.mode = readThemeMode()
+          applyThemeMode(this.mode, false)
+        }
+        window.addEventListener("storage", onStorage)
+      },
+      destroy() {
+        if (mediaQuery && onMediaChange) mediaQuery.removeEventListener("change", onMediaChange)
+        if (onStorage) window.removeEventListener("storage", onStorage)
+      },
+      selectSystem() {
+        this.mode = "system"
+        applyThemeMode("system", true)
+      },
+      selectLight() {
+        this.mode = "light"
+        applyThemeMode("light", true)
+      },
+      selectDark() {
+        this.mode = "dark"
+        applyThemeMode("dark", true)
+      },
+    }
+  })
 
   Alpine.data(
     "mobileNav",
@@ -671,18 +875,36 @@ export const registerAlpineComponents = (): void => {
         const raw = root?.dataset["chartPayload"]
         if (!canvas || !raw) return
         const payload = parsePayload(raw)
+        const kind = canvas.dataset["chart"] ?? "interval"
         chart = new Chart(canvas, chartConfig(canvas, payload))
         canvas.dataset["chartReady"] = "true"
         canvas.dataset["chartInstance"] = String(chart.id)
         removeLinks = installTableLinks(currentShell)
         const resize = new ResizeObserver(() => chart?.resize())
         resize.observe(currentShell)
-        const print = () => chart?.resize()
+        const refreshTheme = () => {
+          if (chart) syncChartTheme(chart, kind)
+        }
+        const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)")
+        const forcedColorsQuery = window.matchMedia("(forced-colors: active)")
+        const printQuery = window.matchMedia("print")
+        mediaQuery.addEventListener("change", refreshTheme)
+        forcedColorsQuery.addEventListener("change", refreshTheme)
+        document.addEventListener(THEME_CHANGE_EVENT, refreshTheme)
+        const print = () => {
+          chart?.resize()
+          refreshTheme()
+        }
+        printQuery.addEventListener("change", print)
         window.addEventListener("beforeprint", print)
         window.addEventListener("afterprint", print)
         const cleanup = () => {
           removeLinks?.()
           resize.disconnect()
+          mediaQuery.removeEventListener("change", refreshTheme)
+          forcedColorsQuery.removeEventListener("change", refreshTheme)
+          printQuery.removeEventListener("change", print)
+          document.removeEventListener(THEME_CHANGE_EVENT, refreshTheme)
           window.removeEventListener("beforeprint", print)
           window.removeEventListener("afterprint", print)
           chart?.destroy()

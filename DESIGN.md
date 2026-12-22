@@ -29,13 +29,14 @@ One line per lane; a lane with no line did not run.
 
 ## 1. Atmosphere & Identity
 
-A calm workshop ledger. Light-first, warm paper canvas with crisp white panels that
-read as stacked record sheets: thin slate rules, restrained shadows, deep-ink type.
-Numbers are the protagonists — every measurement sets in tabular IBM Plex Mono so
-columns of odometers and litres align like a well-kept logbook. The signature is the
-**coordinated chart-point/table-row focus**: touching a point on a chart lights the
-matching row in its paired table (and back), making the data table and the chart one
-instrument. Color is scarce and always means something: fuel green for go/positive,
+A calm workshop ledger. Warm paper canvas with crisp white panels in light mode, and
+deep slate-charcoal sheets in dark mode (`prefers-color-scheme: dark` with a manual
+System / Light / Dark switcher): thin slate rules, restrained shadows, high-contrast
+ink type. Numbers are the protagonists — every measurement sets in tabular IBM Plex
+Mono so columns of odometers and litres align like a well-kept logbook. The signature
+is the **coordinated chart-point/table-row focus**: touching a point on a chart lights
+the matching row in its paired table (and back), making the data table and the chart
+one instrument. Color is scarce and always means something: fuel green for go/positive,
 amber for an incomplete fill chain, red only for destructive or error states. No
 decorative gradients, no glass, no glow.
 
@@ -57,7 +58,7 @@ decorative gradients, no glass, no glow.
 The palette below is the complete color token set for the showcase. CSS consumes these
 custom properties only; adding a semantic role requires adding its token here first.
 
-### Palette (light theme — the only theme for this task)
+### Palette (light theme — default)
 
 | Role | Token | Value | Usage |
 | --- | --- | --- | --- |
@@ -119,6 +120,75 @@ Chart series (must stay distinguishable without color — dash + marker shape):
 | Distance | `--chart-2` | `#3B4640` | dashed `6 4` | square |
 | Spend | `--chart-3` | `#C07F10` | dotted `2 4` | triangle |
 | Price | `--chart-4` | `#C93A32` | dash-dot `8 3 2 3` | diamond |
+
+### Palette (dark theme — `data-theme="dark"` and `prefers-color-scheme: dark`)
+
+Dark mode preserves the same semantic token contract by inverting surface luminance and
+using dark `--on-action` ink (`#0B120E`) on brighter interactive fills so every text and
+action pair meets WCAG 2.2 AA (>= 4.5:1 text, >= 3:1 non-text UI) without duplicating
+component styles. `color-scheme: dark` is applied so native controls and scrollbars
+follow the active theme; `@media print` restores light tokens for ink-friendly reports.
+
+| Role | Token | Value | Usage |
+| --- | --- | --- | --- |
+| Canvas | `--canvas` | `#111714` | Deep warm-charcoal app background |
+| Panel | `--panel` | `#18201C` | Layered dark record sheets |
+| Panel raised | `--panel-raised` | `#202A25` | Dialogs, toasts, chart tooltips |
+| Ink primary | `--ink` | `#E8EEEB` | Headings, body, values |
+| Ink secondary | `--ink-2` | `#B8C5BE` | Labels, secondary text |
+| Ink muted | `--ink-3` | `#92A39A` | Captions, hints, chart ticks |
+| Border | `--border` | `#2F3D36` | Thin slate panel borders, dividers |
+| Border strong | `--border-strong` | `#6E7F76` | Control outlines (>=3:1 vs panel) |
+| Focus ring | `--focus-ring` | `#43C677` | Visible focus indicator |
+| On-action label | `--on-action` | `#0B120E` | Deep-ink label on filled action buttons |
+
+Fuel-green ramp (dark):
+
+| Token | Value | Usage |
+| --- | --- | --- |
+| `--green-50` | `#13291C` | Positive tint backgrounds |
+| `--green-100` | `#1B3B27` | Selected/hover tints, badge bg |
+| `--green-600` | `#3BB86C` | Chart/border positive accent (>=3:1) |
+| `--green-700` | `#43C677` | Focus ring, alert/toast ok icon |
+| `--green-800` | `#4FD180` | Primary action bg, links |
+| `--green-900` | `#6EE09A` | Primary action hover/active, ok badge text |
+
+Amber ramp (dark):
+
+| Token | Value | Usage |
+| --- | --- | --- |
+| `--amber-50` | `#2B2110` | Warning tint background |
+| `--amber-100` | `#3D2E14` | Warning badge bg |
+| `--amber-600` | `#E5A229` | Warning chart/icon/border accent (>=3:1) |
+| `--amber-800` | `#F2BE5C` | Warning text (>=4.5:1) |
+
+Red ramp (dark):
+
+| Token | Value | Usage |
+| --- | --- | --- |
+| `--red-50` | `#2C1615` | Error tint background |
+| `--red-100` | `#3D1C1A` | Invalid field/badge tint |
+| `--red-600` | `#EB675F` | Error chart/border accent |
+| `--red-700` | `#F4847D` | Error text, destructive action bg (>=4.5:1) |
+| `--red-800` | `#F8A39D` | Destructive hover/active |
+
+Slate neutrals (dark):
+
+| Token | Value | Usage |
+| --- | --- | --- |
+| `--slate-50` | `#1F2924` | Table header/zebra, skeleton/empty bg |
+| `--slate-200` | `#2C3832` | Skeleton shimmer base, neutral badge bg |
+| `--slate-500` | `#9AA8A0` | Disabled text on tint (paired check) |
+| `--slate-700` | `#CFD9D3` | Secondary chart series, neutral badge text |
+
+Chart series (dark — same dash + marker shape contract):
+
+| Series | Token | Value | Line | Marker |
+| --- | --- | --- | --- | --- |
+| Economy | `--chart-1` | `#4FD180` | solid | circle |
+| Distance | `--chart-2` | `#CFD9D3` | dashed `6 4` | square |
+| Spend | `--chart-3` | `#E5A229` | dotted `2 4` | triangle |
+| Price | `--chart-4` | `#F4847D` | dash-dot `8 3 2 3` | diamond |
 
 ### Rules
 
@@ -345,6 +415,21 @@ pseudo-state rules (`:hover`, `:focus-visible`, `:active`, `[disabled]`,
 - Motion: translateY + opacity entry `--dur-standard`; exit fades; auto-dismiss
   pauses on hover/focus; entire region is static under reduced motion.
 
+### Theme Switcher
+
+- Structure: `<div class="theme-switcher" role="group" aria-label="Theme">` in the
+  shared application footer with three buttons (`System`, `Light`, `Dark`), each
+  pairing a small SVG icon and visible label (`aria-pressed`, >= `--target-min`
+  44px hit target).
+- Behavior: persists preference client-side in `localStorage` (`fueltracker-theme`),
+  applies `data-theme="light|dark"` on `<html>` (or removes it for `system` so
+  `prefers-color-scheme: dark` drives the palette), and dispatches
+  `fueltracker:theme-change` so active Chart.js canvases repaint immediately.
+- Strict CSP & FOWT prevention: loaded via a tiny external `<script src="/theme.js">`
+  in `<head>` (no inline scripts); when JavaScript is disabled, CSS
+  `prefers-color-scheme: dark` still applies automatically and the interactive
+  switcher stays hidden.
+
 ### Empty / Error / Loading states
 
 - Empty: `.state-empty` — slate-50 panel, icon, one-line title, one-line guidance,
@@ -386,11 +471,12 @@ pseudo-state rules (`:hover`, `:focus-visible`, `:active`, `[disabled]`,
 Strategy: **mixed** — thin slate borders carry structure; restrained ink-tinted
 shadows carry elevation.
 
-| Level | Token | Value | Usage |
-| --- | --- | --- | --- |
-| Rest | `--shadow-1` | `0 1px 2px rgb(26 36 32 / 0.06)` | Panels at rest |
-| Raised | `--shadow-2` | `0 2px 8px rgb(26 36 32 / 0.08)` | Raised panels, popovers |
-| Overlay | `--shadow-3` | `0 8px 24px rgb(26 36 32 / 0.12)` | Dialogs, toasts |
+| Level | Token | Light Value | Dark Value | Usage |
+| --- | --- | --- | --- | --- |
+| Rest | `--shadow-1` | `0 1px 2px rgb(26 36 32 / 0.06)` | `0 1px 2px rgb(5 10 8 / 0.45)` | Panels at rest |
+| Raised | `--shadow-2` | `0 2px 8px rgb(26 36 32 / 0.08)` | `0 2px 10px rgb(5 10 8 / 0.55)` | Raised panels, popovers |
+| Overlay | `--shadow-3` | `0 8px 24px rgb(26 36 32 / 0.12)` | `0 8px 24px rgb(5 10 8 / 0.65)` | Dialogs, toasts |
+| Backdrop | `--backdrop` | `rgb(26 36 32 / 0.4)` | `rgb(5 10 8 / 0.7)` | Native dialog backdrop |
 
 Borders: `1px solid var(--border)` on panels; `1px solid var(--border-strong)` on
 form controls. No glass, no blur, no decorative gradients anywhere.
@@ -421,7 +507,6 @@ form controls. No glass, no blur, no decorative gradients anywhere.
 | --- | --- | --- | --- |
 | Icons are a small hand-authored inline SVG set (check, warning, error, info, close, chevron, fuel) | `web/showcase/index.html` | Task 6 forbids touching shared manifests, so an icon package (Phosphor/Lucide) cannot be pinned yet; set is documented here as the system icon vocabulary | Task 11 replaces with a pinned icon package |
 | Fonts are latin-subset woff2 only | `web/showcase/fonts/` | Showcase content is English + CJK probes that intentionally render in system CJK fonts; full subsets ship with Task 11's asset pipeline | Task 11 |
-| Dark theme tokens not yet defined | `DESIGN.md` Section 2 | Plan fixes light-first for this task; dark values are designed when the app shell lands | Task 11/19 |
 | `/dev/components` route is represented by this standalone static showcase (`web/showcase/index.html`) until the Go server exists | `web/showcase/` | Task 2 owns server paths; Task 6 must not touch them; the dev-only route is wired in Task 11/19 against these exact files | Task 11 |
 | `@media` breakpoints use raw px | `primitives.css` | CSS custom properties are invalid in media conditions; breakpoints are mechanics, documented in Section 4 | none — permanent platform constraint |
 
