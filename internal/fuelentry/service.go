@@ -3,6 +3,7 @@ package fuelentry
 
 import (
 	"context"
+	"errors"
 	"math"
 	"math/big"
 	"strings"
@@ -164,18 +165,38 @@ func (s *Service) DeleteByID(ctx context.Context, ownerID, entryID uuid.UUID, ve
 func (s *Service) ListByTag(
 	ctx context.Context, ownerID, vehicleID uuid.UUID, tag string, cursor *store.Cursor, limit int32,
 ) (Page, error) {
+	return s.ListFiltered(ctx, ownerID, vehicleID, store.EntryFilter{Tag: tag}, cursor, limit)
+}
+
+// ListFiltered returns a page of owner-scoped entries matching every filter.
+func (s *Service) ListFiltered(ctx context.Context, ownerID, vehicleID uuid.UUID,
+	filter store.EntryFilter, cursor *store.Cursor, limit int32,
+) (Page, error) {
 	if limit <= 0 || limit == math.MaxInt32 {
 		return Page{}, ErrInvalidInput
 	}
-	tag = strings.TrimSpace(tag)
-	if tag != "" {
-		normalized, err := NormalizeTag(tag)
+	filter.Tag = strings.TrimSpace(filter.Tag)
+	if filter.Tag != "" {
+		normalized, err := NormalizeTag(filter.Tag)
 		if err != nil {
 			return Page{}, err
 		}
-		tag = normalized
+		filter.Tag = normalized
 	}
-	entries, err := s.repository.ListEntriesByTag(ctx, ownerID, vehicleID, tag, cursor, limit+1)
+	var entries []store.Entry
+	var err error
+	if filter.Status == "" && filter.Mode == "" {
+		entries, err = s.repository.ListEntriesByTag(ctx, ownerID, vehicleID, filter.Tag, cursor, limit+1)
+	} else {
+		repo, ok := s.repository.(interface {
+			ListFilteredEntries(context.Context, uuid.UUID, uuid.UUID,
+				store.EntryFilter, *store.Cursor, int32) ([]store.Entry, error)
+		})
+		if !ok {
+			return Page{}, errors.New("repository does not support history filters")
+		}
+		entries, err = repo.ListFilteredEntries(ctx, ownerID, vehicleID, filter, cursor, limit+1)
+	}
 	if err != nil {
 		return Page{}, err
 	}

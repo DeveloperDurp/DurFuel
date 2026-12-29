@@ -42,14 +42,10 @@ services:
     environment:
       HOST: 0.0.0.0
       PORT: 8080
-      ENVIRONMENT: ${ENVIRONMENT:-development}
       DATABASE_URL: postgres://fueltracker:${POSTGRES_PASSWORD}@postgres:5432/fueltracker?sslmode=disable
       APP_BASE_URL: ${APP_BASE_URL:-http://127.0.0.1:8080}
-      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET is required}
-      CSRF_SECRET: ${CSRF_SECRET:?CSRF_SECRET is required}
       SMTP_URL: smtp://mailpit:1025
-      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-fueltracker}
-      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      SMTP_FROM: ${SMTP_FROM:-noreply@localhost}
     ports:
       - "${FUELTRACKER_PORT:-8080}:8080"
     depends_on:

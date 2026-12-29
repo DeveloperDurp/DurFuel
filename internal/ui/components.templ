@@ -269,16 +269,6 @@ templ FlashBanner(message, variant string) {
 	</div>
 }
 
-// FlashOOB renders an HTMX out-of-band flash message update.
-templ FlashOOB(message string) {
-	<div id="flash" class="alert alert--success alert--flash" role="status" hx-swap-oob="true">
-		@IconCheckCircle()
-		<div class="alert__content">
-			<p class="alert__body">{ message }</p>
-		</div>
-	</div>
-}
-
 // PageHeader renders the standard ledger page heading with optional action slot.
 templ PageHeader(eyebrow, title, lead string) {
 	<header class="page-heading">

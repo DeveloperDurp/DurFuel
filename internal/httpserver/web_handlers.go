@@ -1,12 +1,11 @@
 package httpserver
 
 import (
-	"context"
+	"cmp"
 	"crypto/rand"
-	"crypto/subtle"
-	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -27,9 +26,9 @@ const (
 	sessionCookie = "session"
 )
 
-func (h *WebHandler) routes() http.Handler {
+func (h *webHandler) routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", h.home)
+	mux.HandleFunc("GET /{$}", h.home)
 	mux.HandleFunc("GET /signup", h.signup)
 	mux.HandleFunc("POST /signup", h.signup)
 	mux.HandleFunc("GET /verify", h.verify)
@@ -58,22 +57,25 @@ func (h *WebHandler) routes() http.Handler {
 	mux.HandleFunc("POST /settings/tokens", h.tokenCreate)
 	mux.HandleFunc("POST /settings/tokens/{id}/revoke", h.tokenRevoke)
 	mux.HandleFunc("GET /docs/api", h.apiDocs)
-	mux.HandleFunc("GET /docs/api/openapi.yaml", h.apiOpenAPI)
 	mux.HandleFunc("GET /api-docs", h.apiDocs)
-	mux.HandleFunc("GET /api/openapi.yaml", h.apiOpenAPI)
 	mux.HandleFunc("POST /logout", h.logout)
 	if h.deps.CSV != nil || h.deps.FuelEntries != nil || h.deps.Statistics != nil {
 		mux.HandleFunc("GET /vehicles/", h.vehicleSubtree)
 		mux.HandleFunc("POST /vehicles/", h.vehicleSubtree)
+	}
+	if h.deps.CSV != nil {
 		mux.HandleFunc("GET /imports/", h.csv)
 		mux.HandleFunc("POST /imports/", h.csv)
-		mux.HandleFunc("GET /imports/{id}/errors.csv", h.csv)
 		mux.HandleFunc("GET /csv/", h.csv)
 	}
-	return h.withCSRF(mux)
+	public := http.NewServeMux()
+	public.HandleFunc("GET /docs/api/openapi.yaml", h.apiOpenAPI)
+	public.HandleFunc("GET /api/openapi.yaml", h.apiOpenAPI)
+	public.Handle("/", h.withCSRF(mux))
+	return public
 }
 
-func (h *WebHandler) csv(writer http.ResponseWriter, request *http.Request) {
+func (h *webHandler) csv(writer http.ResponseWriter, request *http.Request) {
 	principal, ok := h.principal(request)
 	if !ok {
 		http.Redirect(writer, request, "/login", http.StatusSeeOther)
@@ -83,7 +85,7 @@ func (h *WebHandler) csv(writer http.ResponseWriter, request *http.Request) {
 	h.deps.CSV.ServeHTTP(writer, request)
 }
 
-func (h *WebHandler) vehicleSubtree(writer http.ResponseWriter, request *http.Request) {
+func (h *webHandler) vehicleSubtree(writer http.ResponseWriter, request *http.Request) {
 	principal, ok := h.principal(request)
 	if !ok {
 		http.Redirect(writer, request, "/login", http.StatusSeeOther)
@@ -105,18 +107,18 @@ func (h *WebHandler) vehicleSubtree(writer http.ResponseWriter, request *http.Re
 	http.NotFound(writer, request)
 }
 
-func (h *WebHandler) home(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) home(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.principal(r); ok {
 		http.Redirect(w, r, "/dashboard", http.StatusSeeOther)
 		return
 	}
-	h.renderView(w, r, http.StatusOK, ui.LandingPage(h.requestCSRF(r)))
+	h.renderView(w, r, http.StatusOK, ui.LandingPage(csrfFromRequest(r)))
 }
 
-func (h *WebHandler) signup(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) signup(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		h.renderView(w, r, http.StatusOK, ui.SignupPage(ui.AuthPageProps{
-			CSRF: h.requestCSRF(r), Message: h.takeFlash(r),
+			CSRF: csrfFromRequest(r), Message: h.takeFlash(w, r),
 		}))
 		return
 	}
@@ -127,7 +129,7 @@ func (h *WebHandler) signup(w http.ResponseWriter, r *http.Request) {
 	input := account.RegisterInput{Email: strings.TrimSpace(r.FormValue("email")), Password: r.FormValue("password")}
 	if input.Email == "" || len(input.Password) < 10 {
 		h.renderView(w, r, http.StatusUnprocessableEntity, ui.SignupPage(ui.AuthPageProps{
-			CSRF: h.requestCSRF(r), Email: input.Email,
+			CSRF: csrfFromRequest(r), Email: input.Email,
 			Error: "Enter an email and a password of at least 10 characters.",
 		}))
 		return
@@ -135,7 +137,7 @@ func (h *WebHandler) signup(w http.ResponseWriter, r *http.Request) {
 	_, err := h.deps.Account.Register(r.Context(), input)
 	if err != nil {
 		h.renderView(w, r, http.StatusUnprocessableEntity, ui.SignupPage(ui.AuthPageProps{
-			CSRF: h.requestCSRF(r), Email: input.Email,
+			CSRF: csrfFromRequest(r), Email: input.Email,
 			Error: "We could not create that account. Check the form and try again.",
 		}))
 		return
@@ -143,7 +145,7 @@ func (h *WebHandler) signup(w http.ResponseWriter, r *http.Request) {
 	h.redirectOrFlash(w, r, "/login", "Check your email for a verification link.")
 }
 
-func (h *WebHandler) verify(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) verify(w http.ResponseWriter, r *http.Request) {
 	message := "Your email is verified. You can sign in now."
 	if r.URL.Query().Get("token") == "" {
 		message = "That verification link is missing or expired."
@@ -151,14 +153,14 @@ func (h *WebHandler) verify(w http.ResponseWriter, r *http.Request) {
 		message = "That verification link is missing or expired."
 	}
 	h.renderView(w, r, http.StatusOK, ui.MessagePage(ui.MessagePageProps{
-		Title: "Email verification", CSRF: h.requestCSRF(r), Message: message,
+		Title: "Email verification", CSRF: csrfFromRequest(r), Message: message,
 	}))
 }
 
-func (h *WebHandler) login(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) login(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		h.renderView(w, r, http.StatusOK, ui.LoginPage(ui.AuthPageProps{
-			CSRF: h.requestCSRF(r), Message: h.takeFlash(r),
+			CSRF: csrfFromRequest(r), Message: h.takeFlash(w, r),
 		}))
 		return
 	}
@@ -170,7 +172,7 @@ func (h *WebHandler) login(w http.ResponseWriter, r *http.Request) {
 	outcome, err := h.deps.Account.Login(r.Context(), input)
 	if err != nil {
 		h.renderView(w, r, http.StatusUnprocessableEntity, ui.LoginPage(ui.AuthPageProps{
-			CSRF: h.requestCSRF(r), Email: input.Email, Error: "Email or password is incorrect.",
+			CSRF: csrfFromRequest(r), Email: input.Email, Error: "Email or password is incorrect.",
 		}))
 		return
 	}
@@ -178,10 +180,10 @@ func (h *WebHandler) login(w http.ResponseWriter, r *http.Request) {
 	h.redirectOrFlash(w, r, "/dashboard", "Welcome back.")
 }
 
-func (h *WebHandler) forgot(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) forgot(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		h.renderView(w, r, http.StatusOK, ui.ForgotPage(ui.AuthPageProps{
-			CSRF: h.requestCSRF(r), Message: h.takeFlash(r),
+			CSRF: csrfFromRequest(r), Message: h.takeFlash(w, r),
 		}))
 		return
 	}
@@ -192,7 +194,7 @@ func (h *WebHandler) forgot(w http.ResponseWriter, r *http.Request) {
 	response, err := h.deps.Account.RequestPasswordReset(r.Context(), strings.TrimSpace(r.FormValue("email")))
 	if err != nil {
 		h.renderView(w, r, http.StatusUnprocessableEntity, ui.ForgotPage(ui.AuthPageProps{
-			CSRF: h.requestCSRF(r), Email: r.FormValue("email"),
+			CSRF: csrfFromRequest(r), Email: r.FormValue("email"),
 			Error: "Enter a valid email address and try again.",
 		}))
 		return
@@ -200,11 +202,11 @@ func (h *WebHandler) forgot(w http.ResponseWriter, r *http.Request) {
 	h.redirectOrFlash(w, r, "/forgot", response.Message)
 }
 
-func (h *WebHandler) reset(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) reset(w http.ResponseWriter, r *http.Request) {
 	h.noStore(w)
 	if r.Method == http.MethodGet {
 		h.renderView(w, r, http.StatusOK, ui.ResetPage(ui.AuthPageProps{
-			CSRF: h.requestCSRF(r), Token: r.URL.Query().Get("token"), Message: h.takeFlash(r),
+			CSRF: csrfFromRequest(r), Token: r.URL.Query().Get("token"), Message: h.takeFlash(w, r),
 		}))
 		return
 	}
@@ -215,14 +217,14 @@ func (h *WebHandler) reset(w http.ResponseWriter, r *http.Request) {
 	input := account.ResetPasswordInput{Token: r.FormValue("token"), Password: r.FormValue("password")}
 	if len(input.Password) < 10 {
 		h.renderView(w, r, http.StatusUnprocessableEntity, ui.ResetPage(ui.AuthPageProps{
-			CSRF: h.requestCSRF(r), Token: input.Token,
+			CSRF: csrfFromRequest(r), Token: input.Token,
 			Error: "Use a password of at least 10 characters.",
 		}))
 		return
 	}
 	if _, err := h.deps.Account.ResetPassword(r.Context(), input); err != nil {
 		h.renderView(w, r, http.StatusUnprocessableEntity, ui.ResetPage(ui.AuthPageProps{
-			CSRF: h.requestCSRF(r), Token: input.Token,
+			CSRF: csrfFromRequest(r), Token: input.Token,
 			Error: "That reset link is missing or expired.",
 		}))
 		return
@@ -230,7 +232,7 @@ func (h *WebHandler) reset(w http.ResponseWriter, r *http.Request) {
 	h.redirectOrFlash(w, r, "/login", "Your password was updated. Sign in with your new password.")
 }
 
-func (h *WebHandler) dashboard(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) dashboard(w http.ResponseWriter, r *http.Request) {
 	principal, ok := h.principal(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -240,7 +242,7 @@ func (h *WebHandler) dashboard(w http.ResponseWriter, r *http.Request) {
 	vehicles, err := h.deps.Vehicles.ListActive(r.Context(), ownerID)
 	if err != nil {
 		h.renderView(w, r, http.StatusUnprocessableEntity, ui.DashboardPage(ui.DashboardPageProps{
-			CSRF: h.requestCSRF(r), Error: "Your vehicles are temporarily unavailable.",
+			CSRF: csrfFromRequest(r), Error: "Your vehicles are temporarily unavailable.",
 		}))
 		return
 	}
@@ -259,8 +261,8 @@ func (h *WebHandler) dashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.renderView(w, r, http.StatusOK, ui.DashboardPage(ui.DashboardPageProps{
-		CSRF:               h.requestCSRF(r),
-		Message:            h.takeFlash(r),
+		CSRF:               csrfFromRequest(r),
+		Message:            h.takeFlash(w, r),
 		Error:              summaryError,
 		Vehicles:           vehicles,
 		Summary:            summary,
@@ -268,7 +270,7 @@ func (h *WebHandler) dashboard(w http.ResponseWriter, r *http.Request) {
 	}))
 }
 
-func (h *WebHandler) vehicles(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) vehicles(w http.ResponseWriter, r *http.Request) {
 	principal, ok := h.principal(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -277,34 +279,34 @@ func (h *WebHandler) vehicles(w http.ResponseWriter, r *http.Request) {
 	items, err := h.deps.Vehicles.List(r.Context(), uuid.MustParse(string(principal.UserID)))
 	if err != nil {
 		h.renderView(w, r, http.StatusUnprocessableEntity, ui.VehiclesPage(ui.VehiclesPageProps{
-			CSRF: h.requestCSRF(r), Error: "Your vehicles are temporarily unavailable.",
+			CSRF: csrfFromRequest(r), Error: "Your vehicles are temporarily unavailable.",
 		}))
 		return
 	}
 	h.renderView(w, r, http.StatusOK, ui.VehiclesPage(ui.VehiclesPageProps{
-		CSRF: h.requestCSRF(r), Message: h.takeFlash(r), Vehicles: items,
+		CSRF: csrfFromRequest(r), Message: h.takeFlash(w, r), Vehicles: items,
 	}))
 }
 
-func (h *WebHandler) vehicleForm(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) vehicleForm(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.principal(r); !ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
 	h.renderView(w, r, http.StatusOK, ui.VehicleFormPage(ui.VehicleFormPageProps{
-		Title: "Add vehicle", CSRF: h.requestCSRF(r),
+		Title: "Add vehicle", CSRF: csrfFromRequest(r),
 	}))
 }
 
-func (h *WebHandler) vehicleCreate(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) vehicleCreate(w http.ResponseWriter, r *http.Request) {
 	h.vehicleMutation(w, r, false)
 }
 
-func (h *WebHandler) vehicleUpdate(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) vehicleUpdate(w http.ResponseWriter, r *http.Request) {
 	h.vehicleMutation(w, r, true)
 }
 
-func (h *WebHandler) vehicleMutation(w http.ResponseWriter, r *http.Request, update bool) {
+func (h *webHandler) vehicleMutation(w http.ResponseWriter, r *http.Request, update bool) {
 	principal, ok := h.principal(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -316,24 +318,24 @@ func (h *WebHandler) vehicleMutation(w http.ResponseWriter, r *http.Request, upd
 	}
 	owner := uuid.MustParse(string(principal.UserID))
 	input, inputErr := vehicleInput(r)
-	if inputErr != nil {
-		h.renderView(w, r, http.StatusUnprocessableEntity, ui.VehicleFormPage(ui.VehicleFormPageProps{
-			Title: vehicleFormTitle(update), CSRF: h.requestCSRF(r),
-			Error: "Enter a valid model year.", IsEdit: update,
-		}))
+	if update {
+		h.updateVehicle(w, r, owner, input, inputErr)
 		return
 	}
-	if update {
-		h.updateVehicle(w, r, owner, input)
+	if inputErr != nil {
+		h.renderView(w, r, http.StatusUnprocessableEntity, ui.VehicleFormPage(ui.VehicleFormPageProps{
+			Title: "Add vehicle", CSRF: csrfFromRequest(r),
+			Vehicle: vehicleFromInput(uuid.Nil, 0, input), Error: "Enter a valid model year.",
+		}))
 		return
 	}
 	h.createVehicle(w, r, owner, input)
 }
 
-func (h *WebHandler) createVehicle(w http.ResponseWriter, r *http.Request, owner uuid.UUID, input vehicle.Input) {
+func (h *webHandler) createVehicle(w http.ResponseWriter, r *http.Request, owner uuid.UUID, input vehicle.Input) {
 	if _, err := h.deps.Vehicles.Create(r.Context(), owner, input); err != nil {
 		h.renderView(w, r, http.StatusUnprocessableEntity, ui.VehicleFormPage(ui.VehicleFormPageProps{
-			Title: "Add vehicle", CSRF: h.requestCSRF(r),
+			Title: "Add vehicle", CSRF: csrfFromRequest(r),
 			Vehicle: vehicleFromInput(uuid.Nil, 0, input),
 			Error:   "Check the vehicle details and try again.",
 		}))
@@ -342,7 +344,9 @@ func (h *WebHandler) createVehicle(w http.ResponseWriter, r *http.Request, owner
 	h.redirectOrFlash(w, r, "/vehicles", "Vehicle saved.")
 }
 
-func (h *WebHandler) updateVehicle(w http.ResponseWriter, r *http.Request, owner uuid.UUID, input vehicle.Input) {
+func (h *webHandler) updateVehicle(
+	w http.ResponseWriter, r *http.Request, owner uuid.UUID, input vehicle.Input, inputErr error,
+) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		http.NotFound(w, r)
@@ -351,7 +355,7 @@ func (h *WebHandler) updateVehicle(w http.ResponseWriter, r *http.Request, owner
 	version, err := strconv.ParseInt(r.FormValue("version"), 10, 64)
 	if err != nil {
 		h.renderView(w, r, http.StatusUnprocessableEntity, ui.VehicleFormPage(ui.VehicleFormPageProps{
-			Title: "Edit vehicle", CSRF: h.requestCSRF(r), IsEdit: true,
+			Title: "Edit vehicle", CSRF: csrfFromRequest(r), IsEdit: true,
 			Vehicle: vehicleFromInput(id, 0, input),
 			Error:   "This vehicle changed. Refresh and try again.",
 		}))
@@ -365,17 +369,21 @@ func (h *WebHandler) updateVehicle(w http.ResponseWriter, r *http.Request, owner
 	submitted := vehicleFromInput(id, version, input)
 	if current.Version != version {
 		h.renderView(w, r, http.StatusPreconditionFailed, ui.VehicleFormPage(ui.VehicleFormPageProps{
-			Title: "Edit vehicle", CSRF: h.requestCSRF(r), IsEdit: true,
+			Title: "Edit vehicle", CSRF: csrfFromRequest(r), IsEdit: true,
 			Vehicle: submitted,
 			Error:   "This vehicle changed. Refresh and try again.",
 		}))
 		return
 	}
-	if validErr := vehicle.ValidateInput(input, time.Now()); validErr != nil {
+	if inputErr != nil || vehicle.ValidateInput(input, time.Now()) != nil {
+		message := "Check the vehicle details and try again."
+		if inputErr != nil {
+			message = "Enter a valid model year."
+		}
 		h.renderView(w, r, http.StatusUnprocessableEntity, ui.VehicleFormPage(ui.VehicleFormPageProps{
-			Title: "Edit vehicle", CSRF: h.requestCSRF(r), IsEdit: true,
+			Title: "Edit vehicle", CSRF: csrfFromRequest(r), IsEdit: true,
 			Vehicle: submitted,
-			Error:   "Check the vehicle details and try again.",
+			Error:   message,
 		}))
 		return
 	}
@@ -383,41 +391,15 @@ func (h *WebHandler) updateVehicle(w http.ResponseWriter, r *http.Request, owner
 	modeChanged := input.Mode != string(current.Mode)
 	if modeChanged && !confirmMode {
 		h.renderView(w, r, http.StatusOK, ui.VehicleFormPage(ui.VehicleFormPageProps{
-			Title: "Edit vehicle", CSRF: h.requestCSRF(r),
+			Title: "Edit vehicle", CSRF: csrfFromRequest(r),
 			Vehicle: submitted, IsEdit: true, ConfirmMode: true,
 		}))
 		return
 	}
-	if atomicUpdater, ok := h.deps.Vehicles.(interface {
-		UpdateWithMode(context.Context, uuid.UUID, uuid.UUID, vehicle.Input, bool, int64) (vehicle.Vehicle, error)
-	}); ok {
-		if _, err = atomicUpdater.UpdateWithMode(r.Context(), owner, id, input, confirmMode, version); err != nil {
-			status, message := vehicleUpdateError(err)
-			h.renderView(w, r, status, ui.VehicleFormPage(ui.VehicleFormPageProps{
-				Title: "Edit vehicle", CSRF: h.requestCSRF(r), IsEdit: true,
-				Vehicle: submitted, Error: message,
-			}))
-			return
-		}
-		h.redirectOrFlash(w, r, "/vehicles", "Vehicle saved.")
-		return
-	}
-	if modeChanged {
-		changed, changeErr := h.deps.Vehicles.ChangeMode(r.Context(), owner, id, input.Mode, true, version)
-		if changeErr != nil {
-			status, message := vehicleUpdateError(changeErr)
-			h.renderView(w, r, status, ui.VehicleFormPage(ui.VehicleFormPageProps{
-				Title: "Edit vehicle", CSRF: h.requestCSRF(r), IsEdit: true,
-				Vehicle: submitted, Error: message,
-			}))
-			return
-		}
-		version = changed.Version
-	}
-	if _, err = h.deps.Vehicles.Update(r.Context(), owner, id, input, version); err != nil {
+	if _, err = h.deps.Vehicles.UpdateWithMode(r.Context(), owner, id, input, confirmMode, version); err != nil {
 		status, message := vehicleUpdateError(err)
 		h.renderView(w, r, status, ui.VehicleFormPage(ui.VehicleFormPageProps{
-			Title: "Edit vehicle", CSRF: h.requestCSRF(r), IsEdit: true,
+			Title: "Edit vehicle", CSRF: csrfFromRequest(r), IsEdit: true,
 			Vehicle: submitted, Error: message,
 		}))
 		return
@@ -432,7 +414,7 @@ func vehicleUpdateError(err error) (int, string) {
 	return http.StatusUnprocessableEntity, "Check the vehicle details and try again."
 }
 
-func (h *WebHandler) vehicleEdit(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) vehicleEdit(w http.ResponseWriter, r *http.Request) {
 	principal, ok := h.principal(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -449,19 +431,19 @@ func (h *WebHandler) vehicleEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.renderView(w, r, http.StatusOK, ui.VehicleFormPage(ui.VehicleFormPageProps{
-		Title: "Edit vehicle", CSRF: h.requestCSRF(r), Vehicle: item, IsEdit: true,
+		Title: "Edit vehicle", CSRF: csrfFromRequest(r), Vehicle: item, IsEdit: true,
 	}))
 }
 
-func (h *WebHandler) vehicleRetire(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) vehicleRetire(w http.ResponseWriter, r *http.Request) {
 	h.vehicleLifecycle(w, r, true)
 }
 
-func (h *WebHandler) vehicleReactivate(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) vehicleReactivate(w http.ResponseWriter, r *http.Request) {
 	h.vehicleLifecycle(w, r, false)
 }
 
-func (h *WebHandler) vehicleLifecycle(w http.ResponseWriter, r *http.Request, retire bool) {
+func (h *webHandler) vehicleLifecycle(w http.ResponseWriter, r *http.Request, retire bool) {
 	principal, ok := h.principal(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -476,28 +458,31 @@ func (h *WebHandler) vehicleLifecycle(w http.ResponseWriter, r *http.Request, re
 		http.NotFound(w, r)
 		return
 	}
-	version, versionErr := strconv.ParseInt(r.FormValue("version"), 10, 64)
-	if versionErr != nil {
-		h.renderView(w, r, http.StatusUnprocessableEntity, ui.VehiclesPage(ui.VehiclesPageProps{
-			CSRF: h.requestCSRF(r), Error: "This vehicle changed. Refresh and try again.",
-		}))
-		return
-	}
-	if retire {
-		_, err = h.deps.Vehicles.Retire(r.Context(), uuid.MustParse(string(principal.UserID)), id, version)
-	} else {
-		_, err = h.deps.Vehicles.Reactivate(r.Context(), uuid.MustParse(string(principal.UserID)), id, version)
+	owner := uuid.MustParse(string(principal.UserID))
+	version, err := strconv.ParseInt(r.FormValue("version"), 10, 64)
+	if err == nil {
+		if retire {
+			_, err = h.deps.Vehicles.Retire(r.Context(), owner, id, version)
+		} else {
+			_, err = h.deps.Vehicles.Reactivate(r.Context(), owner, id, version)
+		}
 	}
 	if err != nil {
-		h.renderView(w, r, http.StatusUnprocessableEntity, ui.VehiclesPage(ui.VehiclesPageProps{
-			CSRF: h.requestCSRF(r), Error: "That vehicle could not be updated.",
+		status, message := vehicleUpdateError(err)
+		items, listErr := h.deps.Vehicles.List(r.Context(), owner)
+		if listErr != nil {
+			http.Error(w, "Vehicles unavailable", http.StatusInternalServerError)
+			return
+		}
+		h.renderView(w, r, status, ui.VehiclesPage(ui.VehiclesPageProps{
+			CSRF: csrfFromRequest(r), Vehicles: items, Error: message,
 		}))
 		return
 	}
 	h.redirectOrFlash(w, r, "/vehicles", "Vehicle status updated.")
 }
 
-func (h *WebHandler) sessions(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) sessions(w http.ResponseWriter, r *http.Request) {
 	principal, ok := h.principal(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -507,50 +492,50 @@ func (h *WebHandler) sessions(w http.ResponseWriter, r *http.Request) {
 	items, err := h.deps.Account.Sessions(r.Context(), principal.UserID)
 	if err != nil {
 		h.renderView(w, r, http.StatusUnprocessableEntity, ui.SessionsPage(ui.SessionsPageProps{
-			CSRF: h.requestCSRF(r), Error: "Sessions are temporarily unavailable.",
+			CSRF: csrfFromRequest(r), Error: "Sessions are temporarily unavailable.",
 		}))
 		return
 	}
 	h.renderView(w, r, http.StatusOK, ui.SessionsPage(ui.SessionsPageProps{
-		CSRF: h.requestCSRF(r), Message: h.takeFlash(r), Sessions: items,
+		CSRF: csrfFromRequest(r), Message: h.takeFlash(w, r), Sessions: items,
 	}))
 }
 
-func (h *WebHandler) logout(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) logout(w http.ResponseWriter, r *http.Request) {
 	if !h.validCSRF(r) {
 		h.fail(w, r)
 		return
 	}
+	h.noStore(w)
+	h.setPrivateCookie(w, sessionCookie, "", -1)
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
-		if logoutErr := h.deps.Account.Logout(r.Context(), cookie.Value); logoutErr != nil {
-			h.noStore(w)
+		err = h.deps.Account.Logout(r.Context(), cookie.Value)
+		if err != nil && !errors.Is(err, auth.ErrSessionUnavailable) {
+			http.Error(w, "Unable to sign out. Try again.", http.StatusInternalServerError)
+			return
 		}
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, Secure: h.deps.Production, SameSite: http.SameSiteLaxMode,
-	})
 	h.redirectOrFlash(w, r, "/login", "You are signed out.")
 }
 
 func vehicleInput(r *http.Request) (vehicle.Input, error) {
-	var year *int
-	if raw := strings.TrimSpace(r.FormValue("year")); raw != "" {
-		value, err := strconv.Atoi(raw)
-		if err != nil {
-			return vehicle.Input{}, err
-		}
-		year = &value
-	}
-	return vehicle.Input{
+	input := vehicle.Input{
 		Nickname: strings.TrimSpace(r.FormValue("nickname")),
-		Make:     optionalForm(r.FormValue("make")), Model: optionalForm(r.FormValue("model")), Year: year,
-		FuelType: "liquid", Currency: valueOr(r.FormValue("currency"), "USD"),
-		DistanceUnit: valueOr(r.FormValue("distance_unit"), "mi"),
-		VolumeUnit:   valueOr(r.FormValue("volume_unit"), "gal_us"),
-		EconomyUnit:  valueOr(r.FormValue("economy_unit"), "distance_per_volume"),
-		Timezone:     valueOr(r.FormValue("timezone"), "UTC"), Mode: valueOr(r.FormValue("mode"), "odometer"),
-	}, nil
+		Make:     optionalForm(r.FormValue("make")), Model: optionalForm(r.FormValue("model")),
+		FuelType: "liquid", Currency: cmp.Or(r.FormValue("currency"), "USD"),
+		DistanceUnit: cmp.Or(r.FormValue("distance_unit"), "mi"),
+		VolumeUnit:   cmp.Or(r.FormValue("volume_unit"), "gal_us"),
+		EconomyUnit:  cmp.Or(r.FormValue("economy_unit"), "distance_per_volume"),
+		Timezone:     cmp.Or(r.FormValue("timezone"), "UTC"), Mode: cmp.Or(r.FormValue("mode"), "odometer"),
+	}
+	if raw := strings.TrimSpace(r.FormValue("year")); raw != "" {
+		year, err := strconv.Atoi(raw)
+		if err != nil {
+			return input, err
+		}
+		input.Year = &year
+	}
+	return input, nil
 }
 
 func vehicleFromInput(id uuid.UUID, version int64, input vehicle.Input) vehicle.Vehicle {
@@ -558,15 +543,8 @@ func vehicleFromInput(id uuid.UUID, version int64, input vehicle.Input) vehicle.
 		ID: id, Nickname: input.Nickname, Make: input.Make, Model: input.Model, Year: input.Year,
 		Currency: vehicle.Currency(input.Currency), DistanceUnit: vehicle.DistanceUnit(input.DistanceUnit),
 		VolumeUnit: vehicle.VolumeUnit(input.VolumeUnit), EconomyUnit: vehicle.EconomyUnit(input.EconomyUnit),
-		Mode: vehicle.TrackingMode(input.Mode), Version: version,
+		Timezone: input.Timezone, Mode: vehicle.TrackingMode(input.Mode), Version: version,
 	}
-}
-
-func vehicleFormTitle(update bool) string {
-	if update {
-		return "Edit vehicle"
-	}
-	return "Add vehicle"
 }
 
 func optionalForm(value string) *string {
@@ -577,14 +555,7 @@ func optionalForm(value string) *string {
 	return &value
 }
 
-func valueOr(value, fallback string) string {
-	if value == "" {
-		return fallback
-	}
-	return value
-}
-
-func (h *WebHandler) principal(r *http.Request) (auth.Principal, bool) {
+func (h *webHandler) principal(r *http.Request) (auth.Principal, bool) {
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil || cookie.Value == "" {
 		return auth.Principal{}, false
@@ -593,70 +564,54 @@ func (h *WebHandler) principal(r *http.Request) (auth.Principal, bool) {
 	return principal, err == nil
 }
 
-func (h *WebHandler) withCSRF(next http.Handler) http.Handler {
+func (h *webHandler) withCSRF(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, err := r.Cookie(csrfCookie); err != nil {
-			token := csrfToken()
+		if csrfFromRequest(r) == "" {
+			token := rand.Text()
 			http.SetCookie(w, &http.Cookie{
 				Name: csrfCookie, Value: token, Path: "/", HttpOnly: false,
 				Secure: h.deps.Production, SameSite: http.SameSiteLaxMode,
 			})
 			r = r.Clone(r.Context())
+			cookies := r.Cookies()
+			r.Header.Del("Cookie")
 			r.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+			for _, cookie := range cookies {
+				if cookie.Name != csrfCookie {
+					r.AddCookie(cookie)
+				}
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-func (h *WebHandler) validCSRF(r *http.Request) bool {
-	cookie, err := r.Cookie(csrfCookie)
-	if err != nil {
-		return false
-	}
-	supplied := r.FormValue("csrf_token")
-	if supplied == "" {
-		supplied = r.Header.Get("X-CSRF-Token")
-	}
-	return supplied != "" && subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(supplied)) == 1
+func (h *webHandler) validCSRF(r *http.Request) bool {
+	return (CookieCSRF{}).Verify(r, cmp.Or(r.PostFormValue(csrfCookie), r.Header.Get("X-CSRF-Token")))
 }
 
-func csrfToken() string {
-	bytes := make([]byte, 24)
-	if _, err := rand.Read(bytes); err != nil {
-		return "invalid-csrf"
-	}
-	return hex.EncodeToString(bytes)
-}
-
-func (h *WebHandler) requestCSRF(r *http.Request) string {
-	token := csrfFromRequest(r)
-	if token == "" {
-		return csrfToken()
-	}
-	return token
-}
-
-func (h *WebHandler) renderView(w http.ResponseWriter, r *http.Request, status int, component templ.Component) {
+func (h *webHandler) renderView(w http.ResponseWriter, r *http.Request, status int, component templ.Component) {
 	if err := ui.Render(w, r, status, component); err != nil {
-		return
+		panic(http.ErrAbortHandler)
 	}
 }
 
-func (h *WebHandler) fail(w http.ResponseWriter, r *http.Request) {
+func (h *webHandler) fail(w http.ResponseWriter, r *http.Request) {
 	h.renderView(w, r, http.StatusForbidden, ui.ErrorPage(ui.ErrorPageProps{
 		Title: "Request rejected",
-		CSRF:  h.requestCSRF(r),
+		CSRF:  csrfFromRequest(r),
 		Error: "Request could not be completed. Refresh and try again.",
 	}))
 }
 
-func (h *WebHandler) redirectOrFlash(w http.ResponseWriter, r *http.Request, location, message string) {
+func (h *webHandler) redirectOrFlash(w http.ResponseWriter, r *http.Request, location, message string) {
+	h.noStore(w)
+	h.setPrivateCookie(w, "flash", url.QueryEscape(message), 60)
 	if r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("HX-Redirect", location)
-		h.renderView(w, r, http.StatusOK, ui.FlashOOB(message))
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	h.putFlash(r, message)
 	http.Redirect(w, r, location, http.StatusSeeOther)
 }
 
@@ -668,22 +623,23 @@ func csrfFromRequest(r *http.Request) string {
 	return cookie.Value
 }
 
-func (h *WebHandler) putFlash(r *http.Request, message string) {
-	if cookie, err := r.Cookie(sessionCookie); err == nil {
-		h.mu.Lock()
-		h.flash[cookie.Value] = message
-		h.mu.Unlock()
-	}
+func (h *webHandler) setPrivateCookie(w http.ResponseWriter, name, value string, age int) {
+	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure follows the configured HTTPS origin.
+		Name: name, Value: value, Path: "/", MaxAge: age,
+		HttpOnly: true, Secure: h.deps.Production, SameSite: http.SameSiteLaxMode,
+	})
 }
 
-func (h *WebHandler) takeFlash(r *http.Request) string {
-	cookie, err := r.Cookie(sessionCookie)
+func (h *webHandler) takeFlash(w http.ResponseWriter, r *http.Request) string {
+	cookie, err := r.Cookie("flash")
 	if err != nil {
 		return ""
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	message := h.flash[cookie.Value]
-	delete(h.flash, cookie.Value)
+	h.noStore(w)
+	h.setPrivateCookie(w, "flash", "", -1)
+	message, err := url.QueryUnescape(cookie.Value)
+	if err != nil {
+		return ""
+	}
 	return message
 }

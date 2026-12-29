@@ -15,7 +15,11 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "migrate" {
+	if len(os.Args) != 2 || (os.Args[1] != "serve" && os.Args[1] != "migrate") {
+		fmt.Fprintln(os.Stderr, "usage: fueltracker serve|migrate")
+		os.Exit(2)
+	}
+	if os.Args[1] == "migrate" {
 		if err := runMigrations(); err != nil {
 			fmt.Fprintf(os.Stderr, "migration failed: %v\n", err)
 			os.Exit(1)

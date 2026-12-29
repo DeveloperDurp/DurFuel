@@ -3,7 +3,6 @@ package httpserver
 import (
 	"context"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,7 +22,6 @@ type webAccount interface {
 	RequestPasswordReset(context.Context, string) (account.ResetResponse, error)
 	ResetPassword(context.Context, account.ResetPasswordInput) (auth.UserID, error)
 	Logout(context.Context, string) error
-	LogoutAll(context.Context, auth.UserID) error
 	Sessions(context.Context, auth.UserID) ([]account.Session, error)
 	RevokeSession(context.Context, string, auth.UserID) error
 }
@@ -38,8 +36,7 @@ type webVehicles interface {
 	List(context.Context, uuid.UUID) ([]vehicle.Vehicle, error)
 	Get(context.Context, uuid.UUID, uuid.UUID) (vehicle.Vehicle, error)
 	Create(context.Context, uuid.UUID, vehicle.Input) (vehicle.Vehicle, error)
-	Update(context.Context, uuid.UUID, uuid.UUID, vehicle.Input, int64) (vehicle.Vehicle, error)
-	ChangeMode(context.Context, uuid.UUID, uuid.UUID, string, bool, int64) (vehicle.Vehicle, error)
+	UpdateWithMode(context.Context, uuid.UUID, uuid.UUID, vehicle.Input, bool, int64) (vehicle.Vehicle, error)
 	Retire(context.Context, uuid.UUID, uuid.UUID, int64) (vehicle.Vehicle, error)
 	Reactivate(context.Context, uuid.UUID, uuid.UUID, int64) (vehicle.Vehicle, error)
 }
@@ -58,19 +55,13 @@ type WebDependencies struct {
 	Statistics  http.Handler
 	PATs        webPATs
 	PAT         *security.PATService
-	CSRFSecret  []byte
 	Production  bool
 }
 
-// WebHandler serves the authenticated HTML application surface.
-type WebHandler struct {
-	flash map[string]string
-	deps  WebDependencies
-	mu    sync.Mutex
-}
+type webHandler struct{ deps WebDependencies }
 
 // NewWebHandler constructs the authenticated HTML application handler.
 func NewWebHandler(deps WebDependencies) http.Handler {
-	handler := &WebHandler{deps: deps, flash: make(map[string]string)}
+	handler := &webHandler{deps: deps}
 	return handler.routes()
 }

@@ -62,31 +62,36 @@ func (s *Store) GetEntry(ctx context.Context, ownerID, entryID uuid.UUID) (Entry
 func (s *Store) ListEntries(
 	ctx context.Context, ownerID, vehicleID uuid.UUID, cursor *Cursor, limit int32,
 ) ([]Entry, error) {
-	return s.ListEntriesByTag(ctx, ownerID, vehicleID, "", cursor, limit)
+	return s.ListFilteredEntries(ctx, ownerID, vehicleID, EntryFilter{}, cursor, limit)
 }
 
 // ListEntriesByTag returns owner-scoped entries filtered case-insensitively by tag name.
 func (s *Store) ListEntriesByTag(
 	ctx context.Context, ownerID, vehicleID uuid.UUID, tag string, cursor *Cursor, limit int32,
 ) ([]Entry, error) {
+	return s.ListFilteredEntries(ctx, ownerID, vehicleID, EntryFilter{Tag: strings.TrimSpace(tag)}, cursor, limit)
+}
+
+// EntryFilter narrows fuel history before cursor pagination.
+type EntryFilter struct{ Tag, Status, Mode string }
+
+// ListFilteredEntries applies all selected filters before limiting the result.
+func (s *Store) ListFilteredEntries(ctx context.Context, ownerID, vehicleID uuid.UUID,
+	filter EntryFilter, cursor *Cursor, limit int32,
+) ([]Entry, error) {
 	var after Cursor
 	if cursor != nil {
 		after = *cursor
 	}
-	query, operation := listEntriesSQL, "list entries"
-	args := []any{ownerID, vehicleID, after.OccurredAt, after.ID, limit}
-	if trimmed := strings.TrimSpace(tag); trimmed != "" {
-		query, operation = listEntriesByTagSQL, "list entries by tag"
-		args = append(args, trimmed)
-	}
-	rows, err := s.db.Query(ctx, query, args...)
+	rows, err := s.db.Query(ctx, listEntriesSQL, ownerID, vehicleID, after.OccurredAt, after.ID,
+		filter.Tag, filter.Status, filter.Mode, limit)
 	if err != nil {
-		return nil, mapError(operation, err)
+		return nil, mapError("list entries", err)
 	}
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
 		return scanEntryRow(row, true)
 	})
-	return entries, mapError(operation, err)
+	return entries, mapError("list entries", err)
 }
 
 // StatsInput contains authoritative fields needed by statistics calculations.
@@ -254,18 +259,16 @@ const selectEntriesSQL = `SELECT ` + entryColumnsSQL + `, ` + entryTagsAggSQL + 
 
 const getEntrySQL = selectEntriesSQL + ` WHERE fe.id = $1 AND fe.user_id = $2`
 
-const entriesPageSQL = selectEntriesSQL + `
+const listEntriesSQL = selectEntriesSQL + `
 WHERE fe.user_id = $1 AND fe.vehicle_id = $2
-  AND ($3::timestamptz = '0001-01-01 00:00:00+00'::timestamptz OR (fe.occurred_at,fe.id) < ($3,$4::uuid))`
-
-const entriesOrderSQL = ` ORDER BY fe.occurred_at DESC,fe.id DESC LIMIT $5`
-
-const listEntriesSQL = entriesPageSQL + entriesOrderSQL
-
-const listEntriesByTagSQL = entriesPageSQL + `
-  AND EXISTS (
+  AND ($3::timestamptz = '0001-01-01 00:00:00+00'::timestamptz OR (fe.occurred_at,fe.id) < ($3,$4::uuid))
+  AND ($6::text = '' OR fe.fill_status = $6)
+  AND ($7::text = '' OR fe.vehicle_mode = $7)
+  AND ($5::text = '' OR EXISTS (
     SELECT 1
     FROM fuel_entry_tags AS fet
     JOIN tags AS t ON t.id = fet.tag_id AND t.user_id = fe.user_id
-    WHERE fet.fuel_entry_id = fe.id AND lower(t.name) = lower($6::text)
-  )` + entriesOrderSQL
+    WHERE fet.fuel_entry_id = fe.id AND lower(t.name) = lower($5::text)
+  ))
+ORDER BY fe.occurred_at DESC,fe.id DESC
+LIMIT $8`

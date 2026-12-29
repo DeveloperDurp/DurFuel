@@ -67,14 +67,6 @@ type FuelEntryImpactProps struct {
 	Impact    *fuelentry.Impact
 }
 
-// FuelEntryOOBProps configures the HTMX out-of-band update fragment.
-type FuelEntryOOBProps struct {
-	VehicleID uuid.UUID
-	Entry     *fuelentry.Entry
-	Impact    *fuelentry.Impact
-	Flash     string
-}
-
 // FuelHistoryPage renders the full vehicle fuel history ledger page.
 templ FuelHistoryPage(props FuelHistoryProps) {
 	@Shell(ShellProps{
@@ -630,22 +622,6 @@ templ FuelEntryImpactContent(props FuelEntryImpactProps) {
 			</div>
 		</section>
 	</div>
-}
-
-// FuelEntryOOBFragment renders the HTMX out-of-band update fragment after a fuel mutation.
-templ FuelEntryOOBFragment(props FuelEntryOOBProps) {
-	<div id="flash" hx-swap-oob="true" class="alert alert--success" role="status">{ props.Flash }</div>
-	if props.Entry != nil {
-		<div id={ "entry-" + props.Entry.ID.String() } hx-swap-oob="delete"></div>
-	}
-	if props.Impact != nil {
-		<div id="summary" hx-swap-oob="true" data-chart-invalidate="true">
-			History recalculated through { props.Impact.Until.Format("02 Jan 2006") }
-		</div>
-	}
-	<p class="field-hint">
-		Economy is unavailable across an incomplete chain; the next valid full fill restores a comparable interval.
-	</p>
 }
 
 func fuelFormAction(props FuelEntryFormProps) string {

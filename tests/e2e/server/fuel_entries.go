@@ -159,7 +159,13 @@ func (f *fakeFuelEntries) GetEntryEpoch(_ context.Context, ownerID, entryID uuid
 }
 
 func (f *fakeFuelEntries) ListEntriesByTag(
-	_ context.Context, ownerID, vehicleID uuid.UUID, tag string, cursor *store.Cursor, limit int32,
+	ctx context.Context, ownerID, vehicleID uuid.UUID, tag string, cursor *store.Cursor, limit int32,
+) ([]store.Entry, error) {
+	return f.ListFilteredEntries(ctx, ownerID, vehicleID, store.EntryFilter{Tag: tag}, cursor, limit)
+}
+
+func (f *fakeFuelEntries) ListFilteredEntries(
+	_ context.Context, ownerID, vehicleID uuid.UUID, filter store.EntryFilter, cursor *store.Cursor, limit int32,
 ) ([]store.Entry, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -171,7 +177,11 @@ func (f *fakeFuelEntries) ListEntriesByTag(
 		if cursor != nil && !entry.OccurredAt.Before(cursor.OccurredAt) {
 			continue
 		}
-		if tag != "" && !entryHasTag(entry.Tags, tag) {
+		if filter.Status != "" && filter.Status != entry.FillStatus ||
+			filter.Mode != "" && filter.Mode != entry.VehicleMode {
+			continue
+		}
+		if filter.Tag != "" && !entryHasTag(entry.Tags, filter.Tag) {
 			continue
 		}
 		entries = append(entries, entry)

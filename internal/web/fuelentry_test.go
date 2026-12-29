@@ -18,26 +18,26 @@ import (
 )
 
 func TestFuelEntryRoutes_render_owner_scoped_history_with_progressive_enhancement(t *testing.T) {
-	// Given
 	ownerID, vehicleID := uuid.New(), uuid.New()
 	repository := &webEntryRepository{entries: []store.Entry{{
 		ID: uuid.New(), UserID: ownerID, VehicleID: vehicleID, OccurredAt: time.Date(2026, 8, 20, 9, 0, 0, 0, time.UTC),
 		FillStatus: "full", VehicleMode: "odometer", DistanceInput: text("12000"), DistanceUnit: text("km"), Volume: text("40"), VolumeUnit: text("l"), RowVersion: 3,
 	}}}
+	foreign := store.Entry{ID: uuid.New(), UserID: uuid.New(), VehicleID: vehicleID, FillStatus: "full"}
+	mismatched := store.Entry{ID: uuid.New(), UserID: ownerID, VehicleID: vehicleID, FillStatus: "partial"}
+	repository.entries = append(repository.entries, foreign, mismatched)
 	routes := NewFuelEntryRoutes(FuelEntryConfig{Service: fuelentry.NewService(repository, time.Now), CSRF: fixedCSRF{}})
-	request := httptest.NewRequest(http.MethodGet, "/vehicles/"+vehicleID.String()+"/fuel-entries?status=full", nil)
-	request = request.WithContext(auth.WithPrincipal(request.Context(), auth.Principal{UserID: auth.UserID(ownerID.String())}))
-	recorder := httptest.NewRecorder()
 
-	// When
-	routes.ServeHTTP(recorder, request)
+	recorder := serveWebRequest(routes, ownerID, http.MethodGet, "/vehicles/"+vehicleID.String()+"/fuel-entries?status=full", "")
 
-	// Then
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", recorder.Code)
 	}
 	body := recorder.Body.String()
-	for _, marker := range []string{"Fuel history", "status=full", "hx-sync", "x-data", "name=\"fill_status\"", "Economy is unavailable"} {
+	if strings.Contains(body, foreign.ID.String()) || strings.Contains(body, mismatched.ID.String()) {
+		t.Fatal("foreign or filtered entry rendered")
+	}
+	for _, marker := range []string{repository.entries[0].ID.String(), "Fuel history", "status=full", "hx-sync", "x-data", "name=\"fill_status\"", "Economy is unavailable"} {
 		if !strings.Contains(body, marker) {
 			t.Errorf("response does not contain %q", marker)
 		}
@@ -45,21 +45,13 @@ func TestFuelEntryRoutes_render_owner_scoped_history_with_progressive_enhancemen
 }
 
 func TestFuelEntryRoutes_require_duplicate_confirmation_and_preserve_form_values(t *testing.T) {
-	// Given
 	ownerID, vehicleID := uuid.New(), uuid.New()
 	repository := &webEntryRepository{duplicate: true}
 	routes := NewFuelEntryRoutes(FuelEntryConfig{Service: fuelentry.NewService(repository, time.Now), CSRF: fixedCSRF{}})
 	form := "occurred_at=2026-08-20T09%3A00&distance=12000&distance_unit=km&volume=40&volume_unit=l&fill_status=full&vehicle_mode=odometer&csrf_token=test"
-	request := httptest.NewRequest(http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries", strings.NewReader(form))
-	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	request.Header.Set("HX-Request", "true")
-	request = request.WithContext(auth.WithPrincipal(request.Context(), auth.Principal{UserID: auth.UserID(ownerID.String())}))
-	recorder := httptest.NewRecorder()
 
-	// When
-	routes.ServeHTTP(recorder, request)
+	recorder := serveWebRequest(routes, ownerID, http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries", form, "HX-Request", "true")
 
-	// Then
 	if recorder.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409", recorder.Code)
 	}
@@ -72,35 +64,43 @@ func TestFuelEntryRoutes_require_duplicate_confirmation_and_preserve_form_values
 }
 
 func TestFuelEntryRoutes_reject_csrf_and_stale_mutations(t *testing.T) {
-	// Given
 	ownerID, vehicleID, entryID := uuid.New(), uuid.New(), uuid.New()
 	repository := &webEntryRepository{entries: []store.Entry{{ID: entryID, UserID: ownerID, VehicleID: vehicleID, RowVersion: 4, FillStatus: "full", VehicleMode: "odometer"}}}
 	routes := NewFuelEntryRoutes(FuelEntryConfig{Service: fuelentry.NewService(repository, time.Now), CSRF: fixedCSRF{}})
-	request := httptest.NewRequest(http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String()+"/delete", strings.NewReader("version=3"))
-	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	request = request.WithContext(auth.WithPrincipal(request.Context(), auth.Principal{UserID: auth.UserID(ownerID.String())}))
-	recorder := httptest.NewRecorder()
-
-	// When
-	routes.ServeHTTP(recorder, request)
-
-	// Then
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403 for CSRF failure", recorder.Code)
+	base := "/vehicles/" + vehicleID.String() + "/fuel-entries/" + entryID.String()
+	form := "csrf_token=test&confirm_delete=true"
+	for _, test := range []struct {
+		method, path, form string
+		want               int
+	}{
+		{"POST", "/delete", "version=3", 403},
+		{"POST", "/delete", form, 412},
+		{"POST", "/edit", form, 412},
+		{"HEAD", "/delete", form + "&version=4", 405},
+		{"PUT", "/delete", form + "&version=4", 405},
+		{"POST", "/delete", form + "&version=3", 412},
+	} {
+		rec := serveWebRequest(routes, ownerID, test.method, base+test.path, test.form)
+		if rec.Code != test.want || len(repository.entries) != 1 {
+			t.Fatalf("%+v = %d, remaining %d", test, rec.Code, len(repository.entries))
+		}
 	}
-
-	request = httptest.NewRequest(http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String()+"/delete", strings.NewReader("version=3&csrf_token=test&confirm_delete=true"))
-	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	request.Header.Set("If-Match", `"3"`)
-	request = request.WithContext(auth.WithPrincipal(request.Context(), auth.Principal{UserID: auth.UserID(ownerID.String())}))
-	recorder = httptest.NewRecorder()
-
-	// When
-	routes.ServeHTTP(recorder, request)
-
-	// Then
-	if recorder.Code != http.StatusPreconditionFailed {
-		t.Fatalf("status = %d, want 412 for stale delete", recorder.Code)
+	stale := serveWebRequest(routes, ownerID, "POST", base+"/delete", form+"&version=4", "If-Match", `"3"`)
+	if stale.Code != 412 || len(repository.entries) != 1 {
+		t.Fatal("stale If-Match must override the submitted version")
+	}
+	for _, failure := range []struct {
+		err  error
+		want int
+	}{{fuelentry.ErrEpochMismatch, 422}, {errors.New("SQLSTATE"), 500}, {nil, 200}} {
+		repository.deleteErr = failure.err
+		rec := serveWebRequest(routes, ownerID, "POST", base+"/delete", form+"&version=4")
+		if rec.Code != failure.want || strings.Contains(rec.Body.String(), "SQLSTATE") {
+			t.Fatalf("delete error %v = %d", failure.err, rec.Code)
+		}
+	}
+	if len(repository.entries) != 0 {
+		t.Fatal("current-version delete did not remove entry")
 	}
 }
 
@@ -115,11 +115,8 @@ func TestFuelEntryRoutes_stale_edit_preserves_submitted_version_and_validates_fi
 	routes := NewFuelEntryRoutes(FuelEntryConfig{Service: fuelentry.NewService(repository, time.Now), CSRF: fixedCSRF{}})
 
 	form := "occurred_at=2026-08-20T09%3A00&distance=12100&distance_unit=km&volume=40&volume_unit=l&fill_status=full&vehicle_mode=odometer&version=4&csrf_token=test"
-	req := httptest.NewRequest(http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String()+"/edit", strings.NewReader(form))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req = req.WithContext(auth.WithPrincipal(req.Context(), auth.Principal{UserID: auth.UserID(ownerID.String())}))
-	rec := httptest.NewRecorder()
-	routes.ServeHTTP(rec, req)
+
+	rec := serveWebRequest(routes, ownerID, http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String()+"/edit", form)
 	if rec.Code != http.StatusPreconditionFailed {
 		t.Fatalf("stale edit status = %d, want 412", rec.Code)
 	}
@@ -129,11 +126,8 @@ func TestFuelEntryRoutes_stale_edit_preserves_submitted_version_and_validates_fi
 
 	// Clearing volume on current version must return 422 validation error, not 412 conflict.
 	invalidForm := "occurred_at=2026-08-20T09%3A00&distance=12100&distance_unit=km&volume=&volume_unit=l&fill_status=full&vehicle_mode=odometer&version=9&csrf_token=test"
-	invalidReq := httptest.NewRequest(http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String()+"/edit", strings.NewReader(invalidForm))
-	invalidReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	invalidReq = invalidReq.WithContext(auth.WithPrincipal(invalidReq.Context(), auth.Principal{UserID: auth.UserID(ownerID.String())}))
-	invalidRec := httptest.NewRecorder()
-	routes.ServeHTTP(invalidRec, invalidReq)
+
+	invalidRec := serveWebRequest(routes, ownerID, http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String()+"/edit", invalidForm)
 	if invalidRec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("validation edit status = %d, want 422", invalidRec.Code)
 	}
@@ -146,11 +140,8 @@ func TestFuelEntryRoutes_stale_edit_preserves_submitted_version_and_validates_fi
 
 	// Price without currency must return 422 validation error, not reach persistence.
 	pairForm := "occurred_at=2026-08-20T09%3A00&distance=12100&distance_unit=km&volume=40&volume_unit=l&unit_price=3.50&currency=&fill_status=full&vehicle_mode=odometer&version=9&csrf_token=test"
-	pairReq := httptest.NewRequest(http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String()+"/edit", strings.NewReader(pairForm))
-	pairReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	pairReq = pairReq.WithContext(auth.WithPrincipal(pairReq.Context(), auth.Principal{UserID: auth.UserID(ownerID.String())}))
-	pairRec := httptest.NewRecorder()
-	routes.ServeHTTP(pairRec, pairReq)
+
+	pairRec := serveWebRequest(routes, ownerID, http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String()+"/edit", pairForm)
 	if pairRec.Code != http.StatusUnprocessableEntity || !strings.Contains(pairRec.Body.String(), "unit price and currency must both be provided") {
 		t.Fatalf("unpaired price/currency edit = %d %s", pairRec.Code, pairRec.Body.String())
 	}
@@ -158,11 +149,8 @@ func TestFuelEntryRoutes_stale_edit_preserves_submitted_version_and_validates_fi
 	// Unexpected DB errors must return 500 with a generic message, never leaking SQLSTATE or constraint names.
 	repository.updateErr = errors.New(`ERROR: new row violates check constraint "fuel_entries_price_currency_pair_ck" (SQLSTATE 23514)`)
 	dbErrForm := "occurred_at=2026-08-20T09%3A00&distance=12100&distance_unit=km&volume=40&volume_unit=l&fill_status=full&vehicle_mode=odometer&version=9&csrf_token=test"
-	dbErrReq := httptest.NewRequest(http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String()+"/edit", strings.NewReader(dbErrForm))
-	dbErrReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	dbErrReq = dbErrReq.WithContext(auth.WithPrincipal(dbErrReq.Context(), auth.Principal{UserID: auth.UserID(ownerID.String())}))
-	dbErrRec := httptest.NewRecorder()
-	routes.ServeHTTP(dbErrRec, dbErrReq)
+
+	dbErrRec := serveWebRequest(routes, ownerID, http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String()+"/edit", dbErrForm)
 	repository.updateErr = nil
 	if dbErrRec.Code != http.StatusInternalServerError {
 		t.Fatalf("unexpected db error status = %d, want 500", dbErrRec.Code)
@@ -173,11 +161,8 @@ func TestFuelEntryRoutes_stale_edit_preserves_submitted_version_and_validates_fi
 
 	// Switching populated full entry to missed with odometer distance and omitted purchase controls succeeds.
 	missedForm := "occurred_at=2026-08-20T09%3A00&distance=12100&distance_unit=km&fill_status=missed&vehicle_mode=odometer&version=9&csrf_token=test"
-	missedReq := httptest.NewRequest(http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String()+"/edit", strings.NewReader(missedForm))
-	missedReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	missedReq = missedReq.WithContext(auth.WithPrincipal(missedReq.Context(), auth.Principal{UserID: auth.UserID(ownerID.String())}))
-	missedRec := httptest.NewRecorder()
-	routes.ServeHTTP(missedRec, missedReq)
+
+	missedRec := serveWebRequest(routes, ownerID, http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String()+"/edit", missedForm)
 	if missedRec.Code != http.StatusSeeOther {
 		t.Fatalf("missed edit status = %d, want 303 (body=%s)", missedRec.Code, missedRec.Body.String())
 	}
@@ -185,10 +170,7 @@ func TestFuelEntryRoutes_stale_edit_preserves_submitted_version_and_validates_fi
 		t.Fatalf("unexpected persisted missed entry: %#v", repository.entries[0])
 	}
 
-	filterReq := httptest.NewRequest(http.MethodGet, "/vehicles/"+vehicleID.String()+"/fuel-entries?status=full%26bad=1&mode=invalid", nil)
-	filterReq = filterReq.WithContext(auth.WithPrincipal(filterReq.Context(), auth.Principal{UserID: auth.UserID(ownerID.String())}))
-	filterRec := httptest.NewRecorder()
-	routes.ServeHTTP(filterRec, filterReq)
+	filterRec := serveWebRequest(routes, ownerID, http.MethodGet, "/vehicles/"+vehicleID.String()+"/fuel-entries?status=full%26bad=1&mode=invalid", "")
 	if filterRec.Code != http.StatusOK || !strings.Contains(filterRec.Body.String(), `data-filter="status=&amp;mode="`) {
 		t.Fatalf("invalid filter params were not normalized: %d %s", filterRec.Code, filterRec.Body.String())
 	}
@@ -252,16 +234,22 @@ func TestFuelEntryRoutes_tags_detail_edit_and_clear(t *testing.T) {
 	}
 
 	clearForm := "occurred_at=2026-08-20T09%3A00&distance=12000&distance_unit=km&volume=40&volume_unit=l&fill_status=full&vehicle_mode=odometer&tags=&version=1&csrf_token=test"
-	clearRec := serveWebRequest(routes, ownerID, http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String()+"/edit", clearForm)
-	if clearRec.Code != http.StatusSeeOther || len(repository.entries[0].Tags) != 0 {
+	clearRec := serveWebRequest(routes, ownerID, http.MethodPost, "/vehicles/"+vehicleID.String()+"/fuel-entries/"+entryID.String()+"/edit", clearForm, "HX-Request", "true")
+	if clearRec.Header().Get("HX-Redirect") != "/vehicles/"+vehicleID.String()+"/fuel-entries" || clearRec.Body.Len() != 0 {
+		t.Error("HX edit must navigate without an ignored response body")
+	}
+	if clearRec.Code != http.StatusNoContent || len(repository.entries[0].Tags) != 0 {
 		t.Fatalf("clearing tags failed: status=%d tags=%#v", clearRec.Code, repository.entries[0].Tags)
 	}
 }
 
-func serveWebRequest(routes http.Handler, ownerID uuid.UUID, method, target, form string) *httptest.ResponseRecorder {
+func serveWebRequest(routes http.Handler, ownerID uuid.UUID, method, target, form string, headers ...string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, strings.NewReader(form))
 	if form != "" {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	for i := 0; i < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
 	}
 	req = req.WithContext(auth.WithPrincipal(req.Context(), auth.Principal{UserID: auth.UserID(ownerID.String())}))
 	rec := httptest.NewRecorder()
@@ -279,6 +267,7 @@ type webEntryRepository struct {
 	duplicate bool
 	created   bool
 	updateErr error
+	deleteErr error
 }
 
 func (r *webEntryRepository) DuplicateExists(context.Context, uuid.UUID, uuid.UUID, time.Time) (bool, error) {
@@ -301,17 +290,18 @@ func (r *webEntryRepository) GetEntry(_ context.Context, ownerID, entryID uuid.U
 	return store.Entry{}, store.ErrNotFound
 }
 
-func (r *webEntryRepository) ListEntriesByTag(_ context.Context, ownerID, vehicleID uuid.UUID, tag string, _ *store.Cursor, limit int32) ([]store.Entry, error) {
-	result := make([]store.Entry, 0, len(r.entries))
+func (r *webEntryRepository) ListEntriesByTag(ctx context.Context, ownerID, vehicleID uuid.UUID, tag string, cursor *store.Cursor, limit int32) ([]store.Entry, error) {
+	return r.ListFilteredEntries(ctx, ownerID, vehicleID, store.EntryFilter{Tag: tag}, cursor, limit)
+}
+
+func (r *webEntryRepository) ListFilteredEntries(_ context.Context, ownerID, vehicleID uuid.UUID, filter store.EntryFilter, _ *store.Cursor, limit int32) ([]store.Entry, error) {
+	entries := make([]store.Entry, 0, limit)
 	for _, entry := range r.entries {
-		if entry.UserID == ownerID && entry.VehicleID == vehicleID && (tag == "" || slices.ContainsFunc(entry.Tags, func(item string) bool { return strings.EqualFold(item, tag) })) {
-			result = append(result, entry)
-			if len(result) == int(limit) {
-				break
-			}
+		if entry.UserID == ownerID && entry.VehicleID == vehicleID && (filter.Tag == "" || slices.ContainsFunc(entry.Tags, func(tag string) bool { return strings.EqualFold(tag, filter.Tag) })) && (filter.Status == "" || entry.FillStatus == filter.Status) && (filter.Mode == "" || entry.VehicleMode == filter.Mode) {
+			entries = append(entries, entry)
 		}
 	}
-	return result, nil
+	return entries, nil
 }
 
 func (r *webEntryRepository) UpdateEntryTransactional(_ context.Context, input store.EntryInput, version int64) (store.Entry, error) {
@@ -338,11 +328,20 @@ func (r *webEntryRepository) UpdateEntryTransactional(_ context.Context, input s
 	return store.Entry{}, store.ErrNotFound
 }
 
-func (r *webEntryRepository) DeleteEntryTransactional(_ context.Context, _ uuid.UUID, _ uuid.UUID, _ uuid.UUID, version int64) (store.Entry, error) {
-	if version != 4 {
-		return store.Entry{}, store.ErrNotFound
+func (r *webEntryRepository) DeleteEntryTransactional(_ context.Context, owner, vehicle, id uuid.UUID, version int64) (store.Entry, error) {
+	if r.deleteErr != nil {
+		return store.Entry{}, r.deleteErr
 	}
-	return store.Entry{}, store.ErrConflict
+	for i, entry := range r.entries {
+		if entry.UserID == owner && entry.VehicleID == vehicle && entry.ID == id {
+			if version != entry.RowVersion {
+				return store.Entry{}, store.ErrConflict
+			}
+			r.entries = append(r.entries[:i], r.entries[i+1:]...)
+			return entry, nil
+		}
+	}
+	return store.Entry{}, store.ErrNotFound
 }
 
 func (r *webEntryRepository) ListStatsInputs(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time) ([]store.StatsInput, error) {

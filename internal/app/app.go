@@ -3,15 +3,13 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"net/url"
 	"os"
 	"strconv"
 	"time"
-
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	contractapi "gitlab.com/fueltracker/fueltracker/api"
 	"gitlab.com/fueltracker/fueltracker/internal/account"
@@ -35,8 +33,11 @@ import (
 )
 
 const (
-	logFieldAddress = "address"
-	logFieldError   = "error"
+	keyAddress   = "address"
+	keyError     = "error"
+	keyVersion   = "version"
+	keyCommit    = "commit"
+	keyBuildDate = "build_date"
 )
 
 // Run starts the configured application and blocks until it exits.
@@ -55,72 +56,88 @@ func Run(ctx context.Context) error {
 	}
 	defer pool.Close()
 	applicationStore := store.New(pool)
+	idempotencyService := security.NewIdempotencyService(applicationStore, clock.System{})
+	server, err := newServer(configuration, logger, applicationStore, &idempotencyService)
+	if err != nil {
+		return err
+	}
+	cleanupCtx, stopCleanup := context.WithCancel(ctx)
+	defer stopCleanup()
+	go cleanupIdempotency(cleanupCtx, idempotencyService, logger)
+
+	logger.InfoContext(ctx, "application.started",
+		slog.String(keyAddress, configuration.Server.Address), slog.String(keyVersion, buildinfo.Version),
+		slog.String(keyCommit, buildinfo.Commit), slog.String(keyBuildDate, buildinfo.Date))
+	if serverError := server.Run(ctx); serverError != nil {
+		return fmt.Errorf("run HTTP server: %w", serverError)
+	}
+	logger.InfoContext(ctx, "application.stopped")
+	return nil
+}
+
+func newServer(
+	configuration config.Config, logger *slog.Logger,
+	applicationStore *store.Store, idempotencyService *security.IdempotencyService,
+) (*httpserver.Server, error) {
+	pool := applicationStore.Pool()
 	metrics := telemetry.New(pool)
 	drain := &httpserver.DrainState{}
 	productionClock := clock.System{}
-	smtpPort := 25
-	if configuredPort := configuration.SMTPURL.Port(); configuredPort != "" {
-		smtpPort, err = strconv.Atoi(configuredPort)
-		if err != nil {
-			return fmt.Errorf("parse SMTP port: %w", err)
-		}
-	}
-	smtpUser, smtpPassword := "", ""
-	if configuration.SMTPURL.User != nil {
-		smtpUser = configuration.SMTPURL.User.Username()
-		smtpPassword, _ = configuration.SMTPURL.User.Password()
-	}
-	smtpFrom := smtpUser
-	if smtpFrom == "" {
-		smtpFrom = "noreply@" + configuration.SMTPURL.Hostname()
+	mailer, err := smtpMailer(configuration)
+	if err != nil {
+		return nil, err
 	}
 	repositories := applicationStore.AccountRepositories()
 	accountService := account.NewService(account.Config{
 		Users: repositories.Users, Sessions: repositories.Sessions, Tokens: repositories.Tokens,
 		Throttle: repositories.Throttle, Audit: repositories.Audit, Lifecycle: repositories.Lifecycle,
 		Verification: repositories.Verification,
-		Mailer: mail.NewSMTP(mail.SMTPConfig{
-			Host: configuration.SMTPURL.Hostname(), Port: smtpPort, From: smtpFrom,
-			Username: smtpUser, Password: smtpPassword,
-		}),
-		Clock: productionClock, Password: auth.NewPasswordHasher(auth.DefaultPasswordParameters()),
+		Mailer:       mailer,
+		Clock:        productionClock, Password: auth.NewPasswordHasher(auth.DefaultPasswordParameters()),
 		VerificationLifetime: 24 * time.Hour, ResetLifetime: time.Hour, SessionLifetime: 30 * 24 * time.Hour,
 		VerificationURL: accountLink(configuration.AppBaseURL, "/verify"),
 		ResetURL:        accountLink(configuration.AppBaseURL, "/reset"),
 	})
 	vehicleService := vehicle.NewService(applicationStore, productionClock.Now)
 	patService := security.NewPATService(applicationStore, productionClock)
-	idempotencyService := security.NewIdempotencyService(applicationStore, productionClock)
-	rateLimiter := security.NewRateLimiter(applicationStore, productionClock, security.RateLimit{Limit: 100, Window: time.Minute})
+	rateLimiter := security.NewRateLimiter(applicationStore, productionClock,
+		security.RateLimit{Limit: 100, Window: time.Minute})
 	fuelEntryService := fuelentry.NewService(applicationStore, productionClock.Now)
 	statisticsService := statistics.NewService(applicationStore)
 	exporterService := exporter.New(applicationStore)
-	importerService, err := importer.New(applicationStore, importer.Options{TTL: 30 * time.Minute, CSV: csvio.DefaultOptions(), Clock: productionClock})
+	importerService, err := importer.New(applicationStore, importer.Options{
+		TTL: 30 * time.Minute, CSV: csvio.DefaultOptions(), Clock: productionClock,
+	})
 	if err != nil {
-		return fmt.Errorf("build CSV importer: %w", err)
+		return nil, fmt.Errorf("build CSV importer: %w", err)
 	}
-	csvRoutes := webui.NewCSVRoutes(webui.CSVConfig{Importer: importerService, Exporter: exporterService, Vehicles: applicationStore, CSRF: httpserver.CookieCSRF{}})
+	csvRoutes := webui.NewCSVRoutes(webui.CSVConfig{
+		Importer: importerService, Exporter: exporterService, Vehicles: applicationStore, CSRF: httpserver.CookieCSRF{},
+	})
 	fuelRoutes := webui.NewFuelEntryRoutes(webui.FuelEntryConfig{Service: fuelEntryService, CSRF: httpserver.CookieCSRF{}})
-	statisticsRoutes := webui.NewStatisticsRoutes(webui.StatisticsConfig{Service: statisticsService})
+	statisticsRoutes := webui.NewStatisticsRoutes(webui.StatisticsConfig{
+		Service: statisticsService, CSRF: httpserver.CookieCSRF{},
+	})
 	contract, err := contractapi.Contract()
 	if err != nil {
-		return fmt.Errorf("load API contract: %w", err)
+		return nil, fmt.Errorf("load API contract: %w", err)
 	}
 	apiHandler, err := v1.Handler(v1.NewServer(v1.Dependencies{
 		Account: &accountService, Vehicles: vehicleService, Entries: fuelEntryService,
 		Statistics: statisticsService, Exporter: exporterService, PAT: &patService,
 		Now: productionClock.Now,
 	}), v1.Options{
-		PAT: &patService, Idempotency: &idempotencyService, Document: contract, RateLimiter: &rateLimiter, MaxBodyBytes: 1 << 20,
-		RequestTimeout: 10 * time.Second, Logger: logger,
+		PAT: &patService, Idempotency: idempotencyService, Document: contract, RateLimiter: &rateLimiter,
+		RequestTimeout: 10 * time.Second,
 	})
 	if err != nil {
-		return fmt.Errorf("build API handler: %w", err)
+		return nil, fmt.Errorf("build API handler: %w", err)
 	}
+	production := configuration.AppBaseURL.Scheme == "https"
 	webHandler := httpserver.NewWebHandler(httpserver.WebDependencies{
 		Account: accountService, Vehicles: vehicleService, Dashboard: statisticsService,
 		CSV: csvRoutes, FuelEntries: fuelRoutes, Statistics: statisticsRoutes,
-		PATs: applicationStore, PAT: &patService, CSRFSecret: configuration.CSRFSecret.Bytes(),
+		PATs: applicationStore, PAT: &patService, Production: production,
 	})
 	routes := httpserver.RoutesWithTelemetry(apiHandler, webHandler, metrics, func(readinessContext context.Context) error {
 		if err := drain.Ready(); err != nil {
@@ -128,38 +145,24 @@ func Run(ctx context.Context) error {
 		}
 		return store.Ready(readinessContext, pool)
 	})
-	server := httpserver.New(httpserver.Config{
+	return httpserver.New(httpserver.Config{
 		Address:           configuration.Server.Address,
 		TrustedHost:       configuration.AppBaseURL.Host,
 		TrustedOrigin:     configuration.AppBaseURL.Scheme + "://" + configuration.AppBaseURL.Host,
 		MaxBodyBytes:      1 << 20,
-		Production:        configuration.AppBaseURL.Scheme == "https",
+		Production:        production,
 		ReadHeaderTimeout: configuration.Server.ReadHeaderTimeout,
 		ReadTimeout:       configuration.Server.ReadTimeout,
 		WriteTimeout:      configuration.Server.WriteTimeout,
 		IdleTimeout:       configuration.Server.IdleTimeout,
 		ShutdownTimeout:   configuration.Server.ShutdownTimeout,
 	}, httpserver.Dependencies{
-		Account: &accountService,
 		Clock:   productionClock,
 		IDs:     httpserver.RandomIDs{},
 		Logger:  logger,
 		Metrics: metrics,
 		Drain:   drain,
-	}, otelhttp.NewMiddleware(configuration.OTELService, otelhttp.WithFilter(func(request *http.Request) bool {
-		return request.URL.Path != "/health/live" && request.URL.Path != "/metrics"
-	}))(routes))
-
-	cleanupCtx, stopCleanup := context.WithCancel(ctx)
-	defer stopCleanup()
-	go cleanupIdempotency(cleanupCtx, idempotencyService, logger)
-
-	logger.InfoContext(ctx, "application.started", slog.String(logFieldAddress, configuration.Server.Address), slog.String("version", buildinfo.Version), slog.String("commit", buildinfo.Commit), slog.String("build_date", buildinfo.Date))
-	if serverError := server.Run(ctx); serverError != nil {
-		return fmt.Errorf("run HTTP server: %w", serverError)
-	}
-	logger.InfoContext(ctx, "application.stopped")
-	return nil
+	}, routes), nil
 }
 
 func accountLink(base url.URL, path string) func(string) string {
@@ -173,12 +176,28 @@ func accountLink(base url.URL, path string) func(string) string {
 	}
 }
 
+func smtpMailer(configuration config.Config) (mail.SMTP, error) {
+	smtpPort := 25
+	if configuredPort := configuration.SMTPURL.Port(); configuredPort != "" {
+		port, err := strconv.Atoi(configuredPort)
+		if err != nil || port < 1 || port > 65535 {
+			return mail.SMTP{}, errors.New("invalid SMTP port")
+		}
+		smtpPort = port
+	}
+	smtpPassword, _ := configuration.SMTPURL.User.Password()
+	return mail.NewSMTP(mail.SMTPConfig{
+		Host: configuration.SMTPURL.Hostname(), Port: smtpPort, From: configuration.SMTPFrom,
+		Username: configuration.SMTPURL.User.Username(), Password: smtpPassword,
+	}), nil
+}
+
 func cleanupIdempotency(ctx context.Context, service security.IdempotencyService, logger *slog.Logger) {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {
 		if err := service.Cleanup(ctx); err != nil && ctx.Err() == nil {
-			logger.ErrorContext(ctx, "idempotency.cleanup", slog.Any(logFieldError, err))
+			logger.ErrorContext(ctx, "idempotency.cleanup", slog.Any(keyError, err))
 		}
 		select {
 		case <-ctx.Done():

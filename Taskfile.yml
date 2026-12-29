@@ -101,7 +101,7 @@ tasks:
         tmp_dir="$$(mktemp -d)"
         trap 'docker compose --env-file "$$tmp_dir/compose.env" down -v --remove-orphans >/dev/null 2>&1 || true; rm -rf "$$tmp_dir"' EXIT
         umask 077
-        printf 'POSTGRES_PASSWORD=%s\nSESSION_SECRET=%s\nCSRF_SECRET=%s\n' "$$(openssl rand -hex 24)" "$$(openssl rand -hex 32)" "$$(openssl rand -hex 32)" >"$$tmp_dir/compose.env"
+        printf 'POSTGRES_PASSWORD=%s\n' "$$(openssl rand -hex 24)" >"$$tmp_dir/compose.env"
         docker compose --env-file "$$tmp_dir/compose.env" up -d --wait
         curl --fail --silent http://127.0.0.1:$${FUELTRACKER_PORT:-8080}/health/ready
         curl --fail --silent http://127.0.0.1:$${FUELTRACKER_PORT:-8080}/metrics | grep -q 'fueltracker_db_pool_total_connections'

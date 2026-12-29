@@ -1,10 +1,10 @@
 package web
 
 import (
+	"context"
 	"encoding/csv"
 	"errors"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"strconv"
 	"time"
@@ -13,28 +13,57 @@ import (
 
 	"gitlab.com/fueltracker/fueltracker/internal/csvio"
 	"gitlab.com/fueltracker/fueltracker/internal/importer"
+	"gitlab.com/fueltracker/fueltracker/internal/store"
 )
 
-const csvTemplateHeader = "schema_version,vehicle_id,vehicle_name,occurrence_time,local_date,offset_minutes," +
-	"tracking_mode,distance,distance_unit,odometer,odometer_unit,volume,volume_unit,total_price," +
-	"unit_price,currency,fill_status,fuel_type,station,city_percentage,tags,notes\n"
+type csvDownload struct {
+	io.Writer
+	started bool
+}
 
-func (routes *CSVRoutes) errorDownload(writer http.ResponseWriter, request *http.Request, owner, batchID uuid.UUID) {
-	writer.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	writer.Header().Set("Content-Disposition", `attachment; filename="fueltracker-import-errors.csv"`)
-	output := csv.NewWriter(writer)
-	if err := output.Write([]string{"row", "status", "message"}); err != nil {
-		return
-	}
-	if err := routes.config.Importer.StreamRows(request.Context(), owner, batchID, func(row importer.Row) error {
-		if row.Error == "" {
-			return nil
+func (out *csvDownload) Write(body []byte) (int, error) {
+	out.started = true
+	return out.Writer.Write(body)
+}
+
+func streamCSV(w http.ResponseWriter, disposition string, stream func(io.Writer) error) {
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", disposition)
+	out := &csvDownload{Writer: w}
+	if err := stream(out); err != nil {
+		// A committed download cannot be replaced by an error page. Abort the response
+		// so the client can distinguish a truncated file from a successful download.
+		if out.started {
+			panic(http.ErrAbortHandler)
 		}
-		return output.Write([]string{strconv.Itoa(int(row.Number)), row.Status, row.Error})
-	}); err != nil {
-		return
+		w.Header().Del("Content-Disposition")
+		w.Header().Del("Content-Type")
+		status := http.StatusInternalServerError
+		if errors.Is(err, store.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		http.Error(w, http.StatusText(status), status)
 	}
-	output.Flush()
+}
+
+func (routes *CSVRoutes) errorDownload(ctx context.Context, writer http.ResponseWriter, owner, batchID uuid.UUID) {
+	streamCSV(writer, `attachment; filename="fueltracker-import-errors.csv"`, func(out io.Writer) error {
+		output := csv.NewWriter(out)
+		if err := output.Write([]string{"row", "status", "message"}); err != nil {
+			return err
+		}
+		err := routes.config.Importer.StreamRows(ctx, owner, batchID, func(row importer.Row) error {
+			if row.Error == "" {
+				return nil
+			}
+			return output.Write([]string{strconv.Itoa(int(row.Number)), row.Status, row.Error})
+		})
+		if err != nil {
+			return err
+		}
+		output.Flush()
+		return output.Error()
+	})
 }
 
 func csvDate(value string, fallback time.Time) (time.Time, error) {
@@ -42,30 +71,6 @@ func csvDate(value string, fallback time.Time) (time.Time, error) {
 		return fallback, nil
 	}
 	return time.Parse("2006-01-02", value)
-}
-
-func csvFilePart(reader *multipart.Reader) (*multipart.Part, string, error) {
-	token := ""
-	for {
-		part, err := reader.NextPart()
-		if errors.Is(err, io.EOF) {
-			return nil, token, errors.New("missing csv file")
-		}
-		if err != nil {
-			return nil, token, err
-		}
-		if part.FormName() == "csrf_token" {
-			value, readErr := io.ReadAll(io.LimitReader(part, 256))
-			if readErr != nil {
-				return nil, token, readErr
-			}
-			token = string(value)
-			continue
-		}
-		if part.FormName() == "file" {
-			return part, token, nil
-		}
-	}
 }
 
 func csvErrorMessage(err error) string {
@@ -85,32 +90,8 @@ func csvErrorMessage(err error) string {
 	return "The CSV could not be previewed. Check the schema, units, and row errors."
 }
 
-func writeTemplate(writer http.ResponseWriter) {
-	writer.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	writer.Header().Set("Content-Disposition", `attachment; filename="fueltracker-template.csv"`)
-	if _, err := writer.Write([]byte(csvTemplateHeader)); err != nil {
-		return
-	}
-}
-
-type csvLimitReader struct {
-	source    io.Reader
-	remaining int64
-	exceeded  bool
-}
-
-func (reader *csvLimitReader) Read(buffer []byte) (int, error) {
-	if reader.remaining == 0 {
-		reader.exceeded = true
-		return 0, io.EOF
-	}
-	if int64(len(buffer)) > reader.remaining {
-		buffer = buffer[:int(reader.remaining)]
-	}
-	count, err := reader.source.Read(buffer)
-	reader.remaining -= int64(count)
-	if reader.remaining == 0 {
-		reader.exceeded = true
-	}
-	return count, err
+func writeTemplate(ctx context.Context, w http.ResponseWriter) {
+	streamCSV(w, `attachment; filename="fueltracker-template.csv"`, func(out io.Writer) error {
+		return csvio.Export(ctx, out, nil)
+	})
 }

@@ -115,6 +115,9 @@ func (s *Service) StreamRows(ctx context.Context, ownerID, batchID uuid.UUID, si
 	if sink == nil {
 		return errors.New("stream preview rows: nil sink")
 	}
+	if _, err := s.store.GetImportBatch(ctx, ownerID, batchID); err != nil {
+		return fmt.Errorf("stream preview rows: %w", err)
+	}
 	query := store.ImportQuery{OwnerID: ownerID, BatchID: batchID}
 	return s.store.StreamImportRows(ctx, query, func(row store.ImportRow) error {
 		diagnostic := Row{Number: row.RowNumber, Status: row.Status}

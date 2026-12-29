@@ -1,3 +1,4 @@
+// Package auth contains credential, session, token, and authorization primitives.
 package auth
 
 import (

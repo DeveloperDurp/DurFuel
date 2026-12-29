@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,11 +15,14 @@ import (
 	"gitlab.com/fueltracker/fueltracker/internal/account"
 	"gitlab.com/fueltracker/fueltracker/internal/auth"
 	"gitlab.com/fueltracker/fueltracker/internal/statistics"
+	"gitlab.com/fueltracker/fueltracker/internal/store"
 	"gitlab.com/fueltracker/fueltracker/internal/vehicle"
+	"gitlab.com/fueltracker/fueltracker/internal/webassets"
 )
 
 type webAccountFake struct {
-	login func(context.Context, account.LoginInput) (account.LoginOutcome, error)
+	logoutErr error
+	login     func(context.Context, account.LoginInput) (account.LoginOutcome, error)
 }
 
 func (f webAccountFake) Register(context.Context, account.RegisterInput) (account.RegisterOutcome, error) {
@@ -40,15 +44,15 @@ func (f webAccountFake) RequestPasswordReset(context.Context, string) (account.R
 func (f webAccountFake) ResetPassword(context.Context, account.ResetPasswordInput) (auth.UserID, error) {
 	return "", nil
 }
-func (f webAccountFake) Logout(context.Context, string) error         { return nil }
-func (f webAccountFake) LogoutAll(context.Context, auth.UserID) error { return nil }
+func (f webAccountFake) Logout(context.Context, string) error { return f.logoutErr }
 func (f webAccountFake) Sessions(context.Context, auth.UserID) ([]account.Session, error) {
 	return nil, nil
 }
 func (f webAccountFake) RevokeSession(context.Context, string, auth.UserID) error { return nil }
 
 type webVehicleFake struct {
-	vehicles []vehicle.Vehicle
+	retireErr error
+	vehicles  []vehicle.Vehicle
 }
 
 func (f webVehicleFake) ListActive(context.Context, uuid.UUID) ([]vehicle.Vehicle, error) {
@@ -72,16 +76,12 @@ func (f webVehicleFake) Create(context.Context, uuid.UUID, vehicle.Input) (vehic
 	return vehicle.Vehicle{}, nil
 }
 
-func (f webVehicleFake) Update(context.Context, uuid.UUID, uuid.UUID, vehicle.Input, int64) (vehicle.Vehicle, error) {
-	return vehicle.Vehicle{}, nil
-}
-
-func (f webVehicleFake) ChangeMode(context.Context, uuid.UUID, uuid.UUID, string, bool, int64) (vehicle.Vehicle, error) {
+func (f webVehicleFake) UpdateWithMode(context.Context, uuid.UUID, uuid.UUID, vehicle.Input, bool, int64) (vehicle.Vehicle, error) {
 	return vehicle.Vehicle{}, nil
 }
 
 func (f webVehicleFake) Retire(context.Context, uuid.UUID, uuid.UUID, int64) (vehicle.Vehicle, error) {
-	return vehicle.Vehicle{}, nil
+	return vehicle.Vehicle{}, f.retireErr
 }
 
 func (f webVehicleFake) Reactivate(context.Context, uuid.UUID, uuid.UUID, int64) (vehicle.Vehicle, error) {
@@ -98,15 +98,19 @@ func TestWebLoginUsesPRGAndSessionCookie(t *testing.T) {
 			return account.LoginOutcome{UserID: userID, Session: auth.Session{Secret: "session-secret", ExpiresAt: time.Now().Add(time.Hour)}}, nil
 		}},
 		Vehicles:   webVehicleFake{},
-		Production: false,
+		Production: true,
 	})
 	get := httptest.NewRecorder()
 	getRequest := httptest.NewRequest(http.MethodGet, "/login", nil)
+	getRequest.AddCookie(&http.Cookie{Name: csrfCookie, Value: ""})
 	handler.ServeHTTP(get, getRequest)
 	if get.Code != http.StatusOK || !strings.Contains(get.Body.String(), `name="csrf_token"`) {
 		t.Fatalf("login form missing CSRF field: status=%d body=%s", get.Code, get.Body.String())
 	}
 	csrf := getResultCookie(get.Result(), "csrf_token")
+	if !csrf.Secure || csrf.Value == "" || !strings.Contains(get.Body.String(), csrf.Value) {
+		t.Fatal("empty CSRF cookie was not replaced and rendered securely")
+	}
 	post := httptest.NewRecorder()
 	form := "csrf_token=" + csrf.Value + "&email=person%40example.com&password=correct+horse"
 	postRequest := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form))
@@ -116,14 +120,13 @@ func TestWebLoginUsesPRGAndSessionCookie(t *testing.T) {
 	if post.Code != http.StatusSeeOther || post.Header().Get("Location") != "/dashboard" {
 		t.Fatalf("expected PRG redirect, got status=%d location=%q", post.Code, post.Header().Get("Location"))
 	}
-	if getResultCookie(post.Result(), "session").Value != "session-secret" {
+	if cookie := getResultCookie(post.Result(), "session"); !cookie.Secure || cookie.Value != "session-secret" {
 		t.Fatal("session cookie was not issued")
 	}
 }
 
-func TestWebDashboardRejectsMissingCSRFAndHXReturnsFragment(t *testing.T) {
-	userID := uuid.New()
-	handler := NewWebHandler(WebDependencies{Account: webAccountFake{}, Vehicles: webVehicleFake{vehicles: []vehicle.Vehicle{{ID: userID, OwnerID: userID, Nickname: "Daily car"}}}})
+func TestWebDashboardRequiresSessionAndLoginRejectsInvalidCSRF(t *testing.T) {
+	handler := NewWebHandler(WebDependencies{Account: webAccountFake{}})
 	request := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
 	request.AddCookie(&http.Cookie{Name: "session", Value: "missing"})
 	response := httptest.NewRecorder()
@@ -143,7 +146,7 @@ func TestWebDashboardRejectsMissingCSRFAndHXReturnsFragment(t *testing.T) {
 	fragment := httptest.NewRecorder()
 	handler.ServeHTTP(fragment, post)
 	if fragment.Code != http.StatusForbidden || !strings.Contains(fragment.Body.String(), "Request could not be completed") {
-		t.Fatalf("expected safe HX CSRF fragment, got %d %s", fragment.Code, fragment.Body.String())
+		t.Fatalf("expected safe HX CSRF error, got %d %s", fragment.Code, fragment.Body.String())
 	}
 }
 
@@ -383,4 +386,192 @@ func getResultCookie(result *http.Response, name string) *http.Cookie {
 		}
 	}
 	return &http.Cookie{}
+}
+
+func TestWebFlashSurvivesSessionChangesAndHXRedirect(t *testing.T) {
+	handler := NewWebHandler(WebDependencies{Account: webAuthAccountFake{}, Vehicles: webVehicleFake{}, Production: true})
+	for _, test := range []struct {
+		path, form, location, message string
+		hx                            bool
+	}{
+		{"/signup", "email=me%40example.com&password=verylongpassword", "/login", "Check your email", false},
+		{"/logout", "", "/login", "You are signed out.", false},
+		{"/vehicles", "nickname=Truck", "/vehicles", "Vehicle saved.", true},
+	} {
+		req := httptest.NewRequest("POST", test.path, strings.NewReader(test.form))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("X-CSRF-Token", "test")
+		req.AddCookie(&http.Cookie{Name: csrfCookie, Value: "test"})
+		if test.path != "/signup" {
+			req.AddCookie(&http.Cookie{Name: sessionCookie, Value: "secret"})
+		}
+		if test.hx {
+			req.Header.Set("HX-Request", "true")
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if test.hx && (rec.Code != 204 || rec.Header().Get("HX-Redirect") != test.location || rec.Body.Len() != 0) {
+			t.Fatalf("HX redirect = %d %v", rec.Code, rec.Header())
+		}
+		if !test.hx && (rec.Code != 303 || rec.Header().Get("Location") != test.location) {
+			t.Fatalf("redirect = %d %v", rec.Code, rec.Header())
+		}
+		flash := getResultCookie(rec.Result(), "flash")
+		checkFlashCookie(t, flash)
+		next := httptest.NewRequest("GET", test.location, nil)
+		next.AddCookie(flash)
+		if test.hx {
+			next.AddCookie(&http.Cookie{Name: sessionCookie, Value: "valid"})
+		}
+		page := httptest.NewRecorder()
+		handler.ServeHTTP(page, next)
+		if !strings.Contains(page.Body.String(), test.message) || getResultCookie(page.Result(), "flash").MaxAge != -1 {
+			t.Fatalf("%s did not display and clear flash", test.path)
+		}
+	}
+}
+
+func TestWebOptionalRoutesAndRuntimeAssets(t *testing.T) {
+	deps := WebDependencies{Account: webAuthAccountFake{}, Statistics: http.NotFoundHandler()}
+	handler := RoutesWithAPIAndWeb(nil, NewWebHandler(deps))
+	download := "/imports/" + uuid.NewString() + "/errors.csv"
+	for _, path := range []string{"/tokens", download, "/csv/template", "/index.html", "/manifest.json", "/showcase.js"} {
+		req := httptest.NewRequest("GET", path, nil)
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: "valid"})
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != 404 {
+			t.Errorf("%s status = %d", path, rec.Code)
+		}
+	}
+	deps.CSV = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := auth.PrincipalFromContext(r.Context()); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "text/csv")
+		w.WriteHeader(200)
+	})
+	handler = RoutesWithAPIAndWeb(nil, NewWebHandler(deps))
+	for _, path := range []string{download, "/app.js", "/theme.js", "/styles.css"} {
+		req := httptest.NewRequest("GET", path, nil)
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: "valid"})
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != 200 || path == download && rec.Header().Get("Content-Type") != "text/csv" {
+			t.Errorf("%s = %d", path, rec.Code)
+		}
+	}
+}
+
+func TestOpenAPIConditionalDownload(t *testing.T) {
+	handler := RoutesWithAPIAndWeb(nil, NewWebHandler(WebDependencies{}))
+	docs := httptest.NewRecorder()
+	handler.ServeHTTP(docs, httptest.NewRequest("GET", "/docs/api", nil))
+	if docs.Header().Get("ETag") != "" {
+		t.Fatal("personalized HTML carried a static validator")
+	}
+	for _, path := range []string{"/docs/api/openapi.yaml", "/api/openapi.yaml"} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		etag := rec.Header().Get("ETag")
+		if len(rec.Result().Cookies()) != 0 {
+			t.Fatal("public contract set a CSRF cookie")
+		}
+		if len(etag) != 66 || !strings.Contains(docs.Body.String(), strings.Trim(etag, `"`)) {
+			t.Fatal("contract digest missing")
+		}
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("If-None-Match", etag)
+		cached := httptest.NewRecorder()
+		handler.ServeHTTP(cached, req)
+		if cached.Code != 304 || cached.Body.Len() != 0 {
+			t.Fatalf("cached %s = %d", path, cached.Code)
+		}
+	}
+}
+
+func TestVehicleErrorsKeepSubmittedFieldsAndVehicleList(t *testing.T) {
+	id := uuid.New()
+	handler := NewWebHandler(WebDependencies{Account: webAuthAccountFake{}, Vehicles: webVehicleFake{vehicles: []vehicle.Vehicle{{ID: id, Nickname: "Daily car", Version: 4}}, retireErr: store.ErrConflict}})
+	for _, test := range []struct {
+		suffix, form string
+		markers      []string
+		status       int
+	}{
+		{"", "version=4&year=abc&nickname=Submitted", []string{"/vehicles/" + id.String(), `name="version" value="4"`, "Submitted", "valid model year"}, 422},
+		{"/retire", "version=3", []string{"Daily car", "vehicle changed"}, 412},
+		{"/retire", "version=bad", []string{"Daily car"}, 422},
+	} {
+		req := httptest.NewRequest("POST", "/vehicles/"+id.String()+test.suffix, strings.NewReader("csrf_token=test&"+test.form))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: "valid"})
+		req.AddCookie(&http.Cookie{Name: csrfCookie, Value: "test"})
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != test.status {
+			t.Fatalf("%s = %d", test.form, rec.Code)
+		}
+		for _, marker := range test.markers {
+			if !strings.Contains(rec.Body.String(), marker) {
+				t.Errorf("%s lacks %s", test.form, marker)
+			}
+		}
+	}
+}
+
+func checkFlashCookie(t *testing.T, flash *http.Cookie) {
+	t.Helper()
+	if flash == nil || !flash.Secure || !flash.HttpOnly || flash.MaxAge <= 0 || flash.SameSite != http.SameSiteLaxMode || strings.Contains(flash.Value, "secret") {
+		t.Fatal("unsafe flash cookie")
+	}
+}
+
+func TestFailedLogoutClearsBrowserSession(t *testing.T) {
+	handler := NewWebHandler(WebDependencies{Account: webAccountFake{logoutErr: errors.New("offline")}, Production: true})
+	req := httptest.NewRequest(http.MethodPost, "/logout", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: "valid"})
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: "test"})
+	req.Header.Set("X-CSRF-Token", "test")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	expired := getResultCookie(rec.Result(), sessionCookie)
+	if rec.Code != 500 || expired.MaxAge != -1 || expired.Value != "" || !expired.Secure || !expired.HttpOnly {
+		t.Fatalf("logout failure did not expire session, status %d", rec.Code)
+	}
+}
+
+func TestProductionFontRouteOnlyServesFonts(t *testing.T) {
+	handler := RoutesWithAPIAndWeb(nil, http.NotFoundHandler())
+	fonts, err := fs.Glob(webassets.Files, "dist/assets/*.woff2")
+	if err != nil || len(fonts) == 0 {
+		t.Fatalf("expected bundled fonts, got %v, %v", fonts, err)
+	}
+	for _, font := range fonts {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest("GET", strings.TrimPrefix(font, "dist"), nil))
+		if rec.Code != 200 || rec.Body.Len() == 0 {
+			t.Errorf("font %s returned %d", font, rec.Code)
+		}
+	}
+	for _, path := range []string{"/assets/..%2Fmanifest.json", "/assets/..%2F", "/assets/%2E%2E"} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != 404 {
+			t.Errorf("%s returned %d", path, rec.Code)
+		}
+	}
+}
+
+func TestLogoutAfterRevocationIsIdempotent(t *testing.T) {
+	handler := NewWebHandler(WebDependencies{Account: webAccountFake{logoutErr: auth.ErrSessionUnavailable}, Production: true})
+	req := httptest.NewRequest(http.MethodPost, "/logout", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: "revoked"})
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: "test"})
+	req.Header.Set("X-CSRF-Token", "test")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" || getResultCookie(rec.Result(), sessionCookie).MaxAge != -1 {
+		t.Fatalf("revoked session did not sign out, status %d", rec.Code)
+	}
+	checkFlashCookie(t, getResultCookie(rec.Result(), "flash"))
 }

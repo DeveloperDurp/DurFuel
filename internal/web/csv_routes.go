@@ -1,9 +1,12 @@
 package web
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,6 +21,9 @@ import (
 )
 
 const csvMaxUpload int64 = 10 << 20
+
+// CSVMaxBodyBytes allows 64 KiB for multipart framing and form fields.
+const CSVMaxBodyBytes = csvMaxUpload + 64<<10
 
 // CSVImporter is the owner-scoped staged import service used by the HTML routes.
 type CSVImporter interface {
@@ -55,14 +61,14 @@ func NewCSVRoutes(config CSVConfig) http.Handler {
 
 func (routes *CSVRoutes) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if request.URL.Path == "/csv/template" && request.Method == http.MethodGet {
-		writeTemplate(writer)
+		writeTemplate(request.Context(), writer)
 		return
 	}
 	if strings.HasPrefix(request.URL.Path, "/imports/") {
 		routes.importAction(writer, request)
 		return
 	}
-	parts := strings.Split(strings.Trim(request.URL.Path, "/"), "/")
+	parts := strings.Split(strings.TrimPrefix(request.URL.Path, "/"), "/")
 	if len(parts) != 3 || parts[0] != "vehicles" {
 		http.NotFound(writer, request)
 		return
@@ -92,14 +98,9 @@ func (routes *CSVRoutes) ServeHTTP(writer http.ResponseWriter, request *http.Req
 }
 
 func (routes *CSVRoutes) data(writer http.ResponseWriter, request *http.Request, owner, vehicleID uuid.UUID) {
-	vehicle, err := routes.config.Vehicles.GetVehicle(request.Context(), owner, vehicleID)
-	if err != nil {
-		http.NotFound(writer, request)
-		return
-	}
 	if request.Method == http.MethodGet {
 		routes.renderPage(writer, request, http.StatusOK, ui.CSVPageProps{
-			VehicleID: vehicle.ID,
+			VehicleID: vehicleID,
 			Title:     "Import and export",
 			CSRF:      routes.config.CSRF.Token(request),
 		})
@@ -109,51 +110,59 @@ func (routes *CSVRoutes) data(writer http.ResponseWriter, request *http.Request,
 		http.Error(writer, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	reader, err := request.MultipartReader()
-	if err != nil {
-		routes.csvError(writer, request, http.StatusBadRequest, vehicle.ID, "Choose a CSV file to preview.")
+	// Keep the bounded form in memory. The production filesystem is read-only.
+	request.Body = http.MaxBytesReader(writer, request.Body, CSVMaxBodyBytes)
+	err := request.ParseMultipartForm(CSVMaxBodyBytes)
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) || errors.Is(err, multipart.ErrMessageTooLarge) {
+		routes.csvError(writer, request, http.StatusRequestEntityTooLarge, vehicleID,
+			"The CSV file is larger than 10 MiB.")
 		return
 	}
-	part, token, err := csvFilePart(reader)
-	if err != nil || !routes.config.CSRF.Verify(request, token) {
+	if err != nil || len(request.MultipartForm.File["file"]) != 1 {
+		routes.csvError(writer, request, http.StatusBadRequest, vehicleID, "Choose a CSV file to preview.")
+		return
+	}
+	header := request.MultipartForm.File["file"][0]
+	if header.Size > csvMaxUpload {
+		routes.csvError(writer, request, http.StatusRequestEntityTooLarge, vehicleID,
+			"The CSV file is larger than 10 MiB.")
+		return
+	}
+	if !routes.config.CSRF.Verify(request, submittedCSRF(request)) {
 		http.Error(writer, "CSRF validation failed", http.StatusForbidden)
 		return
 	}
-	limited := &csvLimitReader{source: part, remaining: csvMaxUpload + 1}
-	preview, err := routes.config.Importer.Preview(request.Context(), owner, part.FileName(), limited)
-	if limited.exceeded {
-		if cancelErr := routes.config.Importer.Cancel(request.Context(), owner, preview.Batch.ID); cancelErr != nil {
-			http.Error(writer, "preview cleanup failed", http.StatusInternalServerError)
-			return
-		}
-		routes.csvError(
-			writer, request, http.StatusRequestEntityTooLarge, vehicle.ID,
-			"The CSV file is larger than 10 MiB.",
-		)
+	file, err := header.Open()
+	if err != nil {
+		http.Error(writer, "Cannot open file", http.StatusBadRequest)
+		return
+	}
+	preview, err := routes.config.Importer.Preview(request.Context(), owner, header.Filename, file)
+	if closeErr := file.Close(); closeErr != nil {
+		http.Error(writer, "Cannot close file", http.StatusInternalServerError)
 		return
 	}
 	if err != nil {
-		routes.csvError(writer, request, http.StatusBadRequest, vehicle.ID, csvErrorMessage(err))
+		routes.csvError(writer, request, http.StatusBadRequest, vehicleID, csvErrorMessage(err))
 		return
 	}
 	props := ui.CSVPageProps{
-		VehicleID: vehicle.ID,
+		VehicleID: vehicleID,
 		Preview:   &preview,
 		Title:     "Review CSV import",
 		CSRF:      routes.config.CSRF.Token(request),
 	}
 	if isHX(request) {
-		if renderErr := ui.Render(writer, request, http.StatusOK, ui.CSVPreviewFragment(props)); renderErr != nil {
-			return
-		}
+		renderComponent(writer, request, http.StatusOK, ui.CSVPreviewFragment(props))
 		return
 	}
 	routes.renderPage(writer, request, http.StatusOK, props)
 }
 
 func (routes *CSVRoutes) importAction(writer http.ResponseWriter, request *http.Request) {
-	parts := strings.Split(strings.Trim(request.URL.Path, "/"), "/")
-	if len(parts) < 3 {
+	parts := strings.Split(strings.TrimPrefix(request.URL.Path, "/"), "/")
+	if len(parts) != 3 || (parts[2] != "confirm" && parts[2] != "cancel" && parts[2] != "errors.csv") {
 		http.NotFound(writer, request)
 		return
 	}
@@ -167,40 +176,50 @@ func (routes *CSVRoutes) importAction(writer http.ResponseWriter, request *http.
 		http.Error(writer, "authentication required", http.StatusUnauthorized)
 		return
 	}
-	if parts[2] == "errors.csv" && request.Method == http.MethodGet {
-		routes.errorDownload(writer, request, owner, batchID)
+	method := http.MethodPost
+	if parts[2] == "errors.csv" {
+		method = http.MethodGet
+	}
+	if request.Method != method {
+		writer.Header().Set("Allow", method)
+		http.Error(writer, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if request.Method != http.MethodPost || !routes.config.CSRF.Verify(request, request.FormValue("csrf_token")) {
+	if method == http.MethodGet {
+		routes.errorDownload(request.Context(), writer, owner, batchID)
+		return
+	}
+	if !routes.config.CSRF.Verify(request, submittedCSRF(request)) {
 		http.Error(writer, "CSRF validation failed", http.StatusForbidden)
 		return
 	}
-	version, err := strconv.ParseInt(request.FormValue("version"), 10, 64)
-	if err != nil {
-		http.Error(writer, "stale preview", http.StatusBadRequest)
-		return
-	}
-	switch parts[2] {
-	case "confirm":
-		result, confirmErr := routes.config.Importer.Confirm(request.Context(), owner, batchID, version)
-		if confirmErr != nil {
-			routes.csvError(writer, request, http.StatusConflict, uuid.Nil, csvErrorMessage(confirmErr))
-			return
-		}
-		routes.renderPage(writer, request, http.StatusOK, ui.CSVPageProps{
-			Title:   "Import complete",
-			CSRF:    routes.config.CSRF.Token(request),
-			Message: fmt.Sprintf("Imported %d fuel entries.", result.Rows),
-		})
-	case "cancel":
+	if parts[2] == "cancel" {
 		if cancelErr := routes.config.Importer.Cancel(request.Context(), owner, batchID); cancelErr != nil {
 			routes.csvError(writer, request, http.StatusConflict, uuid.Nil, "This preview is no longer available.")
 			return
 		}
 		http.Redirect(writer, request, "/", http.StatusSeeOther)
-	default:
-		http.NotFound(writer, request)
+		return
 	}
+	version, err := strconv.ParseInt(request.PostFormValue("version"), 10, 64)
+	if err != nil {
+		http.Error(writer, "stale preview", http.StatusBadRequest)
+		return
+	}
+	result, confirmErr := routes.config.Importer.Confirm(request.Context(), owner, batchID, version)
+	if confirmErr != nil {
+		routes.csvError(writer, request, http.StatusConflict, uuid.Nil, csvErrorMessage(confirmErr))
+		return
+	}
+	routes.renderPage(writer, request, http.StatusOK, ui.CSVPageProps{
+		Title:   "Import complete",
+		CSRF:    routes.config.CSRF.Token(request),
+		Message: fmt.Sprintf("Imported %d fuel entries.", result.Rows),
+	})
+}
+
+func submittedCSRF(request *http.Request) string {
+	return cmp.Or(request.PostFormValue("csrf_token"), request.Header.Get("X-CSRF-Token"))
 }
 
 func (routes *CSVRoutes) export(writer http.ResponseWriter, request *http.Request, owner, vehicleID uuid.UUID) {
@@ -211,20 +230,23 @@ func (routes *CSVRoutes) export(writer http.ResponseWriter, request *http.Reques
 		http.Error(writer, "Use YYYY-MM-DD dates for export.", http.StatusBadRequest)
 		return
 	}
-	writer.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	writer.Header().Set("Content-Disposition", exporter.ContentDisposition(vehicleID, from, until))
-	dateRange := exporter.DateRange{From: fromTime, Until: untilTime}
-	if err := routes.config.Exporter.Stream(request.Context(), owner, vehicleID, dateRange, writer); err != nil {
+	if until != "" {
+		untilTime = untilTime.AddDate(0, 0, 1)
+	}
+	if !fromTime.Before(untilTime) {
+		http.Error(writer, "Invalid export range", http.StatusBadRequest)
 		return
 	}
+	streamCSV(writer, exporter.ContentDisposition(vehicleID, from, until), func(out io.Writer) error {
+		dates := exporter.DateRange{From: fromTime, Until: untilTime}
+		return routes.config.Exporter.Stream(request.Context(), owner, vehicleID, dates, out)
+	})
 }
 
 func (routes *CSVRoutes) renderPage(
 	writer http.ResponseWriter, request *http.Request, status int, props ui.CSVPageProps,
 ) {
-	if err := ui.Render(writer, request, status, ui.CSVPage(props)); err != nil {
-		return
-	}
+	renderComponent(writer, request, status, ui.CSVPage(props))
 }
 
 func (routes *CSVRoutes) csvError(
@@ -237,12 +259,8 @@ func (routes *CSVRoutes) csvError(
 		Message:   message,
 	}
 	if isHX(request) {
-		if err := ui.Render(writer, request, status, ui.CSVErrorFragment(props)); err != nil {
-			return
-		}
+		renderComponent(writer, request, status, ui.CSVErrorFragment(props))
 		return
 	}
-	if err := ui.Render(writer, request, status, ui.CSVErrorPage(props)); err != nil {
-		return
-	}
+	renderComponent(writer, request, status, ui.CSVErrorPage(props))
 }

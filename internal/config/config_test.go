@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -14,6 +15,9 @@ func Test_Load_returns_validated_configuration_when_environment_valid(t *testing
 	// Then
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
+	}
+	if configuration.SMTPFrom != "sender@example.com" {
+		t.Error("sender must be independent of SMTP credentials")
 	}
 	if configuration.Server.Address != "127.0.0.1:18080" {
 		t.Errorf("Server.Address = %q, want %q", configuration.Server.Address, "127.0.0.1:18080")
@@ -43,8 +47,6 @@ func Test_Load_returns_field_error_when_required_setting_missing(t *testing.T) {
 	settings := []string{
 		"DATABASE_URL",
 		"APP_BASE_URL",
-		"SESSION_SECRET",
-		"CSRF_SECRET",
 		"SMTP_URL",
 	}
 
@@ -52,7 +54,9 @@ func Test_Load_returns_field_error_when_required_setting_missing(t *testing.T) {
 		t.Run(setting, func(t *testing.T) {
 			// Given
 			setValidEnvironment(t)
-			t.Setenv(setting, "")
+			if err := os.Unsetenv(setting); err != nil {
+				t.Fatal(err)
+			}
 
 			// When
 			_, err := Load()
@@ -76,9 +80,10 @@ func Test_Load_returns_field_error_when_setting_malformed(t *testing.T) {
 	}{
 		{name: "database URL", setting: "DATABASE_URL", value: "http://database.example"},
 		{name: "base URL", setting: "APP_BASE_URL", value: "ftp://app.example"},
+		{name: "implicit TLS unsupported", setting: "SMTP_URL", value: "smtps://mail.example:465"},
+		{name: "invalid sender", setting: "SMTP_FROM", value: "smtp-login"},
+		{name: "header injection", setting: "SMTP_FROM", value: "a@example.com\r\nBcc: x@example.com"},
 		{name: "SMTP URL", setting: "SMTP_URL", value: "https://mail.example"},
-		{name: "session secret", setting: "SESSION_SECRET", value: "too-short"},
-		{name: "CSRF secret", setting: "CSRF_SECRET", value: "too-short"},
 		{name: "read header timeout", setting: "HTTP_READ_HEADER_TIMEOUT", value: "not-a-duration"},
 		{name: "read timeout", setting: "HTTP_READ_TIMEOUT", value: "not-a-duration"},
 		{name: "write timeout", setting: "HTTP_WRITE_TIMEOUT", value: "not-a-duration"},
@@ -112,8 +117,7 @@ func setValidEnvironment(t *testing.T) {
 	t.Setenv("PORT", "18080")
 	t.Setenv("DATABASE_URL", "postgres://fueltracker:password@127.0.0.1:5432/fueltracker?sslmode=disable")
 	t.Setenv("APP_BASE_URL", "http://127.0.0.1:18080")
-	t.Setenv("SESSION_SECRET", "session-secret-for-tests-must-be-long")
-	t.Setenv("CSRF_SECRET", "csrf-secret-for-tests-must-be-long---")
-	t.Setenv("SMTP_URL", "smtp://127.0.0.1:1025")
+	t.Setenv("SMTP_URL", "smtp://username@127.0.0.1:1025")
+	t.Setenv("SMTP_FROM", "sender@example.com")
 	t.Setenv("HTTP_READ_TIMEOUT", "11s")
 }

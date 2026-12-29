@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"gitlab.com/fueltracker/fueltracker/internal/fuelentry"
 	"gitlab.com/fueltracker/fueltracker/internal/httpserver"
 	"gitlab.com/fueltracker/fueltracker/internal/security"
 	"gitlab.com/fueltracker/fueltracker/internal/store"
@@ -143,7 +144,7 @@ func TestStore_entries_cursor_rollback_deadline_and_concurrency(t *testing.T) {
 
 func TestStore_readiness_and_pool_close_use_live_database(t *testing.T) {
 	f := newStoreFixture(t)
-	ready := httpserver.Routes(func(ctx context.Context) error { return store.Ready(ctx, f.pool.Pool()) })
+	ready := httpserver.RoutesWithAPIAndWeb(nil, nil, func(ctx context.Context) error { return store.Ready(ctx, f.pool.Pool()) })
 	response := httptest.NewRecorder()
 	ready.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/health/ready", nil))
 	require.Equal(t, http.StatusOK, response.Code)
@@ -162,3 +163,33 @@ func createEntry(t *testing.T, s *store.Store, owner, vehicle uuid.UUID, occurre
 }
 
 func stringValue(value string) *string { return &value }
+
+func TestHistoryFiltersBeforePagination(t *testing.T) {
+	f := newStoreFixture(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	f.createVehicle(t, "Truck")
+	for i := range 3 {
+		status := "full"
+		if i == 2 {
+			status = "partial"
+		}
+		_, err := f.pool.CreateEntry(ctx, store.EntryInput{ID: uuid.New(), UserID: f.owner, VehicleID: f.vehicle, OccurredAt: now.Add(time.Duration(i) * time.Hour), FillStatus: status, VehicleMode: "odometer", DistanceInput: stringValue("100"), DistanceUnit: stringValue("km"), Volume: stringValue("10"), VolumeUnit: stringValue("l"), Tags: []string{"commute"}})
+		require.NoError(t, err)
+	}
+	service := fuelentry.NewService(f.pool, time.Now)
+	filter := store.EntryFilter{Status: "full", Mode: "odometer", Tag: "COMMUTE"}
+	first, err := service.ListFiltered(ctx, f.owner, f.vehicle, filter, nil, 1)
+	require.NoError(t, err)
+	require.Len(t, first.Entries, 1)
+	require.True(t, first.Entries[0].OccurredAt.Equal(now.Add(time.Hour)))
+	require.NotNil(t, first.NextCursor)
+	next, err := service.ListFiltered(ctx, f.owner, f.vehicle, filter, first.NextCursor, 1)
+	require.NoError(t, err)
+	require.Len(t, next.Entries, 1)
+	require.True(t, next.Entries[0].OccurredAt.Equal(now))
+	filter.Mode = "trip"
+	excluded, err := service.ListFiltered(ctx, f.owner, f.vehicle, filter, nil, 1)
+	require.NoError(t, err)
+	require.Empty(t, excluded.Entries)
+}

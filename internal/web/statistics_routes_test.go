@@ -23,14 +23,8 @@ func TestStatisticsRoutes_render_accessible_vehicle_report(t *testing.T) {
 		statsInputForWeb(t, "2026-01-10T12:00:00Z", "110", "10", "full", "4", "USD"),
 		statsInputForWeb(t, "2026-01-20T12:00:00Z", "130", "10", "full", "5", "EUR"),
 	}}
-	routes := NewStatisticsRoutes(StatisticsConfig{Service: statistics.NewService(repository)})
-	request := httptest.NewRequest(http.MethodGet, "/vehicles/"+vehicleID.String()+"/statistics?from=2026-01-01&until=2026-02-01", nil)
-	request = request.WithContext(auth.WithPrincipal(request.Context(), auth.Principal{UserID: auth.UserID(ownerID.String())}))
-	recorder := httptest.NewRecorder()
-
-	// When the report page is requested.
-	routes.ServeHTTP(recorder, request)
-
+	routes := NewStatisticsRoutes(StatisticsConfig{Service: statistics.NewService(repository), CSRF: fixedCSRF{}})
+	recorder := serveWebRequest(routes, ownerID, http.MethodGet, "/vehicles/"+vehicleID.String()+"/statistics?from=2026-01-01&until=2026-02-01", "")
 	// Then each visual series has a canvas, summary, and equivalent table.
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", recorder.Code)
@@ -70,6 +64,29 @@ func statsInputForWeb(
 	}
 }
 
+func TestStatisticsRequestValidation(t *testing.T) {
+	routes := NewStatisticsRoutes(StatisticsConfig{Service: statistics.NewService(&reportRepository{}), CSRF: fixedCSRF{}})
+	owner, id := uuid.New(), uuid.NewString()
+	path := "/vehicles/" + id + "/statistics"
+	for _, test := range []struct {
+		method, path string
+		want         int
+	}{
+		{"POST", path, 405},
+		{"GET", "/other/" + id + "/statistics", 404},
+		{"GET", path + "-extra", 404},
+		{"GET", path + "?from=2026-01-01&until=2026-01-01", 400},
+		{"GET", path + "?from=2026-01-02&until=2026-01-01", 400},
+		{"GET", path + "?volume=bad", 400},
+		{"GET", path + "?distance=bad", 400},
+		{"GET", path + "?economy=bad", 400},
+	} {
+		if got := serveWebRequest(routes, owner, test.method, test.path, "").Code; got != test.want {
+			t.Errorf("%s %s = %d, want %d", test.method, test.path, got, test.want)
+		}
+	}
+}
+
 func TestStatisticsTripFromDashboard(t *testing.T) {
 	end := time.Now().UTC().Truncate(24 * time.Hour)
 	entries := []store.StatsInput{
@@ -79,7 +96,7 @@ func TestStatisticsTripFromDashboard(t *testing.T) {
 	for i := range entries {
 		entries[i].VehicleMode = "trip"
 	}
-	routes := NewStatisticsRoutes(StatisticsConfig{Service: statistics.NewService(&reportRepository{entries: entries})})
+	routes := NewStatisticsRoutes(StatisticsConfig{Service: statistics.NewService(&reportRepository{entries: entries}), CSRF: fixedCSRF{}})
 	path := "/vehicles/" + uuid.NewString() + "/statistics"
 	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: auth.UserID(uuid.NewString())})
 	for _, query := range []string{"", "?from=" + entries[1].OccurredAt.Format(time.DateOnly) + "&until=" + end.Format(time.DateOnly)} {

@@ -22,38 +22,31 @@ func RoutesWithAPIAndWeb(apiHandler, webHandler http.Handler, readiness ...func(
 			http.Error(writer, "frontend unavailable", http.StatusInternalServerError)
 		})
 	}
-	if webHandler != nil {
-		mux.Handle("/", http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-			isOpenAPI := request.URL.Path == "/docs/api/openapi.yaml" || request.URL.Path == "/api/openapi.yaml"
-			if strings.Contains(request.URL.Path, ".") && !isOpenAPI {
-				assets.ServeHTTP(writer, request)
-				return
-			}
-			webHandler.ServeHTTP(writer, request)
-		}))
-	}
 	if webHandler == nil {
 		mux.Handle("/", assets)
-	}
-	ready := func(http.ResponseWriter, *http.Request) {}
-	if len(readiness) > 0 && readiness[0] != nil {
-		ready = func(writer http.ResponseWriter, request *http.Request) {
-			if err := readiness[0](request.Context()); err != nil {
-				writer.Header().Set("Content-Type", "application/json")
-				writer.WriteHeader(http.StatusServiceUnavailable)
-				if _, err := writer.Write([]byte("{\"status\":\"unavailable\"}\n")); err != nil {
-					return
-				}
+	} else {
+		for _, path := range []string{"/app.js", "/theme.js", "/styles.css", "/favicon.ico"} {
+			mux.Handle("GET "+path, assets)
+		}
+		mux.HandleFunc("GET /assets/{font}", func(w http.ResponseWriter, r *http.Request) {
+			font := r.PathValue("font")
+			if strings.Contains(font, "/") || !strings.HasSuffix(font, ".woff2") {
+				http.NotFound(w, r)
 				return
 			}
-			writer.Header().Set("Content-Type", "application/json")
-			writer.WriteHeader(http.StatusOK)
-			if _, err := writer.Write([]byte("{\"status\":\"ready\"}\n")); err != nil {
+			assets.ServeHTTP(w, r)
+		})
+		mux.Handle("/", webHandler)
+	}
+	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
+		for _, probe := range readiness {
+			if probe != nil && probe(r.Context()) != nil {
+				writeStatus(w, http.StatusServiceUnavailable, `{"status":"unavailable"}`)
 				return
 			}
 		}
-	}
-	mux.HandleFunc("GET /health/ready", ready)
+		writeStatus(w, http.StatusOK, `{"status":"ready"}`)
+	})
 	return mux
 }
 

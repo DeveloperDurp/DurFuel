@@ -203,7 +203,7 @@ func newMountedE2EServer(t *testing.T, limiter *security.RateLimiter, timeout ti
 	logs := &bytes.Buffer{}
 	outer := httpserver.New(httpserver.Config{Address: "127.0.0.1:0"}, httpserver.Dependencies{
 		Clock: e2eClock{now: time.Unix(100, 0).UTC()}, IDs: httpserver.RandomIDs{}, Logger: slog.New(slog.NewTextHandler(logs, nil)),
-	}, httpserver.RoutesWithAPI(handler))
+	}, httpserver.RoutesWithAPIAndWeb(handler, nil))
 	server := httptest.NewServer(outer.Handler())
 	t.Cleanup(server.Close)
 	return server, token, logs

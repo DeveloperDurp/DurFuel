@@ -7,14 +7,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"sync/atomic"
 	"time"
 
-	"gitlab.com/fueltracker/fueltracker/internal/account"
 	"gitlab.com/fueltracker/fueltracker/internal/clock"
 	"gitlab.com/fueltracker/fueltracker/internal/telemetry"
 )
@@ -52,7 +50,6 @@ func (RandomIDs) NewID() (string, error) {
 
 // Dependencies are injected process dependencies used by HTTP middleware.
 type Dependencies struct {
-	Account *account.Service
 	Clock   clock.Clock
 	IDs     IDGenerator
 	Logger  *slog.Logger
@@ -100,16 +97,6 @@ func New(configuration Config, dependencies Dependencies, routes http.Handler) *
 	}
 }
 
-// Routes returns the routes available before application features are wired.
-func Routes(readiness ...func(context.Context) error) http.Handler {
-	return RoutesWithAPI(nil, readiness...)
-}
-
-// RoutesWithAPI mounts the API before the frontend catch-all route.
-func RoutesWithAPI(apiHandler http.Handler, readiness ...func(context.Context) error) http.Handler {
-	return RoutesWithAPIAndWeb(apiHandler, nil, readiness...)
-}
-
 // Handler exposes the protected handler for in-process tests and embeddings.
 func (s *Server) Handler() http.Handler {
 	return s.httpServer.Handler
@@ -153,9 +140,5 @@ func serveError(err error) error {
 }
 
 func liveness(writer http.ResponseWriter, _ *http.Request) {
-	writer.Header().Set("Content-Type", "application/json")
-	writer.WriteHeader(http.StatusOK)
-	if _, err := io.WriteString(writer, "{\"status\":\"ok\"}\n"); err != nil {
-		return
-	}
+	writeStatus(writer, http.StatusOK, `{"status":"ok"}`)
 }

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -10,19 +11,21 @@ import (
 
 	"gitlab.com/fueltracker/fueltracker/internal/statistics"
 	"gitlab.com/fueltracker/fueltracker/internal/ui"
+	"gitlab.com/fueltracker/fueltracker/internal/vehicle"
 )
 
 // StatisticsConfig supplies the report calculation seam.
-type StatisticsConfig struct{ Service *statistics.Service }
+type StatisticsConfig struct {
+	Service *statistics.Service
+	CSRF    CSRF
+}
 
 // StatisticsRoutes serves owner-scoped vehicle reports.
-type StatisticsRoutes struct {
-	service *statistics.Service
-}
+type StatisticsRoutes struct{ StatisticsConfig }
 
 // NewStatisticsRoutes constructs the report HTML boundary.
 func NewStatisticsRoutes(config StatisticsConfig) http.Handler {
-	return &StatisticsRoutes{service: config.Service}
+	return &StatisticsRoutes{config}
 }
 
 func (routes *StatisticsRoutes) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -31,14 +34,16 @@ func (routes *StatisticsRoutes) ServeHTTP(writer http.ResponseWriter, request *h
 		http.Error(writer, "authentication required", http.StatusUnauthorized)
 		return
 	}
-	rawVehicleID := request.PathValue("id")
-	if rawVehicleID == "" {
-		parts := strings.Split(strings.Trim(request.URL.Path, "/"), "/")
-		if len(parts) == 3 {
-			rawVehicleID = parts[1]
-		}
+	parts := strings.Split(strings.TrimPrefix(request.URL.Path, "/"), "/")
+	if len(parts) != 3 || parts[0] != "vehicles" || parts[2] != "statistics" {
+		http.NotFound(writer, request)
+		return
 	}
-	vehicleID, err := uuid.Parse(rawVehicleID)
+	if request.Method != http.MethodGet {
+		http.Error(writer, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	vehicleID, err := uuid.Parse(parts[1])
 	if err != nil {
 		http.NotFound(writer, request)
 		return
@@ -48,7 +53,7 @@ func (routes *StatisticsRoutes) ServeHTTP(writer http.ResponseWriter, request *h
 		http.Error(writer, "invalid report range", http.StatusBadRequest)
 		return
 	}
-	report, err := routes.service.Report(request.Context(), query)
+	report, err := routes.Service.Report(request.Context(), query)
 	if err != nil {
 		http.Error(writer, "report unavailable", http.StatusInternalServerError)
 		return
@@ -59,13 +64,9 @@ func (routes *StatisticsRoutes) ServeHTTP(writer http.ResponseWriter, request *h
 		http.Error(writer, "report unavailable", http.StatusInternalServerError)
 		return
 	}
-	csrf := ""
-	if cookie, cookieErr := request.Cookie(csrfCookie); cookieErr == nil {
-		csrf = cookie.Value
-	}
 	hx := isHX(request)
 	props := ui.StatisticsPageProps{
-		CSRF:      csrf,
+		CSRF:      routes.CSRF.Token(request),
 		VehicleID: vehicleID,
 		Query:     query,
 		Report:    displayReport,
@@ -76,9 +77,7 @@ func (routes *StatisticsRoutes) ServeHTTP(writer http.ResponseWriter, request *h
 	if hx {
 		component = ui.StatisticsReportFragment(props)
 	}
-	if renderErr := ui.Render(writer, request, http.StatusOK, component); renderErr != nil {
-		return
-	}
+	renderComponent(writer, request, http.StatusOK, component)
 }
 
 func reportQuery(request *http.Request, owner, vehicleID uuid.UUID) (statistics.Request, error) {
@@ -102,21 +101,24 @@ func reportQuery(request *http.Request, owner, vehicleID uuid.UUID) (statistics.
 	if values.Get("mode") == string(statistics.ModeTrip) {
 		mode = statistics.ModeTrip
 	}
-	distance, volume, economy := values.Get("distance"), values.Get("volume"), values.Get("economy")
-	if distance == "" {
-		distance = "km"
+	if !start.Before(end) {
+		return statistics.Request{}, statistics.ErrInvalidRange
 	}
-	if volume == "" {
-		volume = "l"
+	distance, err := vehicle.ParseDistanceUnit(cmp.Or(values.Get("distance"), "km"))
+	if err != nil {
+		return statistics.Request{}, err
 	}
-	if economy == "" {
-		economy = "distance_per_volume"
+	volume, err := vehicle.ParseVolumeUnit(cmp.Or(values.Get("volume"), "l"))
+	if err != nil {
+		return statistics.Request{}, err
+	}
+	economy, err := vehicle.ParseEconomyUnit(cmp.Or(values.Get("economy"), "distance_per_volume"))
+	if err != nil {
+		return statistics.Request{}, err
 	}
 	return statistics.Request{
 		From: start, Until: end, OwnerID: owner, VehicleID: vehicleID, Mode: mode,
-		DistanceUnit: distance, VolumeUnit: volume, EconomyUnit: economy,
+		DistanceUnit: string(distance), VolumeUnit: string(volume), EconomyUnit: string(economy),
 		RollingWindow: 30 * 24 * time.Hour, Location: time.UTC,
 	}, nil
 }
-
-var _ http.Handler = (*StatisticsRoutes)(nil)

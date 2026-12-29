@@ -29,8 +29,6 @@ required environment variables and rollout steps):
 
 ```bash
 export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
-export SESSION_SECRET="$(openssl rand -base64 32)"
-export CSRF_SECRET="$(openssl rand -base64 32)"
 docker build --tag fueltracker:local .
 docker compose up -d --wait
 ```

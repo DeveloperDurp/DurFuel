@@ -13,9 +13,11 @@ test("protected settings and developer docs use the fixture server", async ({
 
   const docs = await request.get("/docs/api")
   expect(docs.ok()).toBeTruthy()
-  const digest = docs.headers()["etag"]?.replaceAll('"', "")
-  expect(digest).toMatch(/^[a-f0-9]{64}$/)
+  expect(docs.headers()["etag"]).toBeUndefined()
   const openapi = await request.get("/docs/api/openapi.yaml")
+  const digest = openapi.headers()["etag"]?.replaceAll('"', "")
+  expect(digest).toMatch(/^[a-f0-9]{64}$/)
+  expect(await docs.text()).toContain(digest)
   expect(openapi.headers()["content-type"]).toContain("application/yaml")
   expect(
     createHash("sha256")

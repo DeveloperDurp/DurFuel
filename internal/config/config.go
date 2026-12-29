@@ -6,29 +6,25 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/mail"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/caarlos0/env/v11"
 )
 
-const minimumSecretLength = 32
-
 var errInvalidConfiguration = errors.New("invalid configuration")
 
 // Config is validated process configuration. Construct it only with Load.
 type Config struct {
-	DatabaseURL   url.URL
-	AppBaseURL    url.URL
-	SMTPURL       url.URL
-	SessionSecret Secret
-	CSRFSecret    Secret
-	Server        Server
-	LogLevel      slog.Level
-	Environment   string
-	OTELService   string
-	OTELEndpoint  string
+	DatabaseURL url.URL
+	AppBaseURL  url.URL
+	SMTPURL     url.URL
+	SMTPFrom    string
+	Server      Server
+	LogLevel    slog.Level
 }
 
 // Server contains HTTP listener and lifecycle settings.
@@ -41,27 +37,13 @@ type Server struct {
 	ShutdownTimeout   time.Duration
 }
 
-// Secret is an opaque configuration secret that cannot be formatted accidentally.
-type Secret struct {
-	value string
-}
-
-// Bytes returns a copy suitable for a cryptographic operation.
-func (s Secret) Bytes() []byte {
-	return []byte(s.value)
-}
-
 type rawConfig struct {
 	Host              string        `env:"HOST" envDefault:"127.0.0.1"`
 	DatabaseURL       string        `env:"DATABASE_URL,required"`
 	AppBaseURL        string        `env:"APP_BASE_URL,required"`
-	SessionSecret     string        `env:"SESSION_SECRET,required"`
-	CSRFSecret        string        `env:"CSRF_SECRET,required"`
+	SMTPFrom          string        `env:"SMTP_FROM" envDefault:"noreply@localhost"`
 	SMTPURL           string        `env:"SMTP_URL,required"`
 	LogLevel          string        `env:"LOG_LEVEL" envDefault:"info"`
-	Environment       string        `env:"ENVIRONMENT" envDefault:"development"`
-	OTELService       string        `env:"OTEL_SERVICE_NAME" envDefault:"fueltracker"`
-	OTELEndpoint      string        `env:"OTEL_EXPORTER_OTLP_ENDPOINT"`
 	ReadHeaderTimeout time.Duration `env:"HTTP_READ_HEADER_TIMEOUT" envDefault:"5s"`
 	ReadTimeout       time.Duration `env:"HTTP_READ_TIMEOUT" envDefault:"15s"`
 	WriteTimeout      time.Duration `env:"HTTP_WRITE_TIMEOUT" envDefault:"30s"`
@@ -109,15 +91,13 @@ func parse(raw rawConfig) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	smtpURL, err := parseURL("SMTP_URL", raw.SMTPURL, "smtp", "smtps")
+	smtpURL, err := parseURL("SMTP_URL", raw.SMTPURL, "smtp")
 	if err != nil {
 		return Config{}, err
 	}
-	if sessionError := validateSecret("SESSION_SECRET", raw.SessionSecret); sessionError != nil {
-		return Config{}, sessionError
-	}
-	if csrfError := validateSecret("CSRF_SECRET", raw.CSRFSecret); csrfError != nil {
-		return Config{}, csrfError
+	from, err := mail.ParseAddress(raw.SMTPFrom)
+	if err != nil || from.Address != raw.SMTPFrom {
+		return Config{}, invalid("SMTP_FROM")
 	}
 	if durationError := validateDurations(raw); durationError != nil {
 		return Config{}, durationError
@@ -137,36 +117,23 @@ func parse(raw rawConfig) (Config, error) {
 			IdleTimeout:       raw.IdleTimeout,
 			ShutdownTimeout:   raw.ShutdownTimeout,
 		},
-		DatabaseURL:   databaseURL,
-		AppBaseURL:    appBaseURL,
-		SMTPURL:       smtpURL,
-		SessionSecret: Secret{value: raw.SessionSecret},
-		CSRFSecret:    Secret{value: raw.CSRFSecret},
-		LogLevel:      logLevel,
-		Environment:   raw.Environment,
-		OTELService:   raw.OTELService,
-		OTELEndpoint:  raw.OTELEndpoint,
+		DatabaseURL: databaseURL,
+		AppBaseURL:  appBaseURL,
+		SMTPURL:     smtpURL,
+		SMTPFrom:    from.Address,
+		LogLevel:    logLevel,
 	}, nil
 }
 
 func parseURL(field, raw string, schemes ...string) (url.URL, error) {
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host == "" {
+	if err != nil || parsed.Hostname() == "" {
 		return url.URL{}, invalid(field)
 	}
-	for _, scheme := range schemes {
-		if parsed.Scheme == scheme {
-			return *parsed, nil
-		}
+	if !slices.Contains(schemes, parsed.Scheme) {
+		return url.URL{}, invalid(field)
 	}
-	return url.URL{}, invalid(field)
-}
-
-func validateSecret(field, value string) error {
-	if len(value) < minimumSecretLength {
-		return invalid(field)
-	}
-	return nil
+	return *parsed, nil
 }
 
 func validateDurations(raw rawConfig) error {
@@ -194,19 +161,12 @@ func invalid(field string) error {
 
 func environmentName(field string) string {
 	names := map[string]string{
-		"Host":              "HOST",
 		"Port":              "PORT",
-		"DatabaseURL":       "DATABASE_URL",
-		"AppBaseURL":        "APP_BASE_URL",
-		"SessionSecret":     "SESSION_SECRET",
-		"CSRFSecret":        "CSRF_SECRET",
-		"SMTPURL":           "SMTP_URL",
 		"ReadHeaderTimeout": "HTTP_READ_HEADER_TIMEOUT",
 		"ReadTimeout":       "HTTP_READ_TIMEOUT",
 		"WriteTimeout":      "HTTP_WRITE_TIMEOUT",
 		"IdleTimeout":       "HTTP_IDLE_TIMEOUT",
 		"ShutdownTimeout":   "HTTP_SHUTDOWN_TIMEOUT",
-		"LogLevel":          "LOG_LEVEL",
 	}
 	return names[field]
 }

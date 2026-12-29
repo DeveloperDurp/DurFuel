@@ -579,11 +579,7 @@ engine run --rm --user=0 --network=none --cap-drop=ALL --cap-add=CHOWN \
 
 # Generate per-stack secrets privately under $state and populate the runtime volume via stdin.
 pg_password=$(openssl rand -hex 24)
-session_secret=$(openssl rand -hex 32)
-csrf_secret=$(openssl rand -hex 32)
 printf '%s\n' "$pg_password" >"$state/postgres-password"
-printf '%s\n' "$session_secret" >"$state/session-secret"
-printf '%s\n' "$csrf_secret" >"$state/csrf-secret"
 database_url="postgres://fueltracker:${pg_password}@${postgres}:5432/fueltracker?sslmode=disable"
 
 engine run --rm --user=65532:65532 --network=none --read-only \
@@ -594,17 +590,11 @@ engine run --rm --user=65532:65532 --network=none --read-only \
         umask 077
         IFS= read -r pg_pw
         IFS= read -r db_url
-        IFS= read -r sess
-        IFS= read -r csrf
         printf "%s\n" "$pg_pw" > /run/durfuel/postgres-password
         printf "%s\n" "$db_url" > /run/durfuel/database-url
-        printf "%s\n" "$sess" > /run/durfuel/session-secret
-        printf "%s\n" "$csrf" > /run/durfuel/csrf-secret
     ' <<EOF
 $pg_password
 $database_url
-$session_secret
-$csrf_secret
 EOF
 
 # Start isolated PostgreSQL (private to stack network, password read from file, never in argv/env).
@@ -721,15 +711,11 @@ EOF
         --health-interval=10s --health-timeout=3s --health-start-period=10s --health-retries=6 \
         --env HOST=0.0.0.0 \
         --env PORT=8080 \
-        --env ENVIRONMENT=development \
         --env "SMTP_URL=smtp://${mailpit}:1025" \
-        --env OTEL_SERVICE_NAME=fueltracker \
         --entrypoint /bin/sh "$image" -c '
             APP_BASE_URL=$(cat /run/durfuel/app-base-url)
             DATABASE_URL=$(cat /run/durfuel/database-url)
-            SESSION_SECRET=$(cat /run/durfuel/session-secret)
-            CSRF_SECRET=$(cat /run/durfuel/csrf-secret)
-            export APP_BASE_URL DATABASE_URL SESSION_SECRET CSRF_SECRET
+            export APP_BASE_URL DATABASE_URL
             exec /usr/local/bin/fueltracker serve
         ' >/dev/null
     remember container "$app"

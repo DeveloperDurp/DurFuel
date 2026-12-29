@@ -4,6 +4,10 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+
+	"github.com/google/uuid"
+
+	"gitlab.com/fueltracker/fueltracker/internal/web"
 )
 
 const contentSecurityPolicy = "base-uri 'self'; default-src 'self'; form-action 'self'; " +
@@ -11,7 +15,7 @@ const contentSecurityPolicy = "base-uri 'self'; default-src 'self'; form-action 
 	"script-src 'self'; style-src 'self'"
 
 func securityBoundary(configuration Config, next http.Handler) http.Handler {
-	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		setSecurityHeaders(writer.Header(), configuration.Production)
 		if configuration.TrustedHost != "" && !sameAuthority(request.Host, configuration.TrustedHost) {
 			http.Error(writer, "bad request", http.StatusBadRequest)
@@ -27,16 +31,28 @@ func securityBoundary(configuration Config, next http.Handler) http.Handler {
 				return
 			}
 		}
-		if configuration.MaxBodyBytes > 0 && request.ContentLength > configuration.MaxBodyBytes {
-			http.Error(writer, "request body too large", http.StatusRequestEntityTooLarge)
-			return
+		limit := configuration.MaxBodyBytes
+		if limit > 0 {
+			if csvUpload(request) {
+				limit = web.CSVMaxBodyBytes
+			}
+			if request.ContentLength > limit {
+				http.Error(writer, "request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			request.Body = http.MaxBytesReader(writer, request.Body, limit)
 		}
 		next.ServeHTTP(writer, request)
 	})
-	if configuration.MaxBodyBytes > 0 {
-		return http.MaxBytesHandler(handler, configuration.MaxBodyBytes)
+}
+
+func csvUpload(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
 	}
-	return handler
+	path, ok := strings.CutPrefix(r.URL.Path, "/vehicles/")
+	id, suffix, found := strings.Cut(path, "/")
+	return ok && found && suffix == "data" && uuid.Validate(id) == nil
 }
 
 func setSecurityHeaders(header http.Header, production bool) {

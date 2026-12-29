@@ -93,8 +93,7 @@ func (f *fakeAccount) ResetPassword(_ context.Context, input account.ResetPasswo
 	f.mu.Unlock()
 	return auth.UserID(testUser.String()), nil
 }
-func (*fakeAccount) Logout(context.Context, string) error         { return nil }
-func (*fakeAccount) LogoutAll(context.Context, auth.UserID) error { return nil }
+func (*fakeAccount) Logout(context.Context, string) error { return nil }
 func (*fakeAccount) Sessions(context.Context, auth.UserID) ([]account.Session, error) {
 	return []account.Session{{
 		ID:        uuid.MustParse("00000000-0000-0000-0000-000000000021"),
@@ -169,32 +168,19 @@ func (f *fakeVehicles) Create(_ context.Context, owner uuid.UUID, input vehicle.
 	return created, nil
 }
 
-func (f *fakeVehicles) Update(
-	_ context.Context, owner uuid.UUID, vehicleID uuid.UUID, input vehicle.Input, version int64,
+func (f *fakeVehicles) UpdateWithMode(
+	_ context.Context, owner uuid.UUID, vehicleID uuid.UUID, input vehicle.Input, _ bool, version int64,
 ) (vehicle.Vehicle, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for index := range f.vehicles {
 		if f.vehicles[index].ID == vehicleID && f.vehicles[index].OwnerID == owner {
+			f.vehicles[index].Mode = vehicle.TrackingMode(input.Mode)
 			f.vehicles[index].Nickname = input.Nickname
 			f.vehicles[index].Make = input.Make
 			f.vehicles[index].Model = input.Model
 			f.vehicles[index].Year = input.Year
 			f.vehicles[index].Version = version + 1
-			return f.vehicles[index], nil
-		}
-	}
-	return vehicle.Vehicle{}, errors.New("not found")
-}
-
-func (f *fakeVehicles) ChangeMode(
-	_ context.Context, owner uuid.UUID, vehicleID uuid.UUID, mode string, _ bool, version int64,
-) (vehicle.Vehicle, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for index := range f.vehicles {
-		if f.vehicles[index].ID == vehicleID && f.vehicles[index].OwnerID == owner {
-			f.vehicles[index].Mode, f.vehicles[index].Version = vehicle.TrackingMode(mode), version+1
 			return f.vehicles[index], nil
 		}
 	}
@@ -319,7 +305,9 @@ func main() {
 		Importer: csvFake, Exporter: csvFake, Vehicles: csvFake, CSRF: httpserver.CookieCSRF{},
 	})
 	statsService := statistics.NewService(entriesFake)
-	statisticsRoutes := webui.NewStatisticsRoutes(webui.StatisticsConfig{Service: statsService})
+	statisticsRoutes := webui.NewStatisticsRoutes(webui.StatisticsConfig{
+		Service: statsService, CSRF: httpserver.CookieCSRF{},
+	})
 	patService := security.NewPATService(patStore, fixtureClock{})
 	web := httpserver.NewWebHandler(httpserver.WebDependencies{
 		Account: accountFake, Vehicles: vehicleFake, Dashboard: statsService, CSV: csvRoutes,

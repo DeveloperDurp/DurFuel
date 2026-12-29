@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -12,28 +13,32 @@ import (
 	"gitlab.com/fueltracker/fueltracker/internal/ui"
 )
 
-func (h *WebHandler) tokens(writer http.ResponseWriter, request *http.Request) {
+func (h *webHandler) tokens(writer http.ResponseWriter, request *http.Request) {
 	principal, ok := h.principal(request)
 	if !ok {
 		http.Redirect(writer, request, "/login", http.StatusSeeOther)
 		return
 	}
 	h.noStore(writer)
+	if h.deps.PATs == nil {
+		http.NotFound(writer, request)
+		return
+	}
 	items, err := h.deps.PATs.ListPATs(request.Context(), string(principal.UserID))
 	if err != nil {
 		h.renderView(writer, request, http.StatusUnprocessableEntity, ui.TokensPage(ui.TokensPageProps{
-			Title: "Personal access tokens", CSRF: h.requestCSRF(request),
+			Title: "Personal access tokens", CSRF: csrfFromRequest(request),
 			Error: "Tokens are temporarily unavailable.",
 		}))
 		return
 	}
 	h.renderView(writer, request, http.StatusOK, ui.TokensPage(ui.TokensPageProps{
-		Title: "Personal access tokens", CSRF: h.requestCSRF(request),
-		Message: h.takeFlash(request), Tokens: items,
+		Title: "Personal access tokens", CSRF: csrfFromRequest(request),
+		Message: h.takeFlash(writer, request), Tokens: items,
 	}))
 }
 
-func (h *WebHandler) tokenCreate(writer http.ResponseWriter, request *http.Request) {
+func (h *webHandler) tokenCreate(writer http.ResponseWriter, request *http.Request) {
 	principal, ok := h.principal(request)
 	if !ok {
 		http.Redirect(writer, request, "/login", http.StatusSeeOther)
@@ -71,11 +76,11 @@ func (h *WebHandler) tokenCreate(writer http.ResponseWriter, request *http.Reque
 		items = listed
 	}
 	h.renderView(writer, request, http.StatusOK, ui.TokensPage(ui.TokensPageProps{
-		Title: "Token created", CSRF: h.requestCSRF(request), Secret: secret, Tokens: items,
+		Title: "Token created", CSRF: csrfFromRequest(request), Secret: secret, Tokens: items,
 	}))
 }
 
-func (h *WebHandler) renderTokenError(writer http.ResponseWriter, request *http.Request, userID, message string) {
+func (h *webHandler) renderTokenError(writer http.ResponseWriter, request *http.Request, userID, message string) {
 	var items []security.PATRecord
 	if h.deps.PATs != nil {
 		if listed, err := h.deps.PATs.ListPATs(request.Context(), userID); err == nil {
@@ -83,11 +88,11 @@ func (h *WebHandler) renderTokenError(writer http.ResponseWriter, request *http.
 		}
 	}
 	h.renderView(writer, request, http.StatusUnprocessableEntity, ui.TokensPage(ui.TokensPageProps{
-		Title: "Personal access tokens", CSRF: h.requestCSRF(request), Error: message, Tokens: items,
+		Title: "Personal access tokens", CSRF: csrfFromRequest(request), Error: message, Tokens: items,
 	}))
 }
 
-func (h *WebHandler) tokenRevoke(writer http.ResponseWriter, request *http.Request) {
+func (h *webHandler) tokenRevoke(writer http.ResponseWriter, request *http.Request) {
 	principal, ok := h.principal(request)
 	if !ok {
 		http.Redirect(writer, request, "/login", http.StatusSeeOther)
@@ -107,7 +112,7 @@ func (h *WebHandler) tokenRevoke(writer http.ResponseWriter, request *http.Reque
 	h.redirectOrFlash(writer, request, "/tokens", "Token revoked.")
 }
 
-func (h *WebHandler) sessionRevoke(writer http.ResponseWriter, request *http.Request) {
+func (h *webHandler) sessionRevoke(writer http.ResponseWriter, request *http.Request) {
 	principal, ok := h.principal(request)
 	if !ok {
 		http.Redirect(writer, request, "/login", http.StatusSeeOther)
@@ -133,34 +138,30 @@ func tokenScopes(values []string) []security.Scope {
 	return result
 }
 
-func (h *WebHandler) noStore(writer http.ResponseWriter) {
+func (h *webHandler) noStore(writer http.ResponseWriter) {
 	writer.Header().Set("Cache-Control", "no-store, private")
 	writer.Header().Set("Pragma", "no-cache")
 }
 
-func (h *WebHandler) apiDocs(writer http.ResponseWriter, request *http.Request) {
+func (h *webHandler) apiDocs(writer http.ResponseWriter, request *http.Request) {
 	body := contractapi.ContractBytes()
 	digest := sha256.Sum256(body)
-	etag := `"` + hex.EncodeToString(digest[:]) + `"`
 	_, signedIn := h.principal(request)
 	h.noStore(writer)
-	writer.Header().Set("ETag", etag)
 	csrf := ""
 	if signedIn {
-		csrf = h.requestCSRF(request)
+		csrf = csrfFromRequest(request)
 	}
 	h.renderView(writer, request, http.StatusOK, ui.APIDocsPage(ui.APIDocsPageProps{
 		CSRF: csrf, Digest: hex.EncodeToString(digest[:]), ShowNav: signedIn,
 	}))
 }
 
-func (h *WebHandler) apiOpenAPI(writer http.ResponseWriter, _ *http.Request) {
+func (h *webHandler) apiOpenAPI(writer http.ResponseWriter, request *http.Request) {
 	body := contractapi.ContractBytes()
 	digest := sha256.Sum256(body)
 	writer.Header().Set("Cache-Control", "public, max-age=300")
 	writer.Header().Set("ETag", `"`+hex.EncodeToString(digest[:])+`"`)
 	writer.Header().Set("Content-Type", "application/yaml; charset=utf-8")
-	if _, err := writer.Write(body); err != nil {
-		return
-	}
+	http.ServeContent(writer, request, "openapi.yaml", time.Time{}, bytes.NewReader(body))
 }

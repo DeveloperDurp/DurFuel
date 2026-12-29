@@ -436,7 +436,7 @@ try {
   assert.notEqual(a.port, b.port)
   assert.notEqual(a.url, b.url)
   assert.notEqual(a.mailpit_url, b.mailpit_url)
-  for (const secretFile of ["postgres-password", "session-secret", "csrf-secret"]) {
+  for (const secretFile of ["postgres-password"]) {
     assert.notEqual(
       await readFile(join(a.state_dir, secretFile), "utf8"),
       await readFile(join(b.state_dir, secretFile), "utf8"),
@@ -485,8 +485,6 @@ try {
     for (const secret of [
       login.password,
       (await readFile(join(stack.state_dir, "postgres-password"), "utf8")).trim(),
-      (await readFile(join(stack.state_dir, "session-secret"), "utf8")).trim(),
-      (await readFile(join(stack.state_dir, "csrf-secret"), "utf8")).trim(),
     ]) {
       assert.ok(!statusText.includes(secret), "Status output exposed a secret")
     }

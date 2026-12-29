@@ -7,13 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
 	"gitlab.com/fueltracker/fueltracker/internal/fuelentry"
 	"gitlab.com/fueltracker/fueltracker/internal/ui"
 )
 
-func parseForm(request *http.Request, _ uuid.UUID) (ui.FuelFormValues, fuelentry.Input, error) {
+func parseForm(request *http.Request) (ui.FuelFormValues, fuelentry.Input, error) {
 	if err := request.ParseForm(); err != nil {
 		return ui.FuelFormValues{}, fuelentry.Input{}, fmt.Errorf("form: %w", err)
 	}

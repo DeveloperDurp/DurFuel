@@ -2,19 +2,16 @@ package telemetry
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
-	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
-
-type traceIDKey struct{}
 
 type Registry struct {
 	requests atomic.Uint64
@@ -35,14 +32,17 @@ func (r *Registry) Observe(status int, duration time.Duration) {
 
 func (r *Registry) Handler(writer http.ResponseWriter, _ *http.Request) {
 	writer.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	writer.WriteHeader(http.StatusOK)
-	stat := r.pool.Stat()
-	writeMetric(writer, "fueltracker_http_requests_total", r.requests.Load())
-	writeMetric(writer, "fueltracker_http_errors_total", r.errors.Load())
-	writeMetric(writer, "fueltracker_http_duration_milliseconds_total", r.seconds.Load())
-	writeMetric(writer, "fueltracker_db_pool_acquired_connections", nonNegativeUint64(int64(stat.AcquiredConns())))
-	writeMetric(writer, "fueltracker_db_pool_idle_connections", nonNegativeUint64(int64(stat.IdleConns())))
-	writeMetric(writer, "fueltracker_db_pool_total_connections", nonNegativeUint64(int64(stat.TotalConns())))
+	var body strings.Builder
+	fmt.Fprintf(&body, "fueltracker_http_requests_total %d\nfueltracker_http_errors_total %d\n"+
+		"fueltracker_http_duration_milliseconds_total %d\n", r.requests.Load(), r.errors.Load(), r.seconds.Load())
+	if r.pool != nil {
+		stat := r.pool.Stat()
+		fmt.Fprintf(&body, "fueltracker_db_pool_acquired_connections %d\nfueltracker_db_pool_idle_connections %d\n"+
+			"fueltracker_db_pool_total_connections %d\n", stat.AcquiredConns(), stat.IdleConns(), stat.TotalConns())
+	}
+	if _, err := fmt.Fprint(writer, body.String()); err != nil {
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func RoutePattern(request *http.Request) string {
@@ -50,52 +50,25 @@ func RoutePattern(request *http.Request) string {
 		return request.Pattern
 	}
 	switch {
-	case request.URL.Path == "/health/live":
-		return "GET /health/live"
-	case request.URL.Path == "/health/ready":
-		return "GET /health/ready"
-	case request.URL.Path == "/metrics":
-		return "GET /metrics"
+	case request.URL.Path == "/health/ready", request.URL.Path == "/":
+		return request.Method + " " + request.URL.Path
 	case strings.HasPrefix(request.URL.Path, "/api/v1/"):
 		return "API /api/v1/*"
-	case request.URL.Path == "/":
-		return "GET /"
 	default:
 		return "unknown"
 	}
 }
 
-func TraceID(request *http.Request) string {
-	parts := strings.Split(request.Header.Get("traceparent"), "-")
-	if len(parts) != 4 || len(parts[0]) != 2 || len(parts[1]) != 32 || len(parts[2]) != 16 || len(parts[3]) != 2 {
-		return ""
-	}
-	if _, err := hex.DecodeString(strings.Join(parts, "")); err != nil {
-		return ""
-	}
-	if parts[1] == "00000000000000000000000000000000" {
-		return ""
-	}
-	return parts[1]
-}
-
 func WithTraceID(ctx context.Context, request *http.Request) context.Context {
-	traceID := TraceID(request)
-	if traceID == "" {
-		return ctx
-	}
-	return context.WithValue(ctx, traceIDKey{}, traceID)
+	return propagation.TraceContext{}.Extract(ctx, propagation.HeaderCarrier(request.Header))
 }
 
 func TraceIDFromContext(ctx context.Context) string {
-	traceID, _ := ctx.Value(traceIDKey{}).(string)
-	return traceID
-}
-
-func writeMetric(writer io.Writer, name string, value uint64) {
-	if _, err := fmt.Fprintf(writer, "%s %s\n", name, strconv.FormatUint(value, 10)); err != nil {
-		return
+	id := trace.SpanContextFromContext(ctx).TraceID()
+	if !id.IsValid() {
+		return ""
 	}
+	return id.String()
 }
 
 func nonNegativeUint64(value int64) uint64 {
