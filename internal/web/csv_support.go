@@ -70,7 +70,7 @@ func csvFilePart(reader *multipart.Reader) (*multipart.Part, string, error) {
 
 func csvErrorMessage(err error) string {
 	var rowErr *csvio.RowError
-	if csvio.AsRowError(err, &rowErr) {
+	if errors.As(err, &rowErr) {
 		return rowErr.Error()
 	}
 	if errors.Is(err, importer.ErrExpired) {

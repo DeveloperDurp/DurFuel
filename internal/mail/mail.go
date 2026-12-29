@@ -67,9 +67,9 @@ func (s SMTP) Send(ctx context.Context, message Message) error {
 }
 
 // Fake is a concurrency-safe test sender.
-type Fake struct { //nolint:govet // mutex remains last to keep captured-message fields together.
-	messages []Message
+type Fake struct {
 	err      error
+	messages []Message
 	mu       sync.RWMutex
 }
 

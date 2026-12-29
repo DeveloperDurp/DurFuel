@@ -8,12 +8,11 @@ import (
 )
 
 func TestCSV_Parse_reports_typed_errors_for_schema_and_limits(t *testing.T) {
-	//nolint:govet // table order mirrors the test case narrative.
 	tests := []struct {
-		limits Limits
 		name   string
 		input  string
 		code   string
+		limits Limits
 	}{
 		{limits: DefaultOptions().Limits, name: "schema version", input: strings.Replace(roundTripCSV, "1,car-1", "2,car-1", 1), code: "schema_version_mismatch"},
 		{limits: DefaultOptions().Limits, name: "missing headers", input: "vehicle_id\ncar-1\n", code: "missing_headers"},
@@ -67,7 +66,7 @@ func TestCSV_Parse_rejects_input_over_hard_file_and_field_limits(t *testing.T) {
 	}}, func(Record) error { return nil })
 
 	// Then
-	if !strings.Contains(fileErr.Error(), "file_limit_exceeded") || !strings.Contains(fieldErr.Error(), "limit_exceeded") {
+	if fileErr == nil || fieldErr == nil || !strings.Contains(fileErr.Error(), "file_limit_exceeded") || !strings.Contains(fieldErr.Error(), "limit_exceeded") {
 		t.Fatalf("file error = %v, field error = %v", fileErr, fieldErr)
 	}
 }
@@ -78,6 +77,12 @@ func TestCSV_Parse_rejects_malformed_decimal_date_and_currency(t *testing.T) {
 		input string
 		field string
 	}{
+		{"odometer", strings.Replace(roundTripCSV, ",12000,", ",bad,", 1), "odometer"},
+		{"odometer unit", strings.Replace(roundTripCSV, ",km,", ",bad,", 1), "odometer_unit"},
+		{"quoted version", strings.Replace(roundTripCSV, "1,car-1", "'1,car-1", 1), "schema_version"},
+		{"quoted volume", strings.Replace(roundTripCSV, ",40,", ",'40,", 1), "volume"},
+		{"quoted offset", strings.Replace(roundTripCSV, ",-240,", ",'-240,", 1), "offset_minutes"},
+		{"none with measurement", strings.Replace(roundTripCSV, ",odometer,,,", ",none,,,", 1), "tracking_mode"},
 		{"decimal", strings.Replace(roundTripCSV, ",40,l,", ",1.0000001,l,", 1), "volume"},
 		{"date", strings.Replace(roundTripCSV, "2026-08-23T12:34:56-04:00", "2026-02-30T12:34:56-04:00", 1), "occurrence_time"},
 		{"currency", strings.Replace(roundTripCSV, ",USD,full", ",BRL,full", 1), "currency"},
@@ -95,13 +100,25 @@ func TestCSV_Parse_rejects_malformed_decimal_date_and_currency(t *testing.T) {
 	}
 }
 
+func TestCSV_Parse_file_limit_during_rows(t *testing.T) {
+	_, row, _ := strings.Cut(roundTripCSV, "\n")
+	input := roundTripCSV + strings.Repeat(row, 50)
+	report, err := Parse(t.Context(), strings.NewReader(input), Options{Limits: Limits{MaxFileBytes: 5000}}, func(Record) error { return nil })
+	var fileErr *FileError
+	if report.Rows == 0 || !errors.As(err, &fileErr) || fileErr.Code != "file_limit_exceeded" {
+		t.Fatalf("rows=%d, error=%v", report.Rows, err)
+	}
+}
+
 func FuzzCSV_Parse_is_bounded(f *testing.F) {
 	f.Add(roundTripCSV)
 	f.Add("schema_version,vehicle_id\n1,\"unterminated\n")
 	f.Fuzz(func(t *testing.T, input string) {
 		limits := Limits{MaxFileBytes: 4096, MaxRowBytes: 1024, MaxFieldBytes: 256, MaxRows: 8}
-		if _, err := Parse(context.Background(), strings.NewReader(input), Options{Limits: limits}, func(Record) error { return nil }); err != nil {
-			t.Log("bounded rejection:", err)
+		calls := 0
+		report, err := Parse(t.Context(), strings.NewReader(input), Options{Limits: limits}, func(Record) error { calls++; return nil })
+		if calls != report.Rows || report.Rows > limits.MaxRows || (int64(len(input)) > limits.MaxFileBytes && err == nil) {
+			t.Fatalf("calls=%d rows=%d error=%v", calls, report.Rows, err)
 		}
 	})
 }

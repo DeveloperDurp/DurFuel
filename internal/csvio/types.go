@@ -2,7 +2,6 @@
 package csvio
 
 import (
-	"errors"
 	"fmt"
 	"time"
 
@@ -18,10 +17,40 @@ const (
 	hardMaxRows             = 100_000
 )
 
+const (
+	colSchemaVersion = iota
+	colVehicleID
+	colVehicleName
+	colOccurrenceTime
+	colLocalDate
+	colOffsetMinutes
+	colTrackingMode
+	colDistance
+	colDistanceUnit
+	colOdometer
+	colOdometerUnit
+	colVolume
+	colVolumeUnit
+	colTotalPrice
+	colUnitPrice
+	colCurrency
+	colFillStatus
+	colFuelType
+	colStation
+	colCityPercentage
+	colTags
+	colNotes
+)
+
 var columns = []string{
-	"schema_version", "vehicle_id", "vehicle_name", "occurrence_time", "local_date", "offset_minutes",
-	"tracking_mode", "distance", "distance_unit", "odometer", "odometer_unit", "volume", "volume_unit",
-	"total_price", "unit_price", "currency", "fill_status", "fuel_type", "station", "city_percentage", "tags", "notes",
+	colSchemaVersion: "schema_version", colVehicleID: "vehicle_id", colVehicleName: "vehicle_name",
+	colOccurrenceTime: "occurrence_time", colLocalDate: "local_date", colOffsetMinutes: "offset_minutes",
+	colTrackingMode: "tracking_mode", colDistance: "distance", colDistanceUnit: "distance_unit",
+	colOdometer: "odometer", colOdometerUnit: "odometer_unit", colVolume: "volume",
+	colVolumeUnit: "volume_unit", colTotalPrice: "total_price", colUnitPrice: "unit_price",
+	colCurrency: "currency", colFillStatus: "fill_status", colFuelType: "fuel_type",
+	colStation: "station", colCityPercentage: "city_percentage", colTags: "tags",
+	colNotes: "notes",
 }
 
 // Limits bounds untrusted CSV input.
@@ -47,27 +76,25 @@ func hardLimits() Limits {
 	}
 }
 
-// Text is a transport-safe text value.
-type Text struct{ value string }
-
-// NewText constructs a text value.
-func NewText(value string) Text { return Text{value: value} }
-func (t Text) String() string   { return t.value }
-
 // LocalDate is the calendar date associated with an occurrence.
 type LocalDate struct{ value time.Time }
 
+// LocalDateFromTime returns the calendar date in the occurrence's own time zone.
+func LocalDateFromTime(value time.Time) LocalDate {
+	return LocalDate{value: time.Date(value.Year(), value.Month(), value.Day(), 0, 0, 0, 0, time.UTC)}
+}
+
 func newLocalDate(raw string) (LocalDate, error) {
-	value, err := time.Parse("2006-01-02", raw)
-	if err != nil || value.Format("2006-01-02") != raw {
+	value, err := time.Parse(time.DateOnly, raw)
+	if err != nil {
 		return LocalDate{}, fmt.Errorf("invalid local date %q", raw)
 	}
 	return LocalDate{value: value}, nil
 }
 
-func (d LocalDate) String() string { return d.value.Format("2006-01-02") }
+func (d LocalDate) String() string { return d.value.Format(time.DateOnly) }
 
-// TrackingMode selects distance or odometer tracking.
+// TrackingMode selects the tracking measurement.
 type TrackingMode uint8
 
 const (
@@ -75,13 +102,21 @@ const (
 	TrackingDistance TrackingMode = iota + 1
 	// TrackingOdometer identifies odometer tracking.
 	TrackingOdometer
+	// TrackingNone identifies a fill recorded without a distance measurement.
+	TrackingNone
 )
 
 func (m TrackingMode) String() string {
-	if m == TrackingDistance {
+	switch m {
+	case TrackingDistance:
 		return "distance"
+	case TrackingOdometer:
+		return "odometer"
+	case TrackingNone:
+		return "none"
+	default:
+		return ""
 	}
-	return "odometer"
 }
 
 // FillStatus describes fill completeness.
@@ -114,7 +149,7 @@ func (s FillStatus) String() string {
 //nolint:govet // field layout follows the stable portable record contract.
 type Record struct {
 	VehicleID     domain.VehicleID
-	VehicleName   Text
+	VehicleName   string
 	Occurrence    domain.OccurrenceTime
 	LocalDate     LocalDate
 	OffsetMinutes int
@@ -126,11 +161,11 @@ type Record struct {
 	UnitPrice     *domain.Money
 	Currency      domain.Currency
 	Status        FillStatus
-	FuelType      Text
-	Station       Text
+	FuelType      string
+	Station       string
 	CityPercent   *domain.Decimal
-	Tags          []Text
-	Notes         Text
+	Tags          []string
+	Notes         string
 }
 
 // Advisory reports a duplicate fingerprint without rejecting a row.
@@ -168,11 +203,6 @@ func (e *RowError) Error() string {
 }
 
 func (e *RowError) Unwrap() error { return e.Err }
-
-// AsRowError extracts a row-numbered parse error through wrapped errors.
-func AsRowError(err error, target **RowError) bool {
-	return errors.As(err, target)
-}
 
 // Sink consumes one validated record.
 type Sink func(Record) error

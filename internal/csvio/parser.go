@@ -7,7 +7,6 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -38,8 +37,7 @@ func Parse(ctx context.Context, source io.Reader, options Options, sink Sink) (R
 	if headerValidationErr := validateHeader(header); headerValidationErr != nil {
 		return Report{}, headerValidationErr
 	}
-	indexes := indexHeader(header)
-	return parseRows(ctx, reader, limited, limits, indexes, sink)
+	return parseRows(ctx, reader, limited, limits, sink)
 }
 
 func boundedLimits(requested Limits) Limits {
@@ -62,7 +60,7 @@ func boundedLimits(requested Limits) Limits {
 //nolint:gocognit,gocyclo // the branches are the bounded reader state machine.
 func parseRows(
 	ctx context.Context, reader *csv.Reader, limited *boundedReader,
-	limits Limits, indexes map[string]int, sink Sink,
+	limits Limits, sink Sink,
 ) (Report, error) {
 	var report Report
 	previousOffset := reader.InputOffset()
@@ -72,16 +70,13 @@ func parseRows(
 			return report, fmt.Errorf("parse csv: %w", contextErr)
 		}
 		row, readErr := reader.Read()
+		if limited.count > limits.MaxFileBytes {
+			return report, limitError(0, "")
+		}
 		if readErr == io.EOF {
-			if limited.count > limits.MaxFileBytes {
-				return report, limitError(0, "")
-			}
 			return report, nil
 		}
 		rowNumber := report.Rows + 2
-		if limited.count > limits.MaxFileBytes {
-			return report, limitError(rowNumber, "")
-		}
 		if readErr != nil {
 			return report, rowError(rowNumber, "", "malformed_csv", readErr)
 		}
@@ -104,7 +99,7 @@ func parseRows(
 				return report, limitError(rowNumber, columns[field])
 			}
 		}
-		record, mapErr := mapRow(rowNumber, row, indexes)
+		record, mapErr := mapRow(rowNumber, row)
 		if mapErr != nil {
 			return report, mapErr
 		}
@@ -151,14 +146,6 @@ func validateHeader(header []string) error {
 	return nil
 }
 
-func indexHeader(header []string) map[string]int {
-	indexes := make(map[string]int, len(header))
-	for index, name := range header {
-		indexes[name] = index
-	}
-	return indexes
-}
-
 type boundedReader struct {
 	source io.Reader
 	limit  int64
@@ -181,15 +168,7 @@ func (r *boundedReader) Read(buffer []byte) (int, error) {
 func fingerprintOf(record Record) string {
 	value := strings.Join([]string{
 		record.VehicleID.String(), record.Occurrence.Time().Format(time.RFC3339Nano),
-		record.Status.String(), volumeValue(record.Volume), record.Station.String(),
+		record.Status.String(), formatStringer(record.Volume), record.Station,
 	}, "\x00")
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(value)))
-}
-
-func parseInt(row int, field, raw string) (int, error) {
-	value, err := strconv.Atoi(raw)
-	if err != nil {
-		return 0, parseError(row, field, err)
-	}
-	return value, nil
 }

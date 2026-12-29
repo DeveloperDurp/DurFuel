@@ -195,7 +195,7 @@ func TestExport_streams_reparseable_original_units_and_safe_filename(t *testing.
 	var records int
 	_, err = csvio.Parse(context.Background(), strings.NewReader(output.String()), csvio.DefaultOptions(), func(record csvio.Record) error {
 		records++
-		require.Equal(t, "=Truck", record.VehicleName.String())
+		require.Equal(t, "=Truck", record.VehicleName)
 		require.Equal(t, "km", distanceUnit(record))
 		return nil
 	})

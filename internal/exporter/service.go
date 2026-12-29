@@ -2,17 +2,16 @@ package exporter
 
 import (
 	"context"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"gitlab.com/fueltracker/fueltracker/internal/csvio"
+	"gitlab.com/fueltracker/fueltracker/internal/domain"
 	"gitlab.com/fueltracker/fueltracker/internal/store"
 )
 
@@ -53,7 +52,7 @@ func (s *Service) Stream(
 	index := 0
 	query := store.ExportQuery{OwnerID: ownerID, VehicleID: vehicleID, From: dateRange.From, Until: dateRange.Until}
 	err = s.store.StreamExportEntries(ctx, query, func(entry store.ExportEntry) error {
-		record, mapErr := recordFor(ctx, entry)
+		record, mapErr := recordFor(entry)
 		if mapErr != nil {
 			return fmt.Errorf("export row %d: %w", index+2, mapErr)
 		}
@@ -69,69 +68,77 @@ func (s *Service) Stream(
 	return stream.Close()
 }
 
-func recordFor(ctx context.Context, entry store.ExportEntry) (csvio.Record, error) {
-	if entry.Currency == nil {
-		return csvio.Record{}, fmt.Errorf("entry %s has no currency", entry.ID)
+func recordFor(entry store.ExportEntry) (csvio.Record, error) {
+	if strings.TrimSpace(entry.VehicleName) == "" {
+		return csvio.Record{}, errors.New("missing vehicle name")
 	}
-	row := make([]string, 22)
-	row[0], row[1], row[2] = csvio.SchemaVersion, entry.VehicleID.String(), entry.VehicleName
-	row[3] = entry.OccurredAt.Format(time.RFC3339Nano)
-	row[4] = entry.OccurredAt.Format("2006-01-02")
-	_, offset := entry.OccurredAt.Zone()
-	row[5] = strconv.Itoa(offset / 60)
-	row[6] = entry.VehicleMode
-	if entry.DistanceInput != nil {
-		row[7], row[8] = *entry.DistanceInput, valueOrEmpty(entry.DistanceUnit)
-	}
-	if entry.VehicleMode == "odometer" {
-		row[9], row[10] = row[7], row[8]
-		row[7], row[8] = "", ""
-	}
-	row[11], row[12] = valueOrEmpty(entry.Volume), valueOrEmpty(entry.VolumeUnit)
-	row[14], row[15], row[16] = valueOrEmpty(entry.UnitPrice), *entry.Currency, entry.FillStatus
-	row[17] = ""
-	row[18] = ""
-	row[19] = ""
-	row[20] = ""
-	row[21] = valueOrEmpty(entry.Notes)
-	record, err := parseRawRow(ctx, row)
+	id, err := domain.NewVehicleID(domain.RawID(entry.VehicleID.String()))
 	if err != nil {
 		return csvio.Record{}, err
 	}
-	if len(entry.Tags) > 0 {
-		record.Tags = make([]csvio.Text, 0, len(entry.Tags))
-		for _, tag := range entry.Tags {
-			record.Tags = append(record.Tags, csvio.NewText(tag))
+	currency, err := domain.NewCurrency(domain.RawCurrency(valueOrEmpty(entry.Currency)))
+	if err != nil {
+		return csvio.Record{}, err
+	}
+	occurrence, err := domain.NewOccurrenceTime(entry.OccurredAt)
+	if err != nil {
+		return csvio.Record{}, err
+	}
+	status, err := csvio.ParseFillStatus(entry.FillStatus)
+	if err != nil {
+		return csvio.Record{}, err
+	}
+	record := csvio.Record{
+		VehicleID: id, VehicleName: entry.VehicleName, Occurrence: occurrence,
+		LocalDate: csvio.LocalDateFromTime(entry.OccurredAt), OffsetMinutes: occurrence.OffsetSeconds() / 60,
+		Currency: currency, Status: status, Notes: valueOrEmpty(entry.Notes), Tags: entry.Tags,
+	}
+	if err = setMeasurement(&record, entry); err != nil {
+		return csvio.Record{}, err
+	}
+	if entry.Volume != nil || status != csvio.FillMissed {
+		unit, unitErr := domain.NewVolumeUnit(domain.RawUnit(valueOrEmpty(entry.VolumeUnit)))
+		if unitErr != nil {
+			return csvio.Record{}, unitErr
 		}
+		volume, volumeErr := domain.NewVolume(domain.RawDecimal(valueOrEmpty(entry.Volume)), unit)
+		if volumeErr != nil {
+			return csvio.Record{}, volumeErr
+		}
+		record.Volume = &volume
+	}
+	if entry.UnitPrice != nil {
+		price, priceErr := domain.NewMoney(domain.RawDecimal(*entry.UnitPrice), currency)
+		if priceErr != nil {
+			return csvio.Record{}, priceErr
+		}
+		record.UnitPrice = &price
 	}
 	return record, nil
 }
 
-func parseRawRow(ctx context.Context, row []string) (csvio.Record, error) {
-	var raw strings.Builder
-	writer := csv.NewWriter(&raw)
-	if err := writer.Write([]string{
-		"schema_version", "vehicle_id", "vehicle_name", "occurrence_time", "local_date",
-		"offset_minutes", "tracking_mode", "distance", "distance_unit", "odometer",
-		"odometer_unit", "volume", "volume_unit", "total_price", "unit_price", "currency",
-		"fill_status", "fuel_type", "station", "city_percentage", "tags", "notes",
-	}); err != nil {
-		return csvio.Record{}, err
+func setMeasurement(record *csvio.Record, entry store.ExportEntry) error {
+	if entry.VehicleMode == "none" {
+		record.TrackingMode = csvio.TrackingNone
+		return nil
 	}
-	if err := writer.Write(row); err != nil {
-		return csvio.Record{}, err
+	unit, err := domain.NewDistanceUnit(domain.RawUnit(valueOrEmpty(entry.DistanceUnit)))
+	if err != nil {
+		return err
 	}
-	writer.Flush()
-	if err := writer.Error(); err != nil {
-		return csvio.Record{}, err
+	distance, err := domain.NewDistance(domain.RawDecimal(valueOrEmpty(entry.DistanceInput)), unit)
+	if err != nil {
+		return err
 	}
-	var result csvio.Record
-	_, err := csvio.Parse(
-		ctx, strings.NewReader(raw.String()), csvio.DefaultOptions(), func(record csvio.Record) error {
-			result = record
-			return nil
-		})
-	return result, err
+	switch entry.VehicleMode {
+	case "trip":
+		record.TrackingMode, record.Distance = csvio.TrackingDistance, &distance
+	case "odometer":
+		record.TrackingMode, record.Odometer = csvio.TrackingOdometer, &distance
+	default:
+		return fmt.Errorf("invalid vehicle mode %q", entry.VehicleMode)
+	}
+	return nil
 }
 
 func valueOrEmpty(value *string) string {

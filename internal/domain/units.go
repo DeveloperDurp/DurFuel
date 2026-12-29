@@ -124,3 +124,39 @@ func (d Distance) Unit() DistanceUnit { return d.unit }
 
 // Unit returns the volume unit.
 func (v Volume) Unit() VolumeUnit { return v.unit }
+
+// NewDistanceUnit parses an explicit distance unit token.
+func NewDistanceUnit(raw RawUnit) (DistanceUnit, error) {
+	switch raw {
+	case "km":
+		return Kilometers, nil
+	case "mi":
+		return Miles, nil
+	default:
+		return 0, fieldError("distance_unit", ErrInvalidUnit, string(raw))
+	}
+}
+
+func (u DistanceUnit) String() string {
+	switch u {
+	case Kilometers:
+		return "km"
+	case Miles:
+		return "mi"
+	default:
+		return ""
+	}
+}
+
+func (u VolumeUnit) String() string {
+	switch u {
+	case Liters:
+		return "l"
+	case GallonsUS:
+		return "gal_us"
+	case GallonsImperial:
+		return "gal_imp"
+	default:
+		return ""
+	}
+}

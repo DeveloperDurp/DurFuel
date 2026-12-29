@@ -2,6 +2,7 @@ package csvio
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -9,80 +10,76 @@ import (
 )
 
 //nolint:gocognit,gocyclo // mapping branches correspond to independent schema fields.
-func mapRow(row int, values []string, indexes map[string]int) (Record, error) {
-	get := func(name string) string { return unescapeCell(values[indexes[name]]) }
-	if get("schema_version") != SchemaVersion {
+func mapRow(row int, values []string) (Record, error) {
+	if values[colSchemaVersion] != SchemaVersion {
 		return Record{}, rowError(row, "schema_version", "schema_version_mismatch", nil)
 	}
-	vehicleID, err := domain.NewVehicleID(domain.RawID(get("vehicle_id")))
+	vehicleID, err := domain.NewVehicleID(domain.RawID(unescapeCell(values[colVehicleID])))
 	if err != nil {
 		return Record{}, parseError(row, "vehicle_id", err)
 	}
-	currency, err := domain.NewCurrency(domain.RawCurrency(get("currency")))
+	currency, err := domain.NewCurrency(domain.RawCurrency(values[colCurrency]))
 	if err != nil {
 		return Record{}, parseError(row, "currency", err)
 	}
-	localDate, err := newLocalDate(get("local_date"))
+	localDate, err := newLocalDate(values[colLocalDate])
 	if err != nil {
 		return Record{}, parseError(row, "local_date", err)
 	}
-	offsetMinutes, err := parseInt(row, "offset_minutes", get("offset_minutes"))
+	offsetMinutes, err := strconv.Atoi(values[colOffsetMinutes])
+	if err != nil {
+		return Record{}, parseError(row, "offset_minutes", err)
+	}
+	occurrence, err := parseOccurrence(row, values[colOccurrenceTime], localDate, offsetMinutes)
 	if err != nil {
 		return Record{}, err
 	}
-	occurrence, err := parseOccurrence(row, get("occurrence_time"), localDate, offsetMinutes)
+	mode, err := parseMode(row, values[colTrackingMode])
 	if err != nil {
 		return Record{}, err
 	}
-	mode, err := parseMode(row, get("tracking_mode"))
+	status, err := ParseFillStatus(values[colFillStatus])
 	if err != nil {
-		return Record{}, err
+		return Record{}, rowError(row, "fill_status", "invalid_fill_status", err)
 	}
-	status, err := parseStatus(row, get("fill_status"))
-	if err != nil {
-		return Record{}, err
-	}
-	if strings.TrimSpace(get("vehicle_name")) == "" {
+	name := unescapeCell(values[colVehicleName])
+	if strings.TrimSpace(name) == "" {
 		return Record{}, rowError(row, "vehicle_name", "required", nil)
 	}
 	record := Record{
-		VehicleID: vehicleID, VehicleName: NewText(get("vehicle_name")), Occurrence: occurrence,
+		VehicleID: vehicleID, VehicleName: name, Occurrence: occurrence,
 		LocalDate: localDate, OffsetMinutes: offsetMinutes, TrackingMode: mode, Currency: currency,
-		Status: status, FuelType: NewText(get("fuel_type")), Station: NewText(get("station")),
-		Notes: NewText(get("notes")),
+		Status: status, FuelType: unescapeCell(values[colFuelType]), Station: unescapeCell(values[colStation]),
+		Notes: unescapeCell(values[colNotes]),
 	}
-	if tags := get("tags"); tags != "" {
-		for _, tag := range strings.Split(tags, "|") {
-			record.Tags = append(record.Tags, NewText(tag))
-		}
+	if tags := unescapeCell(values[colTags]); tags != "" {
+		record.Tags = strings.Split(tags, "|")
 	}
-	volume, volumeErr := parseVolume(row, get, status)
+	volume, volumeErr := parseVolume(row, values, status)
 	if volumeErr != nil {
 		return Record{}, volumeErr
 	}
 	record.Volume = volume
-	if raw := get("distance"); raw != "" {
-		distance, distanceErr := parseDistance(row, raw, get("distance_unit"))
-		if distanceErr != nil {
-			return Record{}, distanceErr
-		}
-		record.Distance = &distance
+	record.Distance, err = parseDistance(row, values, colDistance, colDistanceUnit)
+	if err != nil {
+		return Record{}, err
 	}
-	if raw := get("odometer"); raw != "" {
-		odometer, odometerErr := parseDistance(row, raw, get("odometer_unit"))
-		if odometerErr != nil {
-			return Record{}, odometerErr
-		}
-		record.Odometer = &odometer
+	record.Odometer, err = parseDistance(row, values, colOdometer, colOdometerUnit)
+	if err != nil {
+		return Record{}, err
+	}
+	if mode == TrackingNone && (record.Distance != nil || record.Odometer != nil ||
+		values[colDistanceUnit] != "" || values[colOdometerUnit] != "") {
+		return Record{}, rowError(row, "tracking_mode", "unexpected_measurement", nil)
 	}
 	if mode == TrackingDistance && record.Distance == nil || mode == TrackingOdometer && record.Odometer == nil {
 		return Record{}, rowError(row, "tracking_mode", "required_measurement", nil)
 	}
-	record.TotalPrice, record.UnitPrice, err = parsePrices(row, get, currency)
+	record.TotalPrice, record.UnitPrice, err = parsePrices(row, values, currency)
 	if err != nil {
 		return Record{}, err
 	}
-	if raw := get("city_percentage"); raw != "" {
+	if raw := values[colCityPercentage]; raw != "" {
 		percentage, percentageErr := domain.NewDecimal(domain.RawDecimal(raw))
 		if percentageErr != nil {
 			return Record{}, parseError(row, "city_percentage", percentageErr)
@@ -117,6 +114,8 @@ func parseMode(row int, raw string) (TrackingMode, error) {
 	switch raw {
 	case "distance":
 		return TrackingDistance, nil
+	case "none":
+		return TrackingNone, nil
 	case "odometer":
 		return TrackingOdometer, nil
 	default:
@@ -124,7 +123,8 @@ func parseMode(row int, raw string) (TrackingMode, error) {
 	}
 }
 
-func parseStatus(row int, raw string) (FillStatus, error) {
+// ParseFillStatus maps the stored and portable fill status tokens.
+func ParseFillStatus(raw string) (FillStatus, error) {
 	switch raw {
 	case "full":
 		return FillFull, nil
@@ -133,36 +133,34 @@ func parseStatus(row int, raw string) (FillStatus, error) {
 	case "missed":
 		return FillMissed, nil
 	default:
-		return 0, rowError(row, "fill_status", "invalid_fill_status", nil)
+		return 0, fmt.Errorf("invalid fill status %q", raw)
 	}
 }
 
-func parseDistance(row int, raw, unitRaw string) (domain.Distance, error) {
-	var unit domain.DistanceUnit
-	switch unitRaw {
-	case "km":
-		unit = domain.Kilometers
-	case "mi":
-		unit = domain.Miles
-	default:
-		return domain.Distance{}, rowError(row, "distance_unit", "invalid_distance_unit", nil)
+func parseDistance(row int, values []string, field, unitField int) (*domain.Distance, error) {
+	if values[field] == "" {
+		return nil, nil //nolint:nilnil // Optional measurement.
 	}
-	distance, err := domain.NewDistance(domain.RawDecimal(raw), unit)
+	unit, err := domain.NewDistanceUnit(domain.RawUnit(values[unitField]))
 	if err != nil {
-		return domain.Distance{}, parseError(row, "distance", err)
+		return nil, rowError(row, columns[unitField], "invalid_distance_unit", err)
 	}
-	return distance, nil
+	distance, err := domain.NewDistance(domain.RawDecimal(values[field]), unit)
+	if err != nil {
+		return nil, parseError(row, columns[field], err)
+	}
+	return &distance, nil
 }
 
-func parseVolume(row int, get func(string) string, status FillStatus) (*domain.Volume, error) {
-	raw := get("volume")
+func parseVolume(row int, values []string, status FillStatus) (*domain.Volume, error) {
+	raw := values[colVolume]
 	if raw == "" {
 		if status == FillMissed {
 			return nil, nil //nolint:nilnil // missed rows intentionally have no volume.
 		}
 		return nil, rowError(row, "volume", "required", nil)
 	}
-	unit, err := domain.NewVolumeUnit(domain.RawUnit(get("volume_unit")))
+	unit, err := domain.NewVolumeUnit(domain.RawUnit(values[colVolumeUnit]))
 	if err != nil {
 		return nil, parseError(row, "volume_unit", err)
 	}
@@ -173,18 +171,18 @@ func parseVolume(row int, get func(string) string, status FillStatus) (*domain.V
 	return &volume, nil
 }
 
-func parsePrices(row int, get func(string) string, currency domain.Currency) (*domain.Money, *domain.Money, error) {
+func parsePrices(row int, values []string, currency domain.Currency) (*domain.Money, *domain.Money, error) {
 	var total, unit *domain.Money
-	for _, field := range []string{"total_price", "unit_price"} {
-		raw := get(field)
+	for _, field := range []int{colTotalPrice, colUnitPrice} {
+		raw := values[field]
 		if raw == "" {
 			continue
 		}
 		money, err := domain.NewMoney(domain.RawDecimal(raw), currency)
 		if err != nil {
-			return nil, nil, parseError(row, field, err)
+			return nil, nil, parseError(row, columns[field], err)
 		}
-		if field == "total_price" {
+		if field == colTotalPrice {
 			total = &money
 		} else {
 			unit = &money
@@ -194,7 +192,7 @@ func parsePrices(row int, get func(string) string, currency domain.Currency) (*d
 }
 
 func unescapeCell(value string) string {
-	if strings.HasPrefix(value, "'") {
+	if len(value) > 1 && value[0] == '\'' && needsEscape(value[1:]) {
 		return value[1:]
 	}
 	return value

@@ -24,7 +24,7 @@ multiline fields are valid.
 | `occurrence_time` | yes | RFC 3339 timestamp with an explicit numeric offset |
 | `local_date` | yes | Exact `YYYY-MM-DD`; must match the timestamp's local date |
 | `offset_minutes` | yes | Signed decimal integer; must match `occurrence_time` |
-| `tracking_mode` | yes | `distance` or `odometer` |
+| `tracking_mode` | yes | `distance`, `odometer`, or `none` |
 | `distance` | mode-dependent | Non-negative exact decimal, at most 6 fractional digits |
 | `distance_unit` | with distance | `km` or `mi` |
 | `odometer` | mode-dependent | Non-negative exact decimal, at most 6 fractional digits |
@@ -42,7 +42,8 @@ multiline fields are valid.
 | `notes` | no | UTF-8 text; quoted newlines are preserved |
 
 Blank optional values remain absent. A `distance` record must provide `distance` and
-`distance_unit`; an `odometer` record must provide `odometer` and `odometer_unit`. Units are never
+`distance_unit`; an `odometer` record must provide `odometer` and `odometer_unit`. A `none` record leaves all four measurement columns blank.
+CSV `distance` maps to a stored trip distance. Units are never
 guessed: `gal`, `gallon`, `gallons`, and any other ambiguous token are rejected. `gal_us` and
 `gal_imp` are distinct source units and are retained on export. Decimal and time parsing is strict;
 scientific notation, fractions, malformed dates, and over-precision decimals are rejected.
@@ -62,7 +63,8 @@ passed mapping. A sink error stops the stream.
 
 Exported text cells beginning with `=`, `+`, `-`, `@`, or `'` receive a leading apostrophe so
 spreadsheet applications cannot interpret them as formulas. The parser removes that transport
-escape, and doubles a literal leading apostrophe, so ordinary round trips preserve text. Fueltracker
+escape only from text cells when the next character is one of those five prefixes. The exporter
+doubles a literal leading apostrophe so ordinary round trips preserve text. Fueltracker
 never evaluates formulas.
 
 ## Duplicate Advisories

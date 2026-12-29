@@ -99,17 +99,20 @@ LIMIT 1`
 
 // DeleteImportBatch removes an owner-owned staging batch and its rows.
 func (s *Store) DeleteImportBatch(ctx context.Context, ownerID, batchID uuid.UUID) error {
-	if err := s.q.DeleteImportRows(ctx, gen.DeleteImportRowsParams{BatchID: batchID, UserID: ownerID}); err != nil {
-		return mapError("delete import rows", err)
-	}
-	rows, err := s.q.DeleteImportBatch(ctx, gen.DeleteImportBatchParams{ID: batchID, UserID: ownerID})
-	if err != nil {
-		return mapError("delete import batch", err)
-	}
-	if rows == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.runInTx(ctx, func(txCtx context.Context, tx *Store) error {
+		params := gen.DeleteImportRowsParams{BatchID: batchID, UserID: ownerID}
+		if err := tx.q.DeleteImportRows(txCtx, params); err != nil {
+			return mapError("delete import rows", err)
+		}
+		rows, err := tx.q.DeleteImportBatch(txCtx, gen.DeleteImportBatchParams{ID: batchID, UserID: ownerID})
+		if err != nil {
+			return mapError("delete import batch", err)
+		}
+		if rows == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 }
 
 // AddImportRow appends a row only to an owner-owned batch.
@@ -129,7 +132,40 @@ func (s *Store) AddImportRow(ctx context.Context, ownerID uuid.UUID, row ImportR
 	}, nil
 }
 
-// UpdateImportBatch changes an owner-owned batch when version matches.
+// LockImportVehicle holds the vehicle and current epoch until the import transaction ends.
+func (s *Store) LockImportVehicle(ctx context.Context, ownerID, vehicleID uuid.UUID) (EntryContext, error) {
+	var current EntryContext
+	err := s.db.QueryRow(ctx, `SELECT mode FROM vehicles WHERE id=$1 AND user_id=$2 FOR SHARE`,
+		vehicleID, ownerID).Scan(&current.Mode)
+	if err != nil {
+		return EntryContext{}, mapError("lock import vehicle", err)
+	}
+
+	// Take a fresh snapshot after waiting for a concurrent mode change.
+	var valid bool
+	err = s.db.QueryRow(ctx, `SELECT id, ended_at IS NULL AND mode=$3
+ FROM vehicle_calculation_epochs WHERE vehicle_id=$1 AND user_id=$2
+ ORDER BY (ended_at IS NULL) DESC, started_at DESC LIMIT 1 FOR SHARE`,
+		vehicleID, ownerID, current.Mode).Scan(&current.EpochID, &valid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return current, nil // Vehicles created without a profile have no epoch.
+	}
+	if err != nil {
+		return EntryContext{}, mapError("lock import epoch", err)
+	}
+	if !valid {
+		return EntryContext{}, ErrConflict
+	}
+	return current, nil
+}
+
+// DeleteImportRows removes staged data from a pending or claimed batch.
+func (s *Store) DeleteImportRows(ctx context.Context, ownerID, batchID uuid.UUID) error {
+	err := s.q.DeleteImportRows(ctx, gen.DeleteImportRowsParams{BatchID: batchID, UserID: ownerID})
+	return mapError("delete import rows", err)
+}
+
+// UpdateImportBatch checks ownership, version and source status before a transition.
 func (s *Store) UpdateImportBatch(
 	ctx context.Context, ownerID, batchID uuid.UUID, status string,
 	completedAt *time.Time, version int64,

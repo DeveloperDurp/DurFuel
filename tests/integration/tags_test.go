@@ -185,8 +185,8 @@ func TestTags_postgres_csv_import_export_round_trip(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, records, 2)
-	require.Equal(t, []string{"commute", "Road Trip"}, textStrings(records[0].Tags))
-	require.Equal(t, []string{"=formula", "work"}, textStrings(records[1].Tags))
+	require.Equal(t, []string{"commute", "Road Trip"}, records[0].Tags)
+	require.Equal(t, []string{"=formula", "work"}, records[1].Tags)
 
 	// Imported entries on a service-created vehicle inherit the active epoch and can have tags edited and cleared.
 	page, err := entrySvc.List(ctx, f.owner, createdVehicle.ID, nil, 10)
@@ -473,12 +473,4 @@ func apiRequest(t *testing.T, ts *httptest.Server, method, path, token string, h
 	require.NoError(t, readErr)
 	require.NoError(t, closeErr)
 	return resp.StatusCode, resp.Header, payload
-}
-
-func textStrings(items []csvio.Text) []string {
-	out := make([]string, 0, len(items))
-	for _, item := range items {
-		out = append(out, item.String())
-	}
-	return out
 }

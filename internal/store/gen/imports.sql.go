@@ -14,7 +14,7 @@ import (
 )
 
 const addImportRow = `-- name: AddImportRow :one
-INSERT INTO import_rows (id,batch_id,row_number,raw_data,status,error_detail) SELECT $1,$2,$3,$4,$5,$6 WHERE EXISTS (SELECT 1 FROM import_batches WHERE id=$2 AND user_id=$7) RETURNING id,batch_id,row_number,raw_data,status,error_detail,created_at
+INSERT INTO import_rows (id,batch_id,row_number,raw_data,status,error_detail) SELECT $1,$2,$3,$4,$5,$6 WHERE EXISTS (SELECT 1 FROM import_batches WHERE id=$2 AND user_id=$7 AND status='pending') RETURNING id,batch_id,row_number,raw_data,status,error_detail,created_at
 `
 
 type AddImportRowParams struct {
@@ -85,7 +85,7 @@ func (q *Queries) CreateImportBatch(ctx context.Context, arg CreateImportBatchPa
 }
 
 const deleteImportBatch = `-- name: DeleteImportBatch :execrows
-DELETE FROM import_batches WHERE id=$1 AND user_id=$2
+DELETE FROM import_batches WHERE id=$1 AND user_id=$2 AND status='pending'
 `
 
 type DeleteImportBatchParams struct {
@@ -102,7 +102,8 @@ func (q *Queries) DeleteImportBatch(ctx context.Context, arg DeleteImportBatchPa
 }
 
 const deleteImportRows = `-- name: DeleteImportRows :exec
-DELETE FROM import_rows WHERE batch_id=$1 AND EXISTS (SELECT 1 FROM import_batches WHERE id=$1 AND user_id=$2)
+DELETE FROM import_rows WHERE batch_id=$1 AND EXISTS (SELECT 1 FROM import_batches WHERE id=$1 AND user_id=$2
+  AND status IN ('pending', 'processing') FOR UPDATE)
 `
 
 type DeleteImportRowsParams struct {
@@ -142,6 +143,7 @@ func (q *Queries) GetImportBatch(ctx context.Context, arg GetImportBatchParams) 
 
 const updateImportBatch = `-- name: UpdateImportBatch :execrows
 UPDATE import_batches SET status=$3, completed_at=$4, row_version=row_version+1 WHERE id=$1 AND user_id=$2 AND row_version=$5
+  AND (status='pending' OR (status='processing' AND $3='completed'))
 `
 
 type UpdateImportBatchParams struct {

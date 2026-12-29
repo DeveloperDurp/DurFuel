@@ -1,8 +1,8 @@
 package importer
 
 import (
-	"context"
-	"errors"
+	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -11,62 +11,52 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"gitlab.com/fueltracker/fueltracker/internal/csvio"
+	"gitlab.com/fueltracker/fueltracker/internal/store"
 )
 
-func TestCheckedRowNumber_rejects_values_outside_int32_range(t *testing.T) {
-	// Given
-	tests := []struct {
-		name  string
-		value int
-		valid bool
-	}{
-		{name: "below", value: minInt32 - 1},
-		{name: "at minimum", value: minInt32, valid: true},
-		{name: "at maximum", value: maxInt32, valid: true},
-		{name: "above", value: maxInt32 + 1},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			// When
-			got, err := checkedRowNumber(test.value)
-
-			// Then
-			if test.valid {
-				require.NoError(t, err)
-				require.Equal(t, int64(test.value), int64(got))
-				return
-			}
+func TestCheckedRowNumber_bounds(t *testing.T) {
+	for _, n := range []int{0, 1, math.MaxInt32, math.MaxInt32 + 1} {
+		got, err := checkedRowNumber(n)
+		if n == 0 || n > math.MaxInt32 {
 			require.Error(t, err)
-			require.ErrorIs(t, err, ErrRowNumberOutOfRange)
-			var rowErr *RowNumberError
-			require.True(t, errors.As(err, &rowErr))
-			require.Equal(t, test.value, rowErr.Value)
-		})
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, n, int(got))
 	}
 }
 
-func TestPreview_contract_compiles_for_owner_bound_workflow(t *testing.T) {
-	// Given
-	service, err := New(nil, Options{TTL: time.Hour, CSV: csvio.DefaultOptions()})
+func TestPreview_and_stream_require_store(t *testing.T) {
+	service, err := New(nil, Options{TTL: time.Hour})
 	require.NoError(t, err)
 	owner := uuid.New()
-
-	// When
-	_, err = service.Preview(context.Background(), owner, "fuel.csv", strings.NewReader(""))
-
-	// Then
-	require.Error(t, err)
+	_, err = service.Preview(t.Context(), owner, "fuel.csv", strings.NewReader(""))
+	require.ErrorIs(t, err, ErrUnavailable)
+	require.ErrorIs(t, service.StreamRows(t.Context(), owner, uuid.New(), func(Row) error { return nil }), ErrUnavailable)
 }
 
-func TestPreview_options_keep_expiry_explicit(t *testing.T) {
-	// Given
-	options := Options{TTL: time.Hour, CSV: csvio.DefaultOptions()}
-
-	// When
+func TestNew_requires_positive_ttl_and_preserves_partial_limits(t *testing.T) {
+	for _, ttl := range []time.Duration{0, -time.Hour} {
+		_, err := New(nil, Options{TTL: ttl})
+		require.Error(t, err)
+	}
+	options := Options{TTL: time.Hour, CSV: csvio.Options{Limits: csvio.Limits{MaxFileBytes: 123}}}
 	service, err := New(nil, options)
-
-	// Then
 	require.NoError(t, err)
-	require.NotNil(t, service)
+	require.Equal(t, options.CSV, service.options.CSV)
+}
+
+func TestStagedInput_reads_legacy_preview(t *testing.T) {
+	vehicle := uuid.New()
+	var source strings.Builder
+	require.NoError(t, csvio.Export(t.Context(), &source, nil))
+	row := "1," + vehicle.String() + ",Truck,2026-08-23T12:00:00Z,2026-08-23,0,distance,12,mi,,,10,l,,,USD,full,petrol,Station,,,note\n"
+	raw, err := json.Marshal(source.String() + row)
+	require.NoError(t, err)
+	input, err := stagedInput(t.Context(), store.ImportRow{RowNumber: 2, RawData: raw})
+	require.NoError(t, err)
+	require.Equal(t, vehicle, input.VehicleID)
+	require.Equal(t, "trip", input.VehicleMode)
+	require.Nil(t, input.Currency)
+	require.Nil(t, input.UnitPrice)
 }

@@ -47,14 +47,14 @@ func (s *Stream) Write(ctx context.Context, record Record) error {
 		return err
 	}
 	row := []string{
-		SchemaVersion, safeCell(record.VehicleID.String()), safeCell(record.VehicleName.String()),
+		SchemaVersion, safeCell(record.VehicleID.String()), safeCell(record.VehicleName),
 		record.Occurrence.Time().Format("2006-01-02T15:04:05.999999999-07:00"), record.LocalDate.String(),
-		strconv.Itoa(record.OffsetMinutes), record.TrackingMode.String(), distanceValue(record.Distance),
-		distanceUnit(record.Distance), distanceValue(record.Odometer), distanceUnit(record.Odometer),
-		volumeValue(record.Volume), volumeUnit(record.Volume), moneyValue(record.TotalPrice),
+		strconv.Itoa(record.OffsetMinutes), record.TrackingMode.String(), formatStringer(record.Distance),
+		distanceUnit(record.Distance), formatStringer(record.Odometer), distanceUnit(record.Odometer),
+		formatStringer(record.Volume), volumeUnit(record.Volume), moneyValue(record.TotalPrice),
 		moneyValue(record.UnitPrice), record.Currency.String(), record.Status.String(),
-		safeCell(record.FuelType.String()), safeCell(record.Station.String()), decimalValue(record.CityPercent),
-		safeCell(joinTags(record.Tags)), safeCell(record.Notes.String()),
+		safeCell(record.FuelType), safeCell(record.Station), formatStringer(record.CityPercent),
+		safeCell(strings.Join(record.Tags, "|")), safeCell(record.Notes),
 	}
 	return s.writer.Write(row)
 }
@@ -72,62 +72,36 @@ func (s *Stream) Close() error {
 	return nil
 }
 
+func needsEscape(value string) bool {
+	return value != "" && strings.ContainsRune("=+-@'", rune(value[0]))
+}
+
 func safeCell(value string) string {
-	if value == "" {
-		return value
-	}
-	if strings.ContainsRune("=+-@'", rune(value[0])) {
+	if needsEscape(value) {
 		return "'" + value
 	}
 	return value
 }
 
-func joinTags(tags []Text) string {
-	values := make([]string, len(tags))
-	for index, tag := range tags {
-		values[index] = tag.String()
-	}
-	return strings.Join(values, "|")
-}
-
-func distanceValue(value *domain.Distance) string {
+func formatStringer[T fmt.Stringer](value *T) string {
 	if value == nil {
 		return ""
 	}
-	return value.String()
+	return (*value).String()
 }
 
 func distanceUnit(value *domain.Distance) string {
 	if value == nil {
 		return ""
 	}
-	if value.Unit() == domain.Kilometers {
-		return "km"
-	}
-	return "mi"
-}
-
-func volumeValue(value *domain.Volume) string {
-	if value == nil {
-		return ""
-	}
-	return value.String()
+	return value.Unit().String()
 }
 
 func volumeUnit(value *domain.Volume) string {
 	if value == nil {
 		return ""
 	}
-	switch value.Unit() {
-	case domain.Liters:
-		return "l"
-	case domain.GallonsUS:
-		return "gal_us"
-	case domain.GallonsImperial:
-		return "gal_imp"
-	default:
-		return ""
-	}
+	return value.Unit().String()
 }
 
 func moneyValue(value *domain.Money) string {
@@ -137,11 +111,4 @@ func moneyValue(value *domain.Money) string {
 	text := value.String()
 	head, _, _ := strings.Cut(text, " ")
 	return strings.TrimSpace(head)
-}
-
-func decimalValue(value *domain.Decimal) string {
-	if value == nil {
-		return ""
-	}
-	return value.String()
 }

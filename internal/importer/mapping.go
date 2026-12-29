@@ -1,92 +1,47 @@
 package importer
 
 import (
-	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
 
 	"gitlab.com/fueltracker/fueltracker/internal/csvio"
-	"gitlab.com/fueltracker/fueltracker/internal/domain"
 	"gitlab.com/fueltracker/fueltracker/internal/fuelentry"
 	"gitlab.com/fueltracker/fueltracker/internal/store"
 )
 
-func entryInput(ownerID uuid.UUID, record csvio.Record) (store.EntryInput, error) {
+func entryInput(record csvio.Record, row int) (store.EntryInput, error) {
 	vehicleID, err := uuid.Parse(record.VehicleID.String())
 	if err != nil {
-		return store.EntryInput{}, fmt.Errorf("vehicle id: %w", err)
+		return store.EntryInput{}, &csvio.RowError{Row: row, Field: "vehicle_id", Code: "invalid_value", Err: err}
 	}
-	var distance, distanceUnit *string
-	if record.TrackingMode == csvio.TrackingDistance && record.Distance != nil {
-		value := record.Distance.String()
-		unit := distanceUnitText(record.Distance.Unit())
-		distance, distanceUnit = &value, &unit
+	nonempty := slices.DeleteFunc(record.Tags, func(tag string) bool { return strings.TrimSpace(tag) == "" })
+	tags, err := fuelentry.NormalizeTags(nonempty)
+	if err != nil {
+		return store.EntryInput{}, &csvio.RowError{Row: row, Field: "tags", Code: "invalid_tags", Err: err}
 	}
-	if record.TrackingMode == csvio.TrackingOdometer && record.Odometer != nil {
-		value := record.Odometer.String()
-		unit := distanceUnitText(record.Odometer.Unit())
-		distance, distanceUnit = &value, &unit
+	input := store.EntryInput{
+		VehicleID: vehicleID, OccurredAt: record.Occurrence.Time(), FillStatus: record.Status.String(),
+		VehicleMode: record.TrackingMode.String(), Notes: &record.Notes, Tags: tags,
 	}
-	var volume, volumeUnit, price *string
+	measurement := record.Odometer
+	if record.TrackingMode == csvio.TrackingDistance {
+		input.VehicleMode = "trip"
+		measurement = record.Distance
+	}
+	if measurement != nil {
+		value, unit := measurement.String(), measurement.Unit().String()
+		input.DistanceInput, input.DistanceUnit = &value, &unit
+	}
 	if record.Volume != nil {
-		value, unit := record.Volume.String(), volumeUnitText(record.Volume.Unit())
-		volume, volumeUnit = &value, &unit
+		value, unit := record.Volume.String(), record.Volume.Unit().String()
+		input.Volume, input.VolumeUnit = &value, &unit
 	}
 	if record.UnitPrice != nil {
-		value := moneyAmount(record.UnitPrice.String())
-		price = &value
+		amount, _, _ := strings.Cut(record.UnitPrice.String(), " ")
+		currency := record.Currency.String()
+		input.UnitPrice, input.Currency = &amount, &currency
 	}
-	tags, tagErr := normalizeRecordTags(record.Tags)
-	if tagErr != nil {
-		return store.EntryInput{}, fmt.Errorf("tags: %w", tagErr)
-	}
-	currency := record.Currency.String()
-	notes := record.Notes.String()
-	return store.EntryInput{
-		ID: uuid.New(), UserID: ownerID, VehicleID: vehicleID,
-		OccurredAt: record.Occurrence.Time(), FillStatus: record.Status.String(),
-		VehicleMode: record.TrackingMode.String(), DistanceInput: distance,
-		DistanceUnit: distanceUnit, Volume: volume, VolumeUnit: volumeUnit,
-		UnitPrice: price, Currency: &currency, Notes: &notes, Tags: tags,
-	}, nil
-}
-
-func normalizeRecordTags(values []csvio.Text) ([]string, error) {
-	rawTags := make([]string, 0, len(values))
-	for _, tag := range values {
-		if trimmed := strings.TrimSpace(tag.String()); trimmed != "" {
-			rawTags = append(rawTags, trimmed)
-		}
-	}
-	return fuelentry.NormalizeTags(rawTags)
-}
-
-func distanceUnitText(unit domain.DistanceUnit) string {
-	if unit == domain.Kilometers {
-		return "km"
-	}
-	return "mi"
-}
-
-func volumeUnitText(unit domain.VolumeUnit) string {
-	switch unit {
-	case domain.Liters:
-		return "l"
-	case domain.GallonsUS:
-		return "gal_us"
-	case domain.GallonsImperial:
-		return "gal_imp"
-	default:
-		return ""
-	}
-}
-
-func moneyAmount(value string) string {
-	for index, character := range value {
-		if character == ' ' {
-			return value[:index]
-		}
-	}
-	return value
+	return input, nil
 }
