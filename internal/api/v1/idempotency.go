@@ -48,7 +48,7 @@ func handleIdempotency(
 	recorder := newBufferedWriter()
 	next.ServeHTTP(recorder, request)
 	response := recorder.response()
-	if err = service.Complete(request.Context(), idempotencyRequest, response); err != nil {
+	if err = service.Complete(request.Context(), claim, response); err != nil {
 		return err
 	}
 	writeStoredResponse(writer, response)

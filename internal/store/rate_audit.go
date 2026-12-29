@@ -16,7 +16,6 @@ type AuditEvent struct {
 	OccurredAt time.Time
 	UserID     *uuid.UUID
 	EntityID   *uuid.UUID
-	RequestID  *uuid.UUID
 	Action     string
 	EntityType string
 	Metadata   json.RawMessage
@@ -28,15 +27,15 @@ func (s *Store) CreateAudit(ctx context.Context, event AuditEvent) (AuditEvent, 
 	row, err := s.q.CreateAudit(ctx, gen.CreateAuditParams{
 		ID: event.ID, UserID: nullableUUID(event.UserID), Action: event.Action,
 		EntityType: event.EntityType, EntityID: nullableUUID(event.EntityID),
-		OccurredAt: event.OccurredAt, RequestID: nullableUUID(event.RequestID),
-		Metadata: event.Metadata,
+		OccurredAt: event.OccurredAt,
+		Metadata:   event.Metadata,
 	})
 	if err != nil {
 		return AuditEvent{}, mapError("create audit event", err)
 	}
 	return AuditEvent{
 		ID: row.ID, UserID: uuidValue(row.UserID), EntityID: uuidValue(row.EntityID),
-		RequestID: uuidValue(row.RequestID), Action: row.Action,
+		Action:     row.Action,
 		EntityType: row.EntityType, OccurredAt: row.OccurredAt, Metadata: row.Metadata,
 	}, nil
 }

@@ -70,7 +70,8 @@ func (s *Store) RevokePATForOwner(ctx context.Context, userID, tokenID string, n
 	if err != nil {
 		return security.ErrInvalidPAT
 	}
-	result, err := s.db.Exec(ctx, `UPDATE personal_access_tokens SET revoked_at=$3,row_version=row_version+1
+	result, err := s.db.Exec(ctx, `UPDATE personal_access_tokens
+SET revoked_at=GREATEST($3,created_at),row_version=row_version+1
 WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL`, token, owner, now)
 	if err != nil {
 		return mapError("revoke owned personal access token", err)

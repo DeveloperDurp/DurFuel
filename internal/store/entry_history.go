@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const activeEntryContextSQL = `
@@ -47,11 +48,11 @@ func (s *Store) GetVehicleEntryContext(ctx context.Context, ownerID, vehicleID u
 
 // GetEntryEpoch returns the epoch attached to an owner-scoped entry.
 func (s *Store) GetEntryEpoch(ctx context.Context, ownerID, entryID uuid.UUID) (uuid.UUID, error) {
-	var epochID uuid.UUID
+	var epochID pgtype.UUID
 	err := s.db.QueryRow(ctx,
 		`SELECT epoch_id FROM fuel_entries WHERE id=$1 AND user_id=$2`, entryID, ownerID,
 	).Scan(&epochID)
-	return epochID, mapError("get entry epoch", err)
+	return uuid.UUID(epochID.Bytes), mapError("get entry epoch", err)
 }
 
 // DuplicateExists reports an exact-time entry advisory.

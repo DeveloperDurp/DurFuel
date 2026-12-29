@@ -14,7 +14,7 @@ import (
 )
 
 const getVehicle = `-- name: GetVehicle :one
-SELECT id, user_id, name, mode, tracking_epoch_started_at, archived_at, created_at, updated_at, row_version FROM vehicles WHERE id = $1 AND user_id = $2
+SELECT id, user_id, name, mode, archived_at, created_at, updated_at, row_version FROM vehicles WHERE id = $1 AND user_id = $2
 `
 
 type GetVehicleParams struct {
@@ -23,15 +23,14 @@ type GetVehicleParams struct {
 }
 
 type GetVehicleRow struct {
-	ID                     uuid.UUID
-	UserID                 uuid.UUID
-	Name                   string
-	Mode                   string
-	TrackingEpochStartedAt time.Time
-	ArchivedAt             pgtype.Timestamptz
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
-	RowVersion             int64
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	Name       string
+	Mode       string
+	ArchivedAt pgtype.Timestamptz
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	RowVersion int64
 }
 
 func (q *Queries) GetVehicle(ctx context.Context, arg GetVehicleParams) (GetVehicleRow, error) {
@@ -42,7 +41,6 @@ func (q *Queries) GetVehicle(ctx context.Context, arg GetVehicleParams) (GetVehi
 		&i.UserID,
 		&i.Name,
 		&i.Mode,
-		&i.TrackingEpochStartedAt,
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,

@@ -123,12 +123,12 @@ func TestIdempotency_replays_response_and_rejects_changed_payload(t *testing.T) 
 	store := securitytest.NewIdempotencyStore()
 	service := security.NewIdempotencyService(store, fixedClock{at: time.Unix(100, 0).UTC()})
 	request := security.IdempotencyRequest{Principal: "u1", Operation: "create", Key: "key-1", Body: []byte(`{"a":1}`)}
-	_, err := service.Claim(t.Context(), request)
+	claim, err := service.Claim(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	response := security.IdempotencyResponse{Status: http.StatusCreated, Body: []byte(`{"id":"x"}`), Headers: http.Header{"Location": []string{"/x"}}}
-	if err = service.Complete(t.Context(), request, response); err != nil {
+	if err = service.Complete(t.Context(), claim, response); err != nil {
 		t.Fatal(err)
 	}
 	// When

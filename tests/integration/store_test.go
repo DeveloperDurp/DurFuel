@@ -58,12 +58,13 @@ func TestStore_adapters_cover_named_queries_and_ownership(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.pool.UpdateImportBatch(ctx, f.owner, batch.ID, "completed", &now, batch.RowVersion))
 
-	_, claimed, err := f.pool.ClaimIdempotency(ctx, f.owner.String(), "create", "request-1", [32]byte{}, now.Add(time.Hour))
+	request := security.IdempotencyRequest{Principal: f.owner.String(), Operation: "create", Key: "request-1"}
+	claim, claimed, err := f.pool.ClaimIdempotency(ctx, request, [32]byte{}, now, now.Add(time.Hour))
 	require.NoError(t, err)
 	require.True(t, claimed)
-	require.NoError(t, f.pool.CompleteIdempotency(ctx, f.owner.String(), "create", "request-1", security.IdempotencyResponse{
+	require.NoError(t, f.pool.CompleteIdempotency(ctx, request, claim.ID, security.IdempotencyResponse{
 		Status: http.StatusCreated, Body: []byte(`{"id":"1"}`),
-	}))
+	}, now))
 	require.NoError(t, f.pool.DeleteExpiredIdempotency(ctx, now.Add(2*time.Hour)))
 	var count int
 	require.NoError(t, f.pool.Pool().QueryRow(ctx, "SELECT count(*) FROM idempotency_responses WHERE user_id=$1", f.owner).Scan(&count))

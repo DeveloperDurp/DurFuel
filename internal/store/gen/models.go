@@ -18,7 +18,6 @@ type AuditEvent struct {
 	EntityType string
 	EntityID   pgtype.UUID
 	OccurredAt time.Time
-	RequestID  pgtype.UUID
 	Metadata   []byte
 }
 
@@ -50,7 +49,6 @@ type Session struct {
 	ExpiresAt        time.Time
 	RevokedAt        pgtype.Timestamptz
 	CreatedAt        time.Time
-	LastSeenAt       time.Time
 	RowVersion       int64
 }
 
@@ -66,7 +64,6 @@ type User struct {
 	ID           uuid.UUID
 	Email        string
 	PasswordHash string
-	DisplayName  *string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 	RowVersion   int64

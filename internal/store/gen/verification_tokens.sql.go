@@ -15,7 +15,7 @@ import (
 
 const consumeVerificationToken = `-- name: ConsumeVerificationToken :one
 UPDATE verification_tokens
-SET consumed_at = $2
+SET consumed_at = GREATEST($2, created_at)
 WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > $2
 RETURNING id, user_id, token_hash, purpose, expires_at, consumed_at, created_at
 `
@@ -97,7 +97,7 @@ func (q *Queries) HasLivePasswordReset(ctx context.Context, arg HasLivePasswordR
 
 const revokeVerificationToken = `-- name: RevokeVerificationToken :execrows
 UPDATE verification_tokens
-SET consumed_at = $2
+SET consumed_at = GREATEST($2, created_at)
 WHERE token_hash = $1 AND consumed_at IS NULL
 `
 

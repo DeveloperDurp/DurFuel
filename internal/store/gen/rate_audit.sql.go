@@ -14,7 +14,7 @@ import (
 )
 
 const createAudit = `-- name: CreateAudit :one
-INSERT INTO audit_events (id,user_id,action,entity_type,entity_id,occurred_at,request_id,metadata) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,user_id,action,entity_type,entity_id,occurred_at,request_id,metadata
+INSERT INTO audit_events (id,user_id,action,entity_type,entity_id,occurred_at,metadata) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id,user_id,action,entity_type,entity_id,occurred_at,metadata
 `
 
 type CreateAuditParams struct {
@@ -24,7 +24,6 @@ type CreateAuditParams struct {
 	EntityType string
 	EntityID   pgtype.UUID
 	OccurredAt time.Time
-	RequestID  pgtype.UUID
 	Metadata   []byte
 }
 
@@ -36,7 +35,6 @@ func (q *Queries) CreateAudit(ctx context.Context, arg CreateAuditParams) (Audit
 		arg.EntityType,
 		arg.EntityID,
 		arg.OccurredAt,
-		arg.RequestID,
 		arg.Metadata,
 	)
 	var i AuditEvent
@@ -47,7 +45,6 @@ func (q *Queries) CreateAudit(ctx context.Context, arg CreateAuditParams) (Audit
 		&i.EntityType,
 		&i.EntityID,
 		&i.OccurredAt,
-		&i.RequestID,
 		&i.Metadata,
 	)
 	return i, err

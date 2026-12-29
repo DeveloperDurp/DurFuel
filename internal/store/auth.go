@@ -2,10 +2,12 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"gitlab.com/fueltracker/fueltracker/internal/auth"
 	"gitlab.com/fueltracker/fueltracker/internal/store/gen"
@@ -35,8 +37,11 @@ func (a authTokenStore) Take(ctx context.Context, digest [32]byte, now time.Time
 	row, err := a.store.q.ConsumeVerificationToken(ctx, gen.ConsumeVerificationTokenParams{
 		TokenHash: digest[:], ConsumedAt: nullableTime(&now),
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return auth.TokenRecord{}, auth.ErrTokenUnavailable
+	}
 	if err != nil {
-		return auth.TokenRecord{}, fmt.Errorf("consume auth token: %w", auth.ErrTokenUnavailable)
+		return auth.TokenRecord{}, mapError("consume auth token", err)
 	}
 	return auth.TokenRecord{
 		Digest: digest, Kind: auth.TokenKind(row.Purpose), Subject: row.UserID.String(),
@@ -73,8 +78,11 @@ func (a authSessionStore) Put(ctx context.Context, record auth.SessionRecord) er
 
 func (a authSessionStore) Get(ctx context.Context, digest [32]byte, now time.Time) (auth.SessionRecord, error) {
 	row, err := a.store.q.GetAuthSession(ctx, gen.GetAuthSessionParams{SessionTokenHash: digest[:], ExpiresAt: now})
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return auth.SessionRecord{}, auth.ErrSessionUnavailable
+	}
+	if err != nil {
+		return auth.SessionRecord{}, mapError("get auth session", err)
 	}
 	return auth.SessionRecord{
 		Digest: digest, Principal: auth.Principal{UserID: auth.UserID(row.UserID.String())},
@@ -102,8 +110,11 @@ func (a authSessionStore) Rotate(
 		SessionTokenHash: oldDigest[:], SessionTokenHash_2: newDigest[:],
 		RevokedAt: nullableTime(&now), ID: uuid.New(),
 	})
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return auth.SessionRecord{}, auth.ErrSessionUnavailable
+	}
+	if err != nil {
+		return auth.SessionRecord{}, mapError("rotate auth session", err)
 	}
 	return auth.SessionRecord{
 		Digest: newDigest, Principal: auth.Principal{UserID: auth.UserID(row.UserID.String())},

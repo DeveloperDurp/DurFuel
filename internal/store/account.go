@@ -184,7 +184,7 @@ func (a authSessionStore) RevokeOwned(
 	ctx context.Context, userID auth.UserID, sessionID uuid.UUID, now time.Time,
 ) error {
 	rows, err := a.store.db.Exec(ctx,
-		"UPDATE sessions SET revoked_at=$3, row_version=row_version+1 "+
+		"UPDATE sessions SET revoked_at=GREATEST($3,created_at), row_version=row_version+1 "+
 			"WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL",
 		sessionID, uuid.MustParse(string(userID)), now,
 	)

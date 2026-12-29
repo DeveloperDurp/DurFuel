@@ -17,12 +17,18 @@ ALTER TABLE idempotency_responses ADD CONSTRAINT idempotency_responses_status_co
 UPDATE idempotency_responses SET in_flight = false;
 
 -- +goose Down
+-- The legacy cache cannot represent pending requests or distinguish operations.
+DELETE FROM idempotency_responses WHERE in_flight OR status_code IS NULL;
+DELETE FROM idempotency_responses WHERE (user_id, idempotency_key) IN (
+    SELECT user_id, idempotency_key FROM idempotency_responses
+    GROUP BY user_id, idempotency_key HAVING count(*) > 1
+);
 ALTER TABLE idempotency_responses DROP CONSTRAINT IF EXISTS idempotency_responses_status_code_check;
 ALTER TABLE idempotency_responses DROP CONSTRAINT IF EXISTS idempotency_responses_user_operation_key_key;
 ALTER TABLE idempotency_responses DROP COLUMN in_flight;
 ALTER TABLE idempotency_responses DROP COLUMN response_headers;
 ALTER TABLE idempotency_responses ALTER COLUMN response_body DROP DEFAULT;
-ALTER TABLE idempotency_responses ALTER COLUMN response_body TYPE jsonb USING response_body::text::jsonb;
+ALTER TABLE idempotency_responses ALTER COLUMN response_body TYPE jsonb USING COALESCE(NULLIF(convert_from(response_body, 'UTF8'), ''), '{}')::jsonb;
 ALTER TABLE idempotency_responses ALTER COLUMN response_body SET DEFAULT '{}'::jsonb;
 ALTER TABLE idempotency_responses ALTER COLUMN status_code SET NOT NULL;
 ALTER TABLE idempotency_responses DROP COLUMN operation;

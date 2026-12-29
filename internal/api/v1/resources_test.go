@@ -229,9 +229,9 @@ func TestRateLimitPrecedesIdempotency(t *testing.T) {
 	ts, token := vehicleAPI(t, owner, repo, Options{RateLimiter: &limiter, Idempotency: &service})
 	const body = `{"name":"Car","currency":"EUR","fuel_unit":"liter"}`
 	request := security.IdempotencyRequest{Principal: owner.String(), Operation: "POST /api/v1/vehicles", Key: "one", Body: []byte(body)}
-	_, err := service.Claim(t.Context(), request)
+	first, err := service.Claim(t.Context(), request)
 	require.NoError(t, err)
-	require.NoError(t, service.Complete(t.Context(), request, security.IdempotencyResponse{Status: http.StatusCreated, Body: []byte("{}")}))
+	require.NoError(t, service.Complete(t.Context(), first, security.IdempotencyResponse{Status: http.StatusCreated, Body: []byte("{}")}))
 	for i, key := range []string{"one", "one", "two"} {
 		status, headers, _ := doAPI(t, ts, http.MethodPost, "/api/v1/vehicles", token, map[string]string{"Idempotency-Key": key}, body)
 		if i == 0 {
@@ -250,7 +250,9 @@ func TestRateLimitPrecedesIdempotency(t *testing.T) {
 
 type failingClaimStore struct{ security.IdempotencyStore }
 
-func (failingClaimStore) ClaimIdempotency(context.Context, string, string, string, [32]byte, time.Time) (security.IdempotencyEntry, bool, error) {
+func (failingClaimStore) ClaimIdempotency(
+	context.Context, security.IdempotencyRequest, [32]byte, time.Time, time.Time,
+) (security.IdempotencyEntry, bool, error) {
 	return security.IdempotencyEntry{}, false, errors.New("secret store error")
 }
 

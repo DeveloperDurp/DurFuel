@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -31,6 +33,8 @@ func (s *Store) CreateEntryRolloverTransactional(
 			if _, updateErr := tx.db.Exec(txCtx, closeEpochSQL, startedAt, previous); updateErr != nil {
 				return updateErr
 			}
+		} else if !errors.Is(scanErr, pgx.ErrNoRows) {
+			return mapError("lock active epoch", scanErr)
 		}
 		input.EpochID = uuid.New()
 		_, epochErr := tx.db.Exec(txCtx, createEpochSQL,

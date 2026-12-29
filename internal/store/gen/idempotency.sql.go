@@ -13,10 +13,18 @@ import (
 )
 
 const claimIdempotency = `-- name: ClaimIdempotency :one
-INSERT INTO idempotency_responses (id,user_id,operation,idempotency_key,request_hash,expires_at)
-VALUES ($1,$2,$3,$4,$5,$6)
-ON CONFLICT (user_id, operation, idempotency_key) DO UPDATE SET idempotency_key=EXCLUDED.idempotency_key
-RETURNING id,user_id,operation,idempotency_key,request_hash,status_code,response_body,response_headers,in_flight,created_at,expires_at,(xmax = 0) AS claimed
+INSERT INTO idempotency_responses AS current (id,user_id,operation,idempotency_key,request_hash,created_at,expires_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7)
+ON CONFLICT (user_id, operation, idempotency_key) DO UPDATE SET
+    id = CASE WHEN current.expires_at <= EXCLUDED.created_at THEN EXCLUDED.id ELSE current.id END,
+    request_hash = CASE WHEN current.expires_at <= EXCLUDED.created_at THEN EXCLUDED.request_hash ELSE current.request_hash END,
+    created_at = CASE WHEN current.expires_at <= EXCLUDED.created_at THEN EXCLUDED.created_at ELSE current.created_at END,
+    expires_at = CASE WHEN current.expires_at <= EXCLUDED.created_at THEN EXCLUDED.expires_at ELSE current.expires_at END,
+    in_flight = CASE WHEN current.expires_at <= EXCLUDED.created_at THEN true ELSE current.in_flight END,
+    status_code = CASE WHEN current.expires_at > EXCLUDED.created_at THEN current.status_code END,
+    response_body = CASE WHEN current.expires_at <= EXCLUDED.created_at THEN EXCLUDED.response_body ELSE current.response_body END,
+    response_headers = CASE WHEN current.expires_at <= EXCLUDED.created_at THEN EXCLUDED.response_headers ELSE current.response_headers END
+RETURNING id,request_hash,status_code,response_body,response_headers,in_flight,expires_at
 `
 
 type ClaimIdempotencyParams struct {
@@ -25,22 +33,18 @@ type ClaimIdempotencyParams struct {
 	Operation      string
 	IdempotencyKey string
 	RequestHash    []byte
+	CreatedAt      time.Time
 	ExpiresAt      time.Time
 }
 
 type ClaimIdempotencyRow struct {
 	ID              uuid.UUID
-	UserID          uuid.UUID
-	Operation       string
-	IdempotencyKey  string
 	RequestHash     []byte
 	StatusCode      *int32
 	ResponseBody    []byte
 	ResponseHeaders []byte
 	InFlight        bool
-	CreatedAt       time.Time
 	ExpiresAt       time.Time
-	Claimed         bool
 }
 
 func (q *Queries) ClaimIdempotency(ctx context.Context, arg ClaimIdempotencyParams) (ClaimIdempotencyRow, error) {
@@ -50,28 +54,25 @@ func (q *Queries) ClaimIdempotency(ctx context.Context, arg ClaimIdempotencyPara
 		arg.Operation,
 		arg.IdempotencyKey,
 		arg.RequestHash,
+		arg.CreatedAt,
 		arg.ExpiresAt,
 	)
 	var i ClaimIdempotencyRow
 	err := row.Scan(
 		&i.ID,
-		&i.UserID,
-		&i.Operation,
-		&i.IdempotencyKey,
 		&i.RequestHash,
 		&i.StatusCode,
 		&i.ResponseBody,
 		&i.ResponseHeaders,
 		&i.InFlight,
-		&i.CreatedAt,
 		&i.ExpiresAt,
-		&i.Claimed,
 	)
 	return i, err
 }
 
 const completeIdempotency = `-- name: CompleteIdempotency :execrows
-UPDATE idempotency_responses SET status_code=$4,response_body=$5,response_headers=$6,in_flight=false WHERE user_id=$1 AND operation=$2 AND idempotency_key=$3 AND in_flight=true AND expires_at > now()
+UPDATE idempotency_responses SET status_code=$4,response_body=$5,response_headers=$6,in_flight=false
+WHERE user_id=$1 AND operation=$2 AND idempotency_key=$3 AND in_flight AND expires_at > $7 AND id=$8
 `
 
 type CompleteIdempotencyParams struct {
@@ -81,6 +82,8 @@ type CompleteIdempotencyParams struct {
 	StatusCode      *int32
 	ResponseBody    []byte
 	ResponseHeaders []byte
+	ExpiresAt       time.Time
+	ID              uuid.UUID
 }
 
 func (q *Queries) CompleteIdempotency(ctx context.Context, arg CompleteIdempotencyParams) (int64, error) {
@@ -91,6 +94,8 @@ func (q *Queries) CompleteIdempotency(ctx context.Context, arg CompleteIdempoten
 		arg.StatusCode,
 		arg.ResponseBody,
 		arg.ResponseHeaders,
+		arg.ExpiresAt,
+		arg.ID,
 	)
 	if err != nil {
 		return 0, err

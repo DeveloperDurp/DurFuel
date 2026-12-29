@@ -34,7 +34,10 @@ import (
 	webui "gitlab.com/fueltracker/fueltracker/internal/web"
 )
 
-const logFieldAddress = "address"
+const (
+	logFieldAddress = "address"
+	logFieldError   = "error"
+)
 
 // Run starts the configured application and blocks until it exits.
 func Run(ctx context.Context) error {
@@ -147,6 +150,10 @@ func Run(ctx context.Context) error {
 		return request.URL.Path != "/health/live" && request.URL.Path != "/metrics"
 	}))(routes))
 
+	cleanupCtx, stopCleanup := context.WithCancel(ctx)
+	defer stopCleanup()
+	go cleanupIdempotency(cleanupCtx, idempotencyService, logger)
+
 	logger.InfoContext(ctx, "application.started", slog.String(logFieldAddress, configuration.Server.Address), slog.String("version", buildinfo.Version), slog.String("commit", buildinfo.Commit), slog.String("build_date", buildinfo.Date))
 	if serverError := server.Run(ctx); serverError != nil {
 		return fmt.Errorf("run HTTP server: %w", serverError)
@@ -163,5 +170,20 @@ func accountLink(base url.URL, path string) func(string) string {
 		query.Set("token", secret)
 		link.RawQuery = query.Encode()
 		return link.String()
+	}
+}
+
+func cleanupIdempotency(ctx context.Context, service security.IdempotencyService, logger *slog.Logger) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		if err := service.Cleanup(ctx); err != nil && ctx.Err() == nil {
+			logger.ErrorContext(ctx, "idempotency.cleanup", slog.Any(logFieldError, err))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }

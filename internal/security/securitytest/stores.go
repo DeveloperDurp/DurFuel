@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"gitlab.com/fueltracker/fueltracker/internal/security"
 )
 
@@ -91,37 +93,50 @@ func NewIdempotencyStore() *IdempotencyStore {
 
 // ClaimIdempotency claims or returns a live entry.
 func (s *IdempotencyStore) ClaimIdempotency(
-	_ context.Context, principal, operation, key string, fingerprint [32]byte, expiry time.Time,
+	_ context.Context, request security.IdempotencyRequest, fingerprint [32]byte, now, expiry time.Time,
 ) (security.IdempotencyEntry, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	compound := principal + "\x00" + operation + "\x00" + key
+	compound := request.Principal + "\x00" + request.Operation + "\x00" + request.Key
 	entry, ok := s.entries[compound]
-	if ok && !entry.ExpiresAt.After(expiry.Add(-24*time.Hour)) {
+	if ok && !entry.ExpiresAt.After(now) {
 		delete(s.entries, compound)
 		ok = false
 	}
 	if !ok {
-		s.entries[compound] = security.IdempotencyEntry{Fingerprint: fingerprint, ExpiresAt: expiry}
-		return security.IdempotencyEntry{}, true, nil
+		s.entries[compound] = security.IdempotencyEntry{ID: uuid.New(), Fingerprint: fingerprint, ExpiresAt: expiry}
+		return s.entries[compound], true, nil
 	}
 	return entry, false, nil
 }
 
-// CompleteIdempotency saves the response for replay.
+// CompleteIdempotency saves the response for the active claim.
 func (s *IdempotencyStore) CompleteIdempotency(
-	_ context.Context, principal, operation, key string, response security.IdempotencyResponse,
+	_ context.Context, request security.IdempotencyRequest, id uuid.UUID,
+	response security.IdempotencyResponse, now time.Time,
 ) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	compound := principal + "\x00" + operation + "\x00" + key
+	compound := request.Principal + "\x00" + request.Operation + "\x00" + request.Key
 	entry, ok := s.entries[compound]
-	if !ok {
+	if !ok || entry.ID != id || !entry.ExpiresAt.After(now) {
 		return security.ErrIdempotencyKeyInvalid
 	}
 	entry.Response = response
 	entry.Complete = true
 	s.entries[compound] = entry
+	return nil
+}
+
+// DeleteExpiredIdempotency removes claims whose retention window has elapsed.
+func (s *IdempotencyStore) DeleteExpiredIdempotency(_ context.Context, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, entry := range s.entries {
+		if !entry.ExpiresAt.After(now) {
+			delete(s.entries, key)
+		}
+	}
 	return nil
 }
 

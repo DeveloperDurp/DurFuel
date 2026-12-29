@@ -112,4 +112,66 @@ func TestMigrations(t *testing.T) {
 	_, err = db.ExecContext(ctx, "DELETE FROM users WHERE id = '00000000-0000-0000-0000-000000000001'")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "violates foreign key constraint")
+	checkPopulatedMigrations(t, db, migrationsDir)
+}
+
+func checkPopulatedMigrations(t *testing.T, db *sql.DB, dir string) {
+	t.Helper()
+	ctx := t.Context()
+	require.NoError(t, goose.DownTo(db, dir, 202608230006))
+	_, err := db.ExecContext(ctx, `
+		INSERT INTO idempotency_responses (id,user_id,idempotency_key,request_hash,status_code,response_body,expires_at)
+		SELECT gen_random_uuid(),id,'complete','hash',201,'{"name":"café"}',now()+interval '1 day'
+		FROM users WHERE email='owner@example.com';
+		INSERT INTO fuel_entries (id,user_id,vehicle_id,occurred_at,fill_status,vehicle_mode,distance_input,distance_unit,volume)
+		SELECT gen_random_uuid(),user_id,id,'2020-01-01','full',mode,10,'km',1 FROM vehicles;
+		UPDATE vehicles SET mode='none' WHERE name='Other truck';`)
+	require.NoError(t, err)
+	require.NoError(t, goose.UpTo(db, dir, 202608230009))
+	_, err = db.ExecContext(ctx, `
+		UPDATE vehicles SET nickname='Renamed' WHERE name='Truck';
+		INSERT INTO vehicle_calculation_epochs (id,user_id,vehicle_id,mode,started_at,ended_at)
+		SELECT gen_random_uuid(),user_id,id,mode,'2021-01-01','2021-12-31' FROM vehicles WHERE name='Truck';
+		INSERT INTO vehicle_calculation_epochs (id,user_id,vehicle_id,mode,started_at)
+		SELECT gen_random_uuid(),user_id,id,mode,'2022-01-01' FROM vehicles WHERE name='Truck';
+		INSERT INTO idempotency_responses (id,user_id,idempotency_key,request_hash,expires_at)
+		SELECT gen_random_uuid(),id,'pending','hash',now() FROM users;`)
+	require.NoError(t, err)
+	require.NoError(t, goose.UpTo(db, dir, 202612290010))
+	// Old writers could still insert unlinked fills after the first epoch backfill.
+	_, err = db.ExecContext(ctx, `
+		INSERT INTO fuel_entries (id,user_id,vehicle_id,occurred_at,fill_status,vehicle_mode,distance_input,distance_unit,volume)
+		SELECT gen_random_uuid(),user_id,id,filled_at,'full',mode,10,'km',1
+		FROM vehicles CROSS JOIN unnest(ARRAY['2021-06-01','2021-12-31','2022-01-01','2023-01-01']::timestamptz[]) AS filled_at
+		WHERE name='Truck'`)
+	require.NoError(t, err)
+	require.NoError(t, goose.Up(db, dir))
+
+	var actual, expected string
+	require.NoError(t, db.QueryRowContext(ctx, `
+		SELECT array_agg(f.epoch_id ORDER BY f.occurred_at)::text,
+		       ARRAY[early.id, early.id, NULL, late.id, late.id]::text
+		FROM fuel_entries f
+		JOIN vehicle_calculation_epochs early ON early.vehicle_id=f.vehicle_id AND early.started_at='2021-01-01'
+		JOIN vehicle_calculation_epochs late ON late.vehicle_id=f.vehicle_id AND late.started_at='2022-01-01'
+		GROUP BY early.id, late.id`).Scan(&actual, &expected))
+	require.Equal(t, expected, actual, "backdated, first epoch, gap, rollover boundary, later fill")
+
+	var count int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM fuel_entries f
+		JOIN vehicles v ON f.vehicle_id=v.id JOIN vehicle_calculation_epochs e ON f.epoch_id=e.id
+		WHERE f.occurred_at='2020-01-01' AND v.name=v.nickname AND ((v.nickname='Renamed' AND e.started_at='2021-01-01')
+			OR (v.nickname='Other truck' AND e.mode='none'))`).Scan(&count))
+	require.Equal(t, 2, count)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema='public' AND column_name IN
+		('display_name','last_seen_at','tracking_epoch_started_at','blocked_until','request_id')`).Scan(&count))
+	require.Zero(t, count)
+
+	require.NoError(t, goose.DownTo(db, dir, 202608230006))
+	var body string
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*),max(response_body::text) FROM idempotency_responses").Scan(&count, &body))
+	require.Equal(t, 1, count)
+	require.JSONEq(t, `{"name":"café"}`, body)
+	require.NoError(t, goose.Up(db, dir))
 }

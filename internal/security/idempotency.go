@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"gitlab.com/fueltracker/fueltracker/internal/clock"
 )
 
@@ -37,14 +39,18 @@ type IdempotencyResponse struct {
 type IdempotencyEntry struct {
 	ExpiresAt   time.Time
 	Response    IdempotencyResponse
+	ID          uuid.UUID
 	Fingerprint [32]byte
 	Complete    bool
 }
 
 // IdempotencyStore requires an atomic unique-key claim backed by PostgreSQL.
 type IdempotencyStore interface {
-	ClaimIdempotency(context.Context, string, string, string, [32]byte, time.Time) (IdempotencyEntry, bool, error)
-	CompleteIdempotency(context.Context, string, string, string, IdempotencyResponse) error
+	ClaimIdempotency(
+		context.Context, IdempotencyRequest, [32]byte, time.Time, time.Time,
+	) (IdempotencyEntry, bool, error)
+	CompleteIdempotency(context.Context, IdempotencyRequest, uuid.UUID, IdempotencyResponse, time.Time) error
+	DeleteExpiredIdempotency(context.Context, time.Time) error
 }
 
 // IdempotencyService implements canonical fingerprinting and replay policy.
@@ -55,8 +61,10 @@ type IdempotencyService struct {
 
 // IdempotencyClaim tells the caller to execute or replay an operation.
 type IdempotencyClaim struct {
-	Replay IdempotencyResponse
-	Owner  bool
+	request IdempotencyRequest
+	id      uuid.UUID
+	Owner   bool
+	Replay  IdempotencyResponse
 }
 
 // NewIdempotencyService constructs an idempotency service.
@@ -73,15 +81,16 @@ func (s IdempotencyService) Claim(ctx context.Context, request IdempotencyReques
 	if err != nil {
 		return IdempotencyClaim{}, err
 	}
-	expiresAt := s.clock.Now().Add(24 * time.Hour)
+	request.Body = nil
+	now := s.clock.Now()
 	entry, inserted, err := s.store.ClaimIdempotency(
-		ctx, request.Principal, request.Operation, request.Key, fingerprint, expiresAt,
+		ctx, request, fingerprint, now, now.Add(24*time.Hour),
 	)
 	if err != nil {
 		return IdempotencyClaim{}, fmt.Errorf("claim idempotency key: %w", err)
 	}
 	if inserted {
-		return IdempotencyClaim{Owner: true}, nil
+		return IdempotencyClaim{Owner: true, id: entry.ID, request: request}, nil
 	}
 	if entry.Fingerprint != fingerprint {
 		return IdempotencyClaim{}, ErrIdempotencyPayloadMismatch
@@ -92,17 +101,22 @@ func (s IdempotencyService) Claim(ctx context.Context, request IdempotencyReques
 	return IdempotencyClaim{Replay: cloneResponse(entry.Response)}, nil
 }
 
-// Complete stores the original response for exact future replay.
+// Complete seals only the original claim, even after the same key is reclaimed.
 func (s IdempotencyService) Complete(
-	ctx context.Context, request IdempotencyRequest, response IdempotencyResponse,
+	ctx context.Context, claim IdempotencyClaim, response IdempotencyResponse,
 ) error {
-	if err := validateIdempotencyRequest(request); err != nil {
-		return err
+	if !claim.Owner {
+		return ErrIdempotencyKeyInvalid
 	}
 	if response.Status < 100 || response.Status > 599 {
 		return errors.New("invalid idempotency response status")
 	}
-	return s.store.CompleteIdempotency(ctx, request.Principal, request.Operation, request.Key, cloneResponse(response))
+	return s.store.CompleteIdempotency(ctx, claim.request, claim.id, cloneResponse(response), s.clock.Now())
+}
+
+// Cleanup deletes rows whose 24-hour retention window has elapsed.
+func (s IdempotencyService) Cleanup(ctx context.Context) error {
+	return s.store.DeleteExpiredIdempotency(ctx, s.clock.Now())
 }
 
 func validateIdempotencyRequest(request IdempotencyRequest) error {

@@ -29,7 +29,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, email, password_hash, display_name, created_at, updated_at, row_version, verified_at FROM users WHERE id = $1
+SELECT id, email, password_hash, created_at, updated_at, row_version, verified_at FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
@@ -39,7 +39,6 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.ID,
 		&i.Email,
 		&i.PasswordHash,
-		&i.DisplayName,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RowVersion,
@@ -49,7 +48,7 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, password_hash, display_name, created_at, updated_at, row_version, verified_at FROM users WHERE lower(email) = lower($1)
+SELECT id, email, password_hash, created_at, updated_at, row_version, verified_at FROM users WHERE lower(email) = lower($1)
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (User, error) {
@@ -59,7 +58,6 @@ func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (User, error
 		&i.ID,
 		&i.Email,
 		&i.PasswordHash,
-		&i.DisplayName,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RowVersion,

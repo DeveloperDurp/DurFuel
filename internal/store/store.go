@@ -52,15 +52,14 @@ func (s *Store) InTransaction(ctx context.Context, fn func(context.Context, *Sto
 
 // Vehicle is the store representation of an owned vehicle.
 type Vehicle struct {
-	EpochStartedAt time.Time
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	ArchivedAt     *time.Time
-	Name           string
-	Mode           string
-	RowVersion     int64
-	ID             uuid.UUID
-	UserID         uuid.UUID
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	ArchivedAt *time.Time
+	Name       string
+	Mode       string
+	RowVersion int64
+	ID         uuid.UUID
+	UserID     uuid.UUID
 }
 
 // Tag is the store representation of an owned fuel-entry tag.

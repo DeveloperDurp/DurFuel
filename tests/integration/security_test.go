@@ -56,7 +56,7 @@ func TestPostgresIdempotency_20ConcurrentCreatesPersistOneResource(t *testing.T)
 		if result.Result.Owner {
 			ownerCount++
 			fixture.createVehicle(t, "Concurrent")
-			require.NoError(t, service.Complete(context.Background(), request, security.IdempotencyResponse{
+			require.NoError(t, service.Complete(context.Background(), result.Result, security.IdempotencyResponse{
 				Status: http.StatusCreated, Body: []byte(`{"id":"persisted"}`),
 				Headers: http.Header{"Location": []string{"/api/v1/vehicles/persisted"}},
 			}))

@@ -55,7 +55,7 @@ const (
 	getVehicleProfileSQL = `SELECT ` + vehicleProfileColumns + `
 		FROM vehicles WHERE id=$1 AND user_id=$2`
 	updateVehicleProfileSQL = `UPDATE vehicles SET
-		nickname=$3,make=$4,model=$5,model_year=$6,fuel_type=$7,currency=$8,
+		name=$3,nickname=$3,make=$4,model=$5,model_year=$6,fuel_type=$7,currency=$8,
 		distance_unit=$9,volume_unit=$10,economy_unit=$11,timezone=$12,mode=$13,
 		archived_at=$14,row_version=row_version+1,updated_at=now()
 		WHERE id=$1 AND user_id=$2 AND row_version=$15 RETURNING ` + vehicleProfileColumns
@@ -132,6 +132,21 @@ func (s *Store) ListVehicleProfiles(ctx context.Context, ownerID uuid.UUID, acti
 func (s *Store) UpdateVehicleProfile(
 	ctx context.Context, profile VehicleProfile, expectedVersion int64, epoch *CalculationEpoch,
 ) (VehicleProfile, error) {
+	if epoch == nil {
+		return s.updateVehicleProfile(ctx, profile, expectedVersion, nil)
+	}
+	var updated VehicleProfile
+	err := s.runInTx(ctx, func(txCtx context.Context, tx *Store) error {
+		var updateErr error
+		updated, updateErr = tx.updateVehicleProfile(txCtx, profile, expectedVersion, epoch)
+		return updateErr
+	})
+	return updated, err
+}
+
+func (s *Store) updateVehicleProfile(
+	ctx context.Context, profile VehicleProfile, expectedVersion int64, epoch *CalculationEpoch,
+) (VehicleProfile, error) {
 	row := s.db.QueryRow(ctx, updateVehicleProfileSQL,
 		profile.ID, profile.UserID, profile.Nickname, profile.Make,
 		profile.Model, profile.ModelYear, profile.FuelType, profile.Currency,
@@ -198,7 +213,7 @@ func (s *Store) GetVehicle(ctx context.Context, ownerID, vehicleID uuid.UUID) (V
 	}
 	return Vehicle{
 		ID: row.ID, UserID: row.UserID, Name: row.Name, Mode: row.Mode,
-		EpochStartedAt: row.TrackingEpochStartedAt, ArchivedAt: timeValue(row.ArchivedAt),
-		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, RowVersion: row.RowVersion,
+		ArchivedAt: timeValue(row.ArchivedAt),
+		CreatedAt:  row.CreatedAt, UpdatedAt: row.UpdatedAt, RowVersion: row.RowVersion,
 	}, nil
 }

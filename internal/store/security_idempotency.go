@@ -15,38 +15,39 @@ import (
 
 // ClaimIdempotency uses the PostgreSQL unique key as the concurrency gate.
 func (s *Store) ClaimIdempotency(
-	ctx context.Context, principal, operation, key string, fingerprint [32]byte, expiresAt time.Time,
+	ctx context.Context, request security.IdempotencyRequest, fingerprint [32]byte, now, expiresAt time.Time,
 ) (security.IdempotencyEntry, bool, error) {
-	userID, err := uuid.Parse(principal)
+	userID, err := uuid.Parse(request.Principal)
 	if err != nil {
 		return security.IdempotencyEntry{}, false, security.ErrIdempotencyKeyInvalid
 	}
+	id := uuid.New()
 	row, err := s.q.ClaimIdempotency(ctx, gen.ClaimIdempotencyParams{
-		ID: uuid.New(), UserID: userID, Operation: operation, IdempotencyKey: key,
-		RequestHash: fingerprint[:], ExpiresAt: expiresAt,
+		ID: id, UserID: userID, Operation: request.Operation, IdempotencyKey: request.Key,
+		RequestHash: fingerprint[:], CreatedAt: now, ExpiresAt: expiresAt,
 	})
 	if err != nil {
 		return security.IdempotencyEntry{}, false, mapError("claim idempotency key", err)
 	}
 	entry := security.IdempotencyEntry{
-		ExpiresAt: row.ExpiresAt, Complete: !row.InFlight,
+		ID: row.ID, ExpiresAt: row.ExpiresAt, Complete: !row.InFlight,
 		Response: security.IdempotencyResponse{
 			Body: append([]byte(nil), row.ResponseBody...), Headers: decodeHeaders(row.ResponseHeaders),
 		},
-		Fingerprint: [32]byte{},
 	}
 	copy(entry.Fingerprint[:], row.RequestHash)
 	if row.StatusCode != nil {
 		entry.Response.Status = int(*row.StatusCode)
 	}
-	return entry, row.Claimed, nil
+	return entry, row.ID == id, nil
 }
 
 // CompleteIdempotency atomically seals the owner response for exact replay.
 func (s *Store) CompleteIdempotency(
-	ctx context.Context, principal, operation, key string, response security.IdempotencyResponse,
+	ctx context.Context, request security.IdempotencyRequest, id uuid.UUID,
+	response security.IdempotencyResponse, now time.Time,
 ) error {
-	userID, err := uuid.Parse(principal)
+	userID, err := uuid.Parse(request.Principal)
 	if err != nil {
 		return security.ErrIdempotencyKeyInvalid
 	}
@@ -59,8 +60,8 @@ func (s *Store) CompleteIdempotency(
 	}
 	status := int32(response.Status)
 	rows, err := s.q.CompleteIdempotency(ctx, gen.CompleteIdempotencyParams{
-		UserID: userID, Operation: operation, IdempotencyKey: key, StatusCode: &status,
-		ResponseBody: response.Body, ResponseHeaders: headers,
+		UserID: userID, Operation: request.Operation, IdempotencyKey: request.Key, StatusCode: &status,
+		ID: id, ResponseBody: response.Body, ResponseHeaders: headers, ExpiresAt: now,
 	})
 	if err != nil {
 		return mapError("complete idempotency key", err)
