@@ -13,6 +13,9 @@ import (
 	"gitlab.com/fueltracker/fueltracker/internal/store"
 )
 
+// ErrNicknameRequired indicates a blank vehicle nickname.
+var ErrNicknameRequired = errors.New("vehicle: nickname is required")
+
 // Repository persists owner-scoped vehicle profiles and calculation epochs.
 type Repository interface {
 	CreateVehicleProfile(context.Context, store.VehicleProfile, store.CalculationEpoch) (store.VehicleProfile, error)
@@ -170,26 +173,36 @@ func (s *Service) ChangeMode(
 
 // Retire removes a vehicle from active-entry defaults without deleting history.
 func (s *Service) Retire(ctx context.Context, ownerID, vehicleID uuid.UUID, version int64) (Vehicle, error) {
-	return s.setRetired(ctx, ownerID, vehicleID, version, true)
+	return s.Patch(ctx, ownerID, vehicleID, version, nil, new(true))
 }
 
 // Reactivate restores a retired vehicle to active-entry defaults.
 func (s *Service) Reactivate(ctx context.Context, ownerID, vehicleID uuid.UUID, version int64) (Vehicle, error) {
-	return s.setRetired(ctx, ownerID, vehicleID, version, false)
+	return s.Patch(ctx, ownerID, vehicleID, version, nil, new(false))
 }
 
-func (s *Service) setRetired(
-	ctx context.Context, ownerID, vehicleID uuid.UUID, version int64, retired bool,
+// Patch changes the nickname and lifecycle in one version-checked write.
+func (s *Service) Patch(
+	ctx context.Context, ownerID, vehicleID uuid.UUID, version int64, name *string, retired *bool,
 ) (Vehicle, error) {
 	profile, err := s.repository.GetVehicleProfile(ctx, ownerID, vehicleID)
 	if err != nil {
 		return Vehicle{}, err
 	}
-	if retired {
-		now := s.now()
-		profile.ArchivedAt = &now
-	} else {
+	if profile.RowVersion != version {
+		return Vehicle{}, store.ErrConflict
+	}
+	if name != nil {
+		profile.Nickname = strings.TrimSpace(*name)
+		if profile.Nickname == "" {
+			return Vehicle{}, ErrNicknameRequired
+		}
+	}
+	if retired != nil {
 		profile.ArchivedAt = nil
+		if *retired {
+			profile.ArchivedAt = new(s.now())
+		}
 	}
 	updated, err := s.repository.UpdateVehicleProfile(ctx, profile, version, nil)
 	if err != nil {
@@ -200,7 +213,7 @@ func (s *Service) setRetired(
 
 func parseProfile(ownerID, id uuid.UUID, input Input, now time.Time) (store.VehicleProfile, error) {
 	if strings.TrimSpace(input.Nickname) == "" {
-		return store.VehicleProfile{}, errors.New("vehicle: nickname is required")
+		return store.VehicleProfile{}, ErrNicknameRequired
 	}
 	var modelYear *int
 	if input.Year != nil {

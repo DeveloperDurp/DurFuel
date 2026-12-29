@@ -17,7 +17,7 @@ const createPATSQL = `INSERT INTO personal_access_tokens
 const createPATScopeSQL = `INSERT INTO personal_access_token_scopes
 (token_id,scope) VALUES ($1,$2)`
 
-const findPATSQL = `SELECT id,user_id,name,expires_at,revoked_at,last_used_at
+const findPATSQL = `SELECT id,user_id,name,expires_at,revoked_at,last_used_at,token_hash
 FROM personal_access_tokens WHERE token_hash=$1`
 
 const touchPATSQL = `UPDATE personal_access_tokens SET last_used_at=$2 WHERE id=$1`
@@ -111,7 +111,7 @@ func (s *Store) FindPATByHash(ctx context.Context, tokenHash string) (security.P
 	var id, userID uuid.UUID
 	var expiresAt, revokedAt, lastUsedAt *time.Time
 	row := s.db.QueryRow(ctx, findPATSQL, hash)
-	if err = row.Scan(&id, &userID, &record.Name, &expiresAt, &revokedAt, &lastUsedAt); err != nil {
+	if err = row.Scan(&id, &userID, &record.Name, &expiresAt, &revokedAt, &lastUsedAt, &hash); err != nil {
 		return security.PATRecord{}, mapError("find personal access token", err)
 	}
 	rows, err := s.db.Query(ctx, `SELECT scope FROM personal_access_token_scopes WHERE token_id=$1 ORDER BY scope`, id)
@@ -130,7 +130,7 @@ func (s *Store) FindPATByHash(ctx context.Context, tokenHash string) (security.P
 		return security.PATRecord{}, mapError("list personal access token scopes", err)
 	}
 	record.ID, record.Principal = id.String(), userID.String()
-	record.TokenHash, record.ExpiresAt = tokenHash, valueTime(expiresAt)
+	record.TokenHash, record.ExpiresAt = hex.EncodeToString(hash), valueTime(expiresAt)
 	record.RevokedAt, record.LastUsedAt = valueTime(revokedAt), valueTime(lastUsedAt)
 	return record, nil
 }

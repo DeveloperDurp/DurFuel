@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gitlab.com/fueltracker/fueltracker/internal/api/gen"
+	"gitlab.com/fueltracker/fueltracker/internal/auth"
 	"gitlab.com/fueltracker/fueltracker/internal/security"
 )
 
@@ -34,14 +35,15 @@ func Handler(server gen.StrictServerInterface, options Options) (http.Handler, e
 		ResponseErrorHandlerFunc: WriteProblem,
 	})
 	router := chi.NewRouter()
-	middlewares := make([]gen.MiddlewareFunc, 0, 2)
+	// The generator wraps in slice order. Authenticate and charge quota before claiming or replaying.
+	middlewares := make([]gen.MiddlewareFunc, 0, 3)
+	if options.Idempotency != nil {
+		middlewares = append(middlewares, idempotencyMiddleware(options.Idempotency))
+	}
 	if options.RateLimiter != nil {
 		middlewares = append(middlewares, func(next http.Handler) http.Handler {
 			return RateLimit(options.RateLimiter, options.Logger, next)
 		})
-	}
-	if options.Idempotency != nil {
-		middlewares = append(middlewares, idempotencyMiddleware(options.Idempotency))
 	}
 	middlewares = append(middlewares, PAT(*options.PAT))
 	generated := gen.HandlerWithOptions(strict, gen.ChiServerOptions{
@@ -55,13 +57,7 @@ func Handler(server gen.StrictServerInterface, options Options) (http.Handler, e
 		}
 		handler = validated
 	}
-	handler = JSONContentType(handler)
-	if options.MaxBodyBytes > 0 {
-		handler = http.MaxBytesHandler(handler, options.MaxBodyBytes)
-	}
-	if options.RequestTimeout > 0 {
-		handler = Timeout(options.RequestTimeout, handler)
-	}
+	handler = Limits(options.MaxBodyBytes, options.RequestTimeout, JSONContentType(handler))
 	if options.Logger != nil {
 		handler = RedactedLogger(options.Logger, handler)
 	}
@@ -71,7 +67,7 @@ func Handler(server gen.StrictServerInterface, options Options) (http.Handler, e
 // RateLimit applies the authenticated principal's HTTP quota.
 func RateLimit(limiter *security.RateLimiter, logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		principal, err := PrincipalFromContext(request.Context())
+		principal, err := auth.PrincipalFromContext(request.Context())
 		if err != nil {
 			WriteProblem(writer, request, err)
 			return
@@ -99,4 +95,6 @@ func RateLimit(limiter *security.RateLimiter, logger *slog.Logger, next http.Han
 	})
 }
 
-var errRateLimited = &problemStatusError{status: http.StatusTooManyRequests, title: "Too many requests"}
+var errRateLimited = &problemStatusError{
+	kind: "rate-limit", status: http.StatusTooManyRequests, title: "Too many requests",
+}

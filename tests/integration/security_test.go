@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -104,6 +105,9 @@ func TestPostgresSecurityAdapters_persistPATAndRate(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, fixture.owner.String(), verified.Principal)
 	require.NotEqual(t, token, issued.Record.TokenHash)
+	persisted, err := fixture.pool.FindPATByHash(ctx, strings.ToUpper(issued.Record.TokenHash))
+	require.NoError(t, err)
+	require.Equal(t, issued.Record.TokenHash, persisted.TokenHash)
 	limiter := security.NewRateLimiter(fixture.pool, clock.System{}, security.RateLimit{Limit: 1, Window: time.Minute})
 	first, err := limiter.Allow(ctx, "api:"+fixture.owner.String())
 	require.NoError(t, err)

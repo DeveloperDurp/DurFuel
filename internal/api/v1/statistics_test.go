@@ -12,6 +12,7 @@ import (
 
 	"gitlab.com/fueltracker/fueltracker/internal/api/gen"
 	"gitlab.com/fueltracker/fueltracker/internal/security"
+	"gitlab.com/fueltracker/fueltracker/internal/security/securitytest"
 	"gitlab.com/fueltracker/fueltracker/internal/statistics"
 	"gitlab.com/fueltracker/fueltracker/internal/store"
 	"gitlab.com/fueltracker/fueltracker/internal/vehicle"
@@ -46,7 +47,7 @@ func (f *reportFixture) ListStatsInputs(_ context.Context, _, id uuid.UUID, from
 
 func TestStatisticsRoundOnceAtAPIPrecision(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	pat := security.NewPATService(newE2EPATStore(), e2eClock{now: now})
+	pat := security.NewPATService(securitytest.NewPATStore(), e2eClock{now: now})
 	issued, err := pat.Issue(t.Context(), security.PATIssue{
 		Principal: uuid.NewString(), Name: "reports", Scopes: []security.Scope{security.ScopeStatsRead},
 	})

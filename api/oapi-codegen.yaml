@@ -3,11 +3,8 @@ generate:
   models: true
   chi-server: true
   strict-server: true
-  client: true
 compatibility:
   enable-auth-scopes-on-context: true
   headers-implicitly-required: true
 output-options:
   skip-fmt: false
-  skip-prune: true
-output: api.gen.go

@@ -3,6 +3,7 @@ package security_test
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -161,12 +162,16 @@ func TestIdempotency_in_flight_error_exposes_conflict_mapping(t *testing.T) {
 }
 
 func TestETag_if_match_is_strong_and_versioned(t *testing.T) {
-	// Given
-	etag := security.ETag(7)
-	// When
-	// Then
-	if etag != `"7"` || security.CheckIfMatch(etag, 7) != nil || !errors.Is(security.CheckIfMatch(etag, 6), security.ErrETagMismatch) {
-		t.Fatalf("etag checks failed: %q", etag)
+	request := httptest.NewRequest(http.MethodPatch, "/", nil)
+	request.Header.Set("If-Match", security.ETag(7))
+	if version, err := security.ParseIfMatch(request); err != nil || version != 7 || security.ETag(7) != `"7"` {
+		t.Fatalf("etag parsed as %d, %v", version, err)
+	}
+	for _, bad := range []string{"", "7", `W/"7"`, `"07"`, `"+7"`, `"0"`} {
+		request.Header.Set("If-Match", bad)
+		if _, err := security.ParseIfMatch(request); !errors.Is(err, security.ErrETagMismatch) {
+			t.Errorf("invalid etag %q: %v", bad, err)
+		}
 	}
 }
 

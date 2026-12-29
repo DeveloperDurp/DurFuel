@@ -3,12 +3,9 @@ package v1
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
-	"io"
-	"strconv"
-	"strings"
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,66 +25,31 @@ import (
 // ErrResourceHandlerUnavailable identifies a missing API service dependency.
 var ErrResourceHandlerUnavailable = errors.New("API resource handler unavailable")
 
-type vehicleService interface {
-	Create(context.Context, uuid.UUID, vehicle.Input) (vehicle.Vehicle, error)
-	Get(context.Context, uuid.UUID, uuid.UUID) (vehicle.Vehicle, error)
-	List(context.Context, uuid.UUID) ([]vehicle.Vehicle, error)
-	ListActive(context.Context, uuid.UUID) ([]vehicle.Vehicle, error)
-	Update(context.Context, uuid.UUID, uuid.UUID, vehicle.Input, int64) (vehicle.Vehicle, error)
-	Retire(context.Context, uuid.UUID, uuid.UUID, int64) (vehicle.Vehicle, error)
-	Reactivate(context.Context, uuid.UUID, uuid.UUID, int64) (vehicle.Vehicle, error)
-}
-
-type entryService interface {
-	Create(context.Context, uuid.UUID, uuid.UUID, fuelentry.Input) (*fuelentry.Entry, error)
-	Get(context.Context, uuid.UUID, uuid.UUID) (*fuelentry.Entry, error)
-	ListByTag(context.Context, uuid.UUID, uuid.UUID, string, *store.Cursor, int32) (fuelentry.Page, error)
-	UpdateByID(context.Context, uuid.UUID, uuid.UUID, fuelentry.Input, int64) (*fuelentry.Entry, error)
-	DeleteByID(context.Context, uuid.UUID, uuid.UUID, int64) (*fuelentry.Impact, error)
-}
-
-type currentUserService interface {
-	CurrentUser(context.Context, auth.UserID) (account.User, error)
-}
-
-type statsService interface {
-	Report(context.Context, statistics.Request) (statistics.Report, error)
-}
-
-type exportService interface {
-	Stream(context.Context, uuid.UUID, uuid.UUID, exporter.DateRange, io.Writer) error
-}
-
 // Server maps generated API requests to application services.
 type Server struct {
-	account    currentUserService
-	vehicles   vehicleService
-	entries    entryService
-	statistics statsService
-	exporter   exportService
+	account    *account.Service
+	vehicles   *vehicle.Service
+	entries    *fuelentry.Service
+	statistics *statistics.Service
+	exporter   *exporter.Service
 	pat        *security.PATService
 	now        func() time.Time
-	cursor     CursorCodec
 }
 
 // Dependencies supplies application services to Server.
 type Dependencies struct {
-	Account    currentUserService
-	Vehicles   vehicleService
-	Entries    entryService
-	Statistics statsService
-	Exporter   exportService
+	Account    *account.Service
+	Vehicles   *vehicle.Service
+	Entries    *fuelentry.Service
+	Statistics *statistics.Service
+	Exporter   *exporter.Service
 	PAT        *security.PATService
 	Now        func() time.Time
 }
 
 // NewServer constructs a generated API server from application services.
 func NewServer(dependencies ...Dependencies) Server {
-	fixedNow := time.Unix(0, 0).UTC()
-	server := Server{
-		now:    func() time.Time { return fixedNow },
-		cursor: NewCursorCodec([]byte("fueltracker-api-cursor"), fixedNow, 24*time.Hour),
-	}
+	server := Server{now: time.Now}
 	if len(dependencies) == 0 {
 		return server
 	}
@@ -99,13 +61,12 @@ func NewServer(dependencies ...Dependencies) Server {
 	server.pat = dependencies[0].PAT
 	if dependencies[0].Now != nil {
 		server.now = dependencies[0].Now
-		server.cursor = NewCursorCodec([]byte("fueltracker-api-cursor"), server.now().UTC(), 24*time.Hour)
 	}
 	return server
 }
 
 func (s Server) owner(ctx context.Context) (uuid.UUID, error) {
-	principal, err := PrincipalFromContext(ctx)
+	principal, err := auth.PrincipalFromContext(ctx)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -121,16 +82,16 @@ func (s Server) ExportFuelEntriesCSV(
 	ctx context.Context, request gen.ExportFuelEntriesCSVRequestObject,
 ) (gen.ExportFuelEntriesCSVResponseObject, error) {
 	owner, err := s.owner(ctx)
-	if err != nil || s.exporter == nil || s.vehicles == nil {
+	if err != nil || s.exporter == nil {
 		return nil, unavailable(err)
 	}
-	vehicles, err := s.vehicles.ListActive(ctx, owner)
-	if err != nil || len(vehicles) != 1 {
-		return nil, unavailable(err)
+	item, err := s.activeVehicle(ctx, owner)
+	if err != nil {
+		return nil, err
 	}
 	from, until := dateRange(request.Params.From, request.Params.To, s.now())
 	var body bytes.Buffer
-	if err = s.exporter.Stream(ctx, owner, vehicles[0].ID,
+	if err = s.exporter.Stream(ctx, owner, item.ID,
 		exporter.DateRange{From: from, Until: until}, &body); err != nil {
 		return nil, err
 	}
@@ -138,7 +99,7 @@ func (s Server) ExportFuelEntriesCSV(
 		Body: bytes.NewReader(body.Bytes()), ContentLength: int64(body.Len()),
 		Headers: gen.ExportFuelEntriesCSV200ResponseHeaders{
 			ContentDisposition: exporter.ContentDisposition(
-				vehicles[0].ID, requestDate(request.Params.From), requestDate(request.Params.To),
+				item.ID, requestDate(request.Params.From), requestDate(request.Params.To),
 			),
 		},
 	}, nil
@@ -152,7 +113,7 @@ func (s Server) DeleteFuelEntry(
 	if err != nil || s.entries == nil {
 		return nil, unavailable(err)
 	}
-	version, err := parseVersion(request.Params.IfMatch)
+	version, err := security.ParseETag(request.Params.IfMatch)
 	if err != nil {
 		return nil, err
 	}
@@ -197,9 +158,12 @@ func (s Server) UpdateFuelEntry(
 	if err != nil || s.entries == nil {
 		return nil, unavailable(err)
 	}
-	version, err := parseVersion(request.Params.IfMatch)
-	if err != nil || request.Body == nil {
+	version, err := security.ParseETag(request.Params.IfMatch)
+	if err != nil {
 		return nil, err
+	}
+	if request.Body == nil || request.Body.Status != nil && !request.Body.Status.Valid() {
+		return nil, fuelentry.ErrInvalidInput
 	}
 	entryID := parseID(request.Id)
 	current, err := s.entries.Get(ctx, owner, entryID)
@@ -235,7 +199,7 @@ func mergeEntryPatch(current *fuelentry.Entry, body *gen.UpdateFuelEntryJSONRequ
 		Tags:         current.Tags,
 	}
 	if body.OccurredOn != nil {
-		input.OccurredAt = dateTime(body.OccurredOn)
+		input.OccurredAt = body.OccurredOn.Time
 	}
 	if body.Distance != nil {
 		input.Distance = *body.Distance
@@ -263,7 +227,7 @@ func mergeEntryPatch(current *fuelentry.Entry, body *gen.UpdateFuelEntryJSONRequ
 
 // GetMe returns the authenticated account profile.
 func (s Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMeResponseObject, error) {
-	principal, err := PrincipalFromContext(ctx)
+	principal, err := auth.PrincipalFromContext(ctx)
 	if err != nil || s.account == nil {
 		return nil, unavailable(err)
 	}
@@ -272,7 +236,7 @@ func (s Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMeR
 		return nil, err
 	}
 	return gen.GetMe200JSONResponse{MeJSONResponse: gen.MeJSONResponse{
-		Id: string(user.ID), Email: openapiEmail(user.Email.String()),
+		Id: string(user.ID), Email: openapi_types.Email(user.Email.String()),
 	}}, nil
 }
 
@@ -280,13 +244,20 @@ func (s Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMeR
 func (s Server) GetStatistics(
 	ctx context.Context, request gen.GetStatisticsRequestObject,
 ) (gen.GetStatisticsResponseObject, error) {
-	report, err := s.report(ctx, request.Params.From, request.Params.To)
+	report, item, err := s.report(ctx, request.Params.From, request.Params.To)
 	if err != nil {
 		return nil, err
 	}
+	currency := gen.Currency(item.Currency)
+	if !currency.Valid() {
+		return nil, &problemStatusError{
+			kind: "unsupported-currency", title: "Unsupported vehicle currency", status: http.StatusBadRequest,
+		}
+	}
 	return gen.GetStatistics200JSONResponse{StatisticsJSONResponse: gen.StatisticsJSONResponse{
-		TotalSpend: cmp.Or(report.Summary.Spend["USD"].Spend, "0"), TotalVolume: report.Summary.Fuel,
-		Currency: gen.USD, Unit: gen.Liter,
+		TotalSpend:  apiDecimal(report.Summary.Spend[string(currency)].Spend),
+		TotalVolume: apiDecimal(report.Summary.Fuel),
+		Currency:    currency, Unit: apiVolumeUnit(string(item.VolumeUnit)),
 	}}, nil
 }
 
@@ -294,7 +265,7 @@ func (s Server) GetStatistics(
 func (s Server) GetStatisticsChartSeries(
 	ctx context.Context, request gen.GetStatisticsChartSeriesRequestObject,
 ) (gen.GetStatisticsChartSeriesResponseObject, error) {
-	report, err := s.report(ctx, request.Params.From, request.Params.To)
+	report, _, err := s.report(ctx, request.Params.From, request.Params.To)
 	if err != nil {
 		return nil, err
 	}
@@ -306,7 +277,7 @@ func (s Server) GetStatisticsChartSeries(
 		points = append(points, struct {
 			Date  gen.LocalDate `json:"date"`
 			Value gen.Decimal   `json:"value"`
-		}{Date: gen.LocalDate{Time: point.At}, Value: point.Value})
+		}{Date: gen.LocalDate{Time: point.At}, Value: apiDecimal(point.Value)})
 	}
 	return gen.GetStatisticsChartSeries200JSONResponse{ChartSeriesJSONResponse: gen.ChartSeriesJSONResponse{
 		Points: points,
@@ -347,16 +318,33 @@ func (s Server) ListVehicles(
 	if err != nil || s.vehicles == nil {
 		return nil, unavailable(err)
 	}
+	cursor, err := pageCursor(request.Params.Cursor)
+	if err != nil {
+		return nil, err
+	}
 	items, err := s.vehicles.List(ctx, owner)
 	if err != nil {
 		return nil, err
+	}
+	if cursor != nil {
+		// Match the store's updated_at DESC, id DESC ordering, even if the anchor changed.
+		for len(items) > 0 && (items[0].UpdatedAt.After(cursor.OccurredAt) ||
+			items[0].UpdatedAt.Equal(cursor.OccurredAt) && bytes.Compare(items[0].ID[:], cursor.ID[:]) >= 0) {
+			items = items[1:]
+		}
+	}
+	var page gen.PageInfo
+	if limit := int(listLimit(request.Params.Limit)); len(items) > limit {
+		items = items[:limit]
+		last := items[limit-1]
+		page.NextCursor = new(store.EncodeCursor(store.Cursor{ID: last.ID, OccurredAt: last.UpdatedAt}))
 	}
 	result := make([]gen.Vehicle, 0, len(items))
 	for _, item := range items {
 		result = append(result, mapVehicle(item))
 	}
 	return gen.ListVehicles200JSONResponse{VehiclePageJSONResponse: gen.VehiclePageJSONResponse(
-		gen.VehiclePage{Items: result, Page: gen.PageInfo{}},
+		gen.VehiclePage{Items: result, Page: page},
 	)}, nil
 }
 
@@ -373,7 +361,7 @@ func (s Server) CreateVehicle(
 	}
 	item, err := s.vehicles.Create(ctx, owner, vehicle.Input{
 		Nickname: request.Body.Name, FuelType: "liquid", Currency: string(request.Body.Currency),
-		DistanceUnit: "km", VolumeUnit: string(request.Body.FuelUnit), EconomyUnit: "distance_per_volume",
+		DistanceUnit: "km", VolumeUnit: storeVolumeUnit(request.Body.FuelUnit), EconomyUnit: "distance_per_volume",
 		Timezone: "UTC", Mode: "odometer",
 	})
 	if err != nil {
@@ -405,29 +393,17 @@ func (s Server) UpdateVehicle(
 	if err != nil || s.vehicles == nil || request.Body == nil {
 		return nil, unavailable(err)
 	}
-	version, err := parseVersion(request.Params.IfMatch)
+	version, err := security.ParseETag(request.Params.IfMatch)
 	if err != nil {
 		return nil, err
 	}
-	current, err := s.vehicles.Get(ctx, owner, parseID(request.Id))
-	if err != nil {
-		return nil, err
+	var retired *bool
+	if request.Body.Status != nil {
+		retired = new(*request.Body.Status == gen.Archived)
 	}
-	switch {
-	case request.Body.Status == nil:
-		name := current.Nickname
-		if request.Body.Name != nil {
-			name = *request.Body.Name
-		}
-		current, err = s.vehicles.Update(ctx, owner, current.ID, vehicle.Input{
-			Nickname: name, FuelType: string(current.FuelType), Currency: string(current.Currency),
-			DistanceUnit: string(current.DistanceUnit), VolumeUnit: string(current.VolumeUnit),
-			EconomyUnit: string(current.EconomyUnit), Timezone: current.Timezone, Mode: string(current.Mode),
-		}, version)
-	case *request.Body.Status == gen.Archived:
-		current, err = s.vehicles.Retire(ctx, owner, current.ID, version)
-	default:
-		current, err = s.vehicles.Reactivate(ctx, owner, current.ID, version)
+	current, err := s.vehicles.Patch(ctx, owner, parseID(request.Id), version, request.Body.Name, retired)
+	if errors.Is(err, store.ErrConflict) {
+		return nil, security.ErrETagMismatch
 	}
 	if err != nil {
 		return nil, err
@@ -444,18 +420,11 @@ func (s Server) ListVehicleFuelEntries(
 		return nil, unavailable(err)
 	}
 	limit := listLimit(request.Params.Limit)
-	var cursor *store.Cursor
-	if request.Params.Cursor != nil {
-		decoded, decodeErr := s.decodeStoreCursor(*request.Params.Cursor)
-		if decodeErr != nil {
-			return nil, decodeErr
-		}
-		cursor = &decoded
+	cursor, err := pageCursor(request.Params.Cursor)
+	if err != nil {
+		return nil, err
 	}
-	tag := ""
-	if request.Params.Tag != nil {
-		tag = *request.Params.Tag
-	}
+	tag := ptrString(request.Params.Tag)
 	page, err := s.entries.ListByTag(ctx, owner, parseID(request.Id), tag, cursor, limit)
 	if err != nil {
 		return nil, err
@@ -466,11 +435,7 @@ func (s Server) ListVehicleFuelEntries(
 	}
 	var next *string
 	if page.NextCursor != nil {
-		encoded, encodeErr := s.encodeStoreCursor(*page.NextCursor)
-		if encodeErr != nil {
-			return nil, encodeErr
-		}
-		next = &encoded
+		next = new(store.EncodeCursor(*page.NextCursor))
 	}
 	return gen.ListVehicleFuelEntries200JSONResponse{FuelEntryPageJSONResponse: gen.FuelEntryPageJSONResponse(
 		gen.FuelEntryPage{Items: items, Page: gen.PageInfo{NextCursor: next}},
@@ -501,7 +466,7 @@ func (s Server) CreateVehicleFuelEntry(
 		tags = *request.Body.Tags
 	}
 	entry, err := s.entries.Create(ctx, owner, vehicleID, fuelentry.Input{
-		OccurredAt: dateTime(&request.Body.OccurredOn), Distance: ptrString(request.Body.Distance),
+		OccurredAt: request.Body.OccurredOn.Time, Distance: ptrString(request.Body.Distance),
 		DistanceUnit: distanceUnit, Volume: request.Body.Quantity,
 		VolumeUnit: storeVolumeUnit(request.Body.Unit), UnitPrice: request.Body.Total,
 		Currency: string(request.Body.Currency), FillStatus: "full",
@@ -549,18 +514,6 @@ func parseID(value string) uuid.UUID {
 	return id
 }
 
-func parseVersion(value string) (int64, error) {
-	trimmed := strings.TrimSpace(value)
-	if len(trimmed) < 3 || trimmed[0] != '"' || trimmed[len(trimmed)-1] != '"' {
-		return 0, security.ErrETagMismatch
-	}
-	version, err := strconv.ParseInt(trimmed[1:len(trimmed)-1], 10, 64)
-	if err != nil || version < 1 {
-		return 0, security.ErrETagMismatch
-	}
-	return version, nil
-}
-
 func dateRange(from, until *gen.LocalDate, now time.Time) (time.Time, time.Time) {
 	start := now.AddDate(-1, 0, 0).UTC()
 	end := now.UTC()
@@ -571,13 +524,6 @@ func dateRange(from, until *gen.LocalDate, now time.Time) (time.Time, time.Time)
 		end = until.AddDate(0, 0, 1)
 	}
 	return start, end
-}
-
-func dateTime(value *gen.LocalDate) time.Time {
-	if value == nil {
-		return time.Time{}
-	}
-	return value.Time
 }
 
 func ptrString(value *string) string {
@@ -598,6 +544,18 @@ func resourceLocation(kind string, id uuid.UUID) string {
 	return "/api/v1/" + kind + "/" + id.String()
 }
 
+func pageCursor(value *gen.Cursor) (*store.Cursor, error) {
+	var cursor *store.Cursor
+	if value != nil {
+		decoded, err := store.DecodeCursor(*value)
+		if err != nil {
+			return nil, err
+		}
+		cursor = &decoded
+	}
+	return cursor, nil
+}
+
 func listLimit(value *gen.Limit) int32 {
 	if value == nil {
 		return 50
@@ -608,18 +566,14 @@ func listLimit(value *gen.Limit) int32 {
 	if *value > 100 {
 		return 100
 	}
-	parsed, err := strconv.ParseInt(strconv.Itoa(*value), 10, 32)
-	if err != nil {
-		return 100
-	}
-	return int32(parsed)
+	return int32(*value)
 }
 
 func vehicleResponse(item vehicle.Vehicle) gen.VehicleJSONResponse {
 	return gen.VehicleJSONResponse{
 		Body: mapVehicle(item),
 		Headers: gen.VehicleResponseHeaders{
-			ETag: ETag(item.Version), Location: resourceLocation("vehicles", item.ID),
+			ETag: security.ETag(item.Version), Location: resourceLocation("vehicles", item.ID),
 		},
 	}
 }
@@ -628,33 +582,17 @@ func entryResponse(item fuelentry.Entry) gen.FuelEntryJSONResponse {
 	return gen.FuelEntryJSONResponse{
 		Body: mapEntry(item),
 		Headers: gen.FuelEntryResponseHeaders{
-			ETag: ETag(item.RowVersion), Location: resourceLocation("fuel-entries", item.ID),
+			ETag: security.ETag(item.RowVersion), Location: resourceLocation("fuel-entries", item.ID),
 		},
 	}
 }
-func openapiEmail(value string) openapi_types.Email { return openapi_types.Email(value) }
+
 func mapScopes(values []security.Scope) []gen.TokenScopes {
 	result := make([]gen.TokenScopes, 0, len(values))
 	for _, value := range values {
 		result = append(result, gen.TokenScopes(value))
 	}
 	return result
-}
-
-func (s Server) encodeStoreCursor(cursor store.Cursor) (string, error) {
-	return s.cursor.Encode(Cursor{Key: cursor.ID.String(), Version: cursor.OccurredAt.UnixNano()})
-}
-
-func (s Server) decodeStoreCursor(value string) (store.Cursor, error) {
-	cursor, err := s.cursor.Decode(value)
-	if err != nil {
-		return store.Cursor{}, err
-	}
-	id, err := uuid.Parse(cursor.Key)
-	if err != nil {
-		return store.Cursor{}, ErrInvalidCursor
-	}
-	return store.Cursor{OccurredAt: time.Unix(0, cursor.Version).UTC(), ID: id}, nil
 }
 
 var _ gen.StrictServerInterface = Server{}

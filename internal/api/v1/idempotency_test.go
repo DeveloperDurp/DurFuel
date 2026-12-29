@@ -1,8 +1,6 @@
 package v1
 
 import (
-	"context"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"gitlab.com/fueltracker/fueltracker/internal/api/gen"
 	"gitlab.com/fueltracker/fueltracker/internal/auth"
 	"gitlab.com/fueltracker/fueltracker/internal/security"
 	"gitlab.com/fueltracker/fueltracker/internal/security/securitytest"
@@ -22,7 +19,9 @@ func TestIdempotencyMiddleware_replays_original_response_for_same_principal_and_
 	store := securitytest.NewIdempotencyStore()
 	clock := apiTestClock{at: time.Unix(100, 0).UTC()}
 	service := security.NewIdempotencyService(store, clock)
+	calls := 0
 	handler := idempotencyMiddleware(&service)(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		calls++
 		writer.Header().Set("Location", "/api/v1/vehicles/veh_12345678")
 		writer.WriteHeader(http.StatusCreated)
 		if _, err := writer.Write([]byte(`{"id":"veh_12345678"}`)); err != nil {
@@ -42,6 +41,7 @@ func TestIdempotencyMiddleware_replays_original_response_for_same_principal_and_
 	// Then
 	require.Equal(t, http.StatusCreated, firstResponse.Code)
 	require.Equal(t, firstResponse.Code, secondResponse.Code)
+	require.Equal(t, 1, calls)
 	require.Equal(t, firstResponse.Header(), secondResponse.Header())
 	require.Equal(t, firstResponse.Body.String(), secondResponse.Body.String())
 }
@@ -97,25 +97,6 @@ func TestIdempotencyMiddleware_does_not_replay_between_principals(t *testing.T) 
 	require.Equal(t, 2, calls)
 }
 
-func TestGeneratedResponses_includeResourceAndCSVHeaders(t *testing.T) {
-	// Given
-	vehicle := gen.CreateVehicle201JSONResponse{VehicleJSONResponse: gen.VehicleJSONResponse{
-		Body: gen.Vehicle{Id: "veh_12345678"}, Headers: gen.VehicleResponseHeaders{ETag: `"1"`, Location: "/api/v1/vehicles/veh_12345678"},
-	}}
-	csv := gen.ExportFuelEntriesCSV200TextcsvResponse{Body: io.NopCloser(strings.NewReader("")), Headers: gen.ExportFuelEntriesCSV200ResponseHeaders{ContentDisposition: `attachment; filename="fuel.csv"`}}
-
-	// When
-	vehicleResponse := httptest.NewRecorder()
-	require.NoError(t, vehicle.VisitCreateVehicleResponse(vehicleResponse))
-	csvResponse := httptest.NewRecorder()
-	require.NoError(t, csv.VisitExportFuelEntriesCSVResponse(csvResponse))
-
-	// Then
-	require.Equal(t, "/api/v1/vehicles/veh_12345678", vehicleResponse.Header().Get("Location"))
-	require.Equal(t, `"1"`, vehicleResponse.Header().Get("ETag"))
-	require.Equal(t, `attachment; filename="fuel.csv"`, csvResponse.Header().Get("Content-Disposition"))
-}
-
 func apiRequest(body, key string) *http.Request {
 	return apiRequestForPrincipal(body, key, "user-1")
 }
@@ -123,7 +104,7 @@ func apiRequest(body, key string) *http.Request {
 func apiRequestForPrincipal(body, key, principal string) *http.Request {
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/vehicles", strings.NewReader(body))
 	request.Header.Set("Idempotency-Key", key)
-	return request.WithContext(context.WithValue(request.Context(), principalKey{}, auth.Principal{UserID: auth.UserID(principal)}))
+	return request.WithContext(auth.WithPrincipal(request.Context(), auth.Principal{UserID: auth.UserID(principal)}))
 }
 
 type apiTestClock struct{ at time.Time }

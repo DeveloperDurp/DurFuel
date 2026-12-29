@@ -31,6 +31,13 @@ List routes use opaque `cursor` values and `limit` 1-100, default 50. `from` and
 API currencies are USD, EUR, GBP, CAD, or AUD. Errors are `application/problem+json`; `401`, `404`,
 `409`, `412`, `422`, and `429` have stable problem categories described by the contract.
 
+Pagination cursors identify a position within the authenticated owner’s results. Restart from the
+first page if an old or malformed cursor returns `400`. Statistics and CSV exports require exactly
+one active vehicle and return `400` otherwise. Statistics report spend in the vehicle’s currency
+only, without currency conversion. The statistics summary returns `400` if the vehicle uses a
+currency outside the API list. Fuel entries cannot be voided by PATCH. Unsupported status
+changes return `422`. Requests that exceed the body limit return `413`.
+
 ## curl Smoke Examples
 
 ```sh

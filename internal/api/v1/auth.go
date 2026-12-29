@@ -1,9 +1,7 @@
 package v1
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -15,8 +13,6 @@ import (
 // ErrInvalidBearer identifies an invalid API Authorization header or cookie attempt.
 var ErrInvalidBearer = errors.New("invalid bearer authorization")
 
-type principalKey struct{}
-
 func parseBearer(request *http.Request) (string, error) {
 	if len(request.Cookies()) != 0 {
 		return "", ErrInvalidBearer
@@ -27,26 +23,6 @@ func parseBearer(request *http.Request) (string, error) {
 		return "", ErrInvalidBearer
 	}
 	return parts[1], nil
-}
-
-func scopeFor(scope security.Scope) (security.Scope, error) {
-	switch scope {
-	case security.ScopeVehiclesRead, security.ScopeVehiclesWrite,
-		security.ScopeFuelEntriesRead, security.ScopeFuelEntriesWrite,
-		security.ScopeStatsRead, security.ScopeExportsRead:
-		return scope, nil
-	default:
-		return "", fmt.Errorf("unsupported API scope %q", scope)
-	}
-}
-
-// PrincipalFromContext returns the authenticated API principal.
-func PrincipalFromContext(ctx context.Context) (auth.Principal, error) {
-	principal, ok := ctx.Value(principalKey{}).(auth.Principal)
-	if !ok || principal.UserID == "" {
-		return auth.Principal{}, auth.ErrUnauthenticated
-	}
-	return principal, nil
 }
 
 // PAT authenticates the generated operation's required PAT scope.
@@ -63,18 +39,13 @@ func PAT(service security.PATService) gen.MiddlewareFunc {
 				WriteProblem(writer, request, auth.ErrUnauthenticated)
 				return
 			}
-			required, err := scopeFor(security.Scope(rawScopes[0]))
-			if err != nil {
-				WriteProblem(writer, request, auth.ErrUnauthenticated)
-				return
-			}
-			record, err := service.Verify(request.Context(), token, required)
+			record, err := service.Verify(request.Context(), token, security.Scope(rawScopes[0]))
 			if err != nil {
 				WriteProblem(writer, request, err)
 				return
 			}
 			principal := auth.Principal{UserID: auth.UserID(record.Principal)}
-			ctx := context.WithValue(request.Context(), principalKey{}, principal)
+			ctx := auth.WithPrincipal(request.Context(), principal)
 			next.ServeHTTP(writer, request.WithContext(ctx))
 		})
 	}

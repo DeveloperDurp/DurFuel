@@ -26,10 +26,6 @@ import (
 	"gitlab.com/fueltracker/fueltracker/internal/vehicle"
 )
 
-type fixedIntegrationPATClock struct{ now time.Time }
-
-func (c fixedIntegrationPATClock) Now() time.Time { return c.now }
-
 func TestTags_postgres_crud_filter_delete_safety_and_owner_isolation(t *testing.T) {
 	f := newStoreFixture(t)
 	ctx := context.Background()
@@ -210,7 +206,7 @@ func TestTags_postgres_api_v1_end_to_end_and_owner_isolation(t *testing.T) {
 	f := newStoreFixture(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
-	clk := fixedIntegrationPATClock{now: now}
+	clk := integrationClock{now: now}
 
 	vehicleSvc := vehicle.NewService(f.pool, clk.Now)
 	entrySvc := fuelentry.NewService(f.pool, clk.Now)
@@ -381,7 +377,7 @@ func TestTags_postgres_api_v1_end_to_end_and_owner_isolation(t *testing.T) {
 func TestTags_postgres_post_rollover_tag_patch_and_epoch_chronology(t *testing.T) {
 	f := newStoreFixture(t)
 	ctx := context.Background()
-	clk := fixedIntegrationPATClock{now: time.Now().UTC().Truncate(time.Second)}
+	clk := integrationClock{now: time.Now().UTC().Truncate(time.Second)}
 	vehicleSvc := vehicle.NewService(f.pool, clk.Now)
 	entrySvc := fuelentry.NewService(f.pool, clk.Now)
 	patSvc := security.NewPATService(f.pool, clk)

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/getkin/kin-openapi/routers"
@@ -16,27 +15,27 @@ import (
 	"gitlab.com/fueltracker/fueltracker/internal/domain"
 	"gitlab.com/fueltracker/fueltracker/internal/fuelentry"
 	"gitlab.com/fueltracker/fueltracker/internal/security"
+	"gitlab.com/fueltracker/fueltracker/internal/statistics"
+	"gitlab.com/fueltracker/fueltracker/internal/store"
+	"gitlab.com/fueltracker/fueltracker/internal/vehicle"
 )
 
 // Problem is the RFC 9457 response envelope used by the API boundary.
 type Problem struct {
-	Errors   *[]ProblemField `json:"errors,omitempty"`
-	Type     string          `json:"type"`
-	Title    string          `json:"title"`
-	Code     string          `json:"code,omitempty"`
-	Detail   string          `json:"detail,omitempty"`
-	Instance string          `json:"instance,omitempty"`
-	Status   int             `json:"status"`
-}
-
-// ProblemField identifies an invalid request field by JSON pointer.
-type ProblemField struct {
-	Pointer string `json:"pointer"`
-	Detail  string `json:"detail"`
+	Type     string `json:"type"`
+	Title    string `json:"title"`
+	Code     string `json:"code,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+	Instance string `json:"instance,omitempty"`
+	Status   int    `json:"status"`
 }
 
 // MapError converts internal errors into stable public problem metadata.
 func MapError(err error) Problem {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return problem("payload-too-large", "Request body too large", http.StatusRequestEntityTooLarge)
+	}
 	var statusErr *problemStatusError
 	if errors.As(err, &statusErr) {
 		return problem(statusErr.kind, statusErr.title, statusErr.status)
@@ -105,7 +104,7 @@ func mapSecurityError(err error) (Problem, bool) {
 		}, true
 	}
 	switch {
-	case errors.Is(err, auth.ErrForbidden), errors.Is(err, auth.ErrUserNotFound), hasCause(err, "store: not found"):
+	case errors.Is(err, auth.ErrForbidden), errors.Is(err, auth.ErrUserNotFound), errors.Is(err, store.ErrNotFound):
 		return problem("not-found", "Not found", http.StatusNotFound), true
 	case errors.Is(err, auth.ErrUnauthenticated), errors.Is(err, security.ErrInvalidPAT),
 		errors.Is(err, security.ErrPATExpired), errors.Is(err, security.ErrPATRevoked),
@@ -113,7 +112,7 @@ func mapSecurityError(err error) (Problem, bool) {
 		return problem("unauthorized", "Unauthorized", http.StatusUnauthorized), true
 	case errors.Is(err, security.ErrETagMismatch):
 		return problem("precondition-failed", "Precondition failed", http.StatusPreconditionFailed), true
-	case hasCause(err, "store: conflict"):
+	case errors.Is(err, store.ErrConflict):
 		return problem("conflict", "Conflict", http.StatusConflict), true
 	}
 	return Problem{}, false
@@ -121,7 +120,10 @@ func mapSecurityError(err error) (Problem, bool) {
 
 func mapDomainError(err error) (Problem, bool) {
 	switch {
-	case hasCause(err, "store: invalid cursor"), errors.Is(err, domain.ErrInvalidUnit),
+	case errors.Is(err, store.ErrInvalidCursor), errors.Is(err, security.ErrIdempotencyKeyInvalid),
+		errors.Is(err, statistics.ErrInvalidRange):
+		return problem("validation", "Validation failed", http.StatusBadRequest), true
+	case errors.Is(err, vehicle.ErrNicknameRequired), errors.Is(err, domain.ErrInvalidUnit),
 		errors.Is(err, domain.ErrDecimalPrecision), errors.Is(err, domain.ErrInvalidTime),
 		errors.Is(err, domain.ErrEmptyValue), errors.Is(err, domain.ErrNegativeValue),
 		errors.Is(err, domain.ErrInvalidCurrency), errors.Is(err, domain.ErrZeroDenominator),
@@ -142,16 +144,6 @@ func mapDomainError(err error) (Problem, bool) {
 
 func problem(kind, title string, status int) Problem {
 	return Problem{Type: "https://fueltracker.dev/problems/" + kind, Title: title, Status: status}
-}
-
-func hasCause(err error, text string) bool {
-	for err != nil {
-		if strings.HasSuffix(err.Error(), text) {
-			return true
-		}
-		err = errors.Unwrap(err)
-	}
-	return false
 }
 
 // WriteProblem writes one sanitized application/problem+json response.

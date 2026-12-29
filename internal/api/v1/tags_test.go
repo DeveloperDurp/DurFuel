@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,16 +30,9 @@ func setupTagAPITest(t *testing.T) (*httptest.Server, uuid.UUID, string, string)
 	vehicleID := uuid.New()
 	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
 
-	repo := newAPITagRepo(ownerID, vehicleID)
+	repo := &apiTagRepo{entries: make(map[uuid.UUID]store.Entry)}
 	entrySvc := fuelentry.NewService(repo, func() time.Time { return now })
-	vehicleSvc := &apiFakeVehicleService{vehicles: map[uuid.UUID]vehicle.Vehicle{
-		vehicleID: {
-			ID: vehicleID, OwnerID: ownerID, Nickname: "Commuter",
-			Mode: vehicle.TrackingModeOdometer, DistanceUnit: vehicle.DistanceUnitKM,
-			VolumeUnit: vehicle.VolumeUnitL, Currency: vehicle.CurrencyUSD,
-			CreatedAt: now, UpdatedAt: now, Version: 1,
-		},
-	}}
+	vehicleSvc := vehicle.NewService(&vehicleRepo{profiles: []store.VehicleProfile{testProfile(ownerID, vehicleID)}}, time.Now)
 
 	contract, err := contractapi.Contract()
 	if err != nil {
@@ -90,6 +84,10 @@ func TestMountedAPI_fuelEntryTags_create_filter_and_ownership(t *testing.T) {
 	assertStatus(t, ts, http.MethodPatch, "/api/v1/fuel-entries/"+created.Id, otherToken, map[string]string{
 		"If-Match": etag,
 	}, `{"tags":["stolen"]}`, http.StatusNotFound)
+
+	assertStatus(t, ts, http.MethodPost, "/api/v1/vehicles/"+vehicleID.String()+"/fuel-entries", ownerToken,
+		map[string]string{"Idempotency-Key": uuid.NewString()},
+		`{"occurred_on":"2026-08-24","distance":"12500","quantity":"12","unit":"liter","total":"30","currency":"USD","tags":["city"]}`, http.StatusCreated)
 
 	listStatus, _, listBody := doAPI(t, ts, http.MethodGet, "/api/v1/vehicles/"+vehicleID.String()+"/fuel-entries?tag=highway", ownerToken, nil, "")
 	if listStatus != http.StatusOK {
@@ -160,7 +158,7 @@ func issueTestPAT(t *testing.T, svc *security.PATService, principal string) stri
 	t.Helper()
 	issued, err := svc.Issue(context.Background(), security.PATIssue{
 		Principal: principal, Name: "test", Scopes: []security.Scope{
-			security.ScopeVehiclesRead, security.ScopeVehiclesWrite,
+			security.ScopeVehiclesRead, security.ScopeVehiclesWrite, security.ScopeStatsRead, security.ScopeExportsRead,
 			security.ScopeFuelEntriesRead, security.ScopeFuelEntriesWrite,
 		},
 	})
@@ -196,52 +194,12 @@ func doAPI(t *testing.T, ts *httptest.Server, method, path, token string, header
 	if readErr != nil || closeErr != nil {
 		t.Fatalf("read/close response: %v / %v", readErr, closeErr)
 	}
+	t.Logf("%s %s -> %d %v %s", method, path, resp.StatusCode, resp.Header, payload)
 	return resp.StatusCode, resp.Header, payload
 }
 
-type apiFakeVehicleService struct {
-	vehicles map[uuid.UUID]vehicle.Vehicle
-}
-
-func (f *apiFakeVehicleService) Create(context.Context, uuid.UUID, vehicle.Input) (vehicle.Vehicle, error) {
-	return vehicle.Vehicle{}, store.ErrNotFound
-}
-
-func (f *apiFakeVehicleService) Get(_ context.Context, ownerID, vehicleID uuid.UUID) (vehicle.Vehicle, error) {
-	v, ok := f.vehicles[vehicleID]
-	if !ok || v.OwnerID != ownerID {
-		return vehicle.Vehicle{}, store.ErrNotFound
-	}
-	return v, nil
-}
-
-func (f *apiFakeVehicleService) List(context.Context, uuid.UUID) ([]vehicle.Vehicle, error) {
-	return nil, nil
-}
-
-func (f *apiFakeVehicleService) ListActive(context.Context, uuid.UUID) ([]vehicle.Vehicle, error) {
-	return nil, nil
-}
-
-func (f *apiFakeVehicleService) Update(context.Context, uuid.UUID, uuid.UUID, vehicle.Input, int64) (vehicle.Vehicle, error) {
-	return vehicle.Vehicle{}, store.ErrNotFound
-}
-
-func (f *apiFakeVehicleService) Retire(context.Context, uuid.UUID, uuid.UUID, int64) (vehicle.Vehicle, error) {
-	return vehicle.Vehicle{}, store.ErrNotFound
-}
-
-func (f *apiFakeVehicleService) Reactivate(context.Context, uuid.UUID, uuid.UUID, int64) (vehicle.Vehicle, error) {
-	return vehicle.Vehicle{}, store.ErrNotFound
-}
-
 type apiTagRepo struct {
-	entries            map[uuid.UUID]store.Entry
-	ownerID, vehicleID uuid.UUID
-}
-
-func newAPITagRepo(ownerID, vehicleID uuid.UUID) *apiTagRepo {
-	return &apiTagRepo{entries: make(map[uuid.UUID]store.Entry), ownerID: ownerID, vehicleID: vehicleID}
+	entries map[uuid.UUID]store.Entry
 }
 
 func (r *apiTagRepo) DuplicateExists(context.Context, uuid.UUID, uuid.UUID, time.Time) (bool, error) {
@@ -275,17 +233,8 @@ func (r *apiTagRepo) ListEntriesByTag(_ context.Context, ownerID, vehicleID uuid
 		if entry.UserID != ownerID || entry.VehicleID != vehicleID {
 			continue
 		}
-		if tag != "" {
-			matched := false
-			for _, item := range entry.Tags {
-				if strings.EqualFold(item, tag) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				continue
-			}
+		if tag != "" && !slices.ContainsFunc(entry.Tags, func(item string) bool { return strings.EqualFold(item, tag) }) {
+			continue
 		}
 		result = append(result, entry)
 	}

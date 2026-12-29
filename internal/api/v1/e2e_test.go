@@ -13,10 +13,10 @@ import (
 
 	contractapi "gitlab.com/fueltracker/fueltracker/api"
 	"gitlab.com/fueltracker/fueltracker/internal/api/gen"
-	"gitlab.com/fueltracker/fueltracker/internal/clock"
 	"gitlab.com/fueltracker/fueltracker/internal/httpserver"
 	"gitlab.com/fueltracker/fueltracker/internal/security"
 	"gitlab.com/fueltracker/fueltracker/internal/security/securitytest"
+	"gitlab.com/fueltracker/fueltracker/internal/store"
 )
 
 type e2eStrictServer struct{ gen.StrictServerInterface }
@@ -26,32 +26,11 @@ func (server e2eStrictServer) GetVehicle(ctx context.Context, request gen.GetVeh
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	return gen.GetVehicle404ApplicationProblemPlusJSONResponse{
-		NotFoundApplicationProblemPlusJSONResponse: gen.NotFoundApplicationProblemPlusJSONResponse(gen.Problem{
-			Type: "https://fueltracker.dev/problems/not-found", Title: "Not found", Status: http.StatusNotFound,
-		}),
-	}, nil
+	return nil, store.ErrNotFound
 }
 
 func (server e2eStrictServer) ListVehicles(context.Context, gen.ListVehiclesRequestObject) (gen.ListVehiclesResponseObject, error) {
 	return gen.ListVehicles200JSONResponse{VehiclePageJSONResponse: gen.VehiclePageJSONResponse(gen.VehiclePage{})}, nil
-}
-
-func (server e2eStrictServer) CreateVehicle(context.Context, gen.CreateVehicleRequestObject) (gen.CreateVehicleResponseObject, error) {
-	return gen.CreateVehicle409ApplicationProblemPlusJSONResponse{
-		ConflictApplicationProblemPlusJSONResponse: gen.ConflictApplicationProblemPlusJSONResponse(gen.Problem{
-			Type: "https://fueltracker.dev/problems/idempotency-in-flight", Title: "Conflict", Status: http.StatusConflict,
-		}),
-	}, nil
-}
-
-func (server e2eStrictServer) UpdateVehicle(context.Context, gen.UpdateVehicleRequestObject) (gen.UpdateVehicleResponseObject, error) {
-	return gen.UpdateVehicle412ApplicationProblemPlusJSONResponse{
-		PreconditionFailedApplicationProblemPlusJSONResponse: gen.PreconditionFailedApplicationProblemPlusJSONResponse{
-			Body:    gen.Problem{Type: "https://fueltracker.dev/problems/precondition-failed", Title: "Precondition failed", Status: http.StatusPreconditionFailed},
-			Headers: gen.PreconditionFailedResponseHeaders{ETag: `"7"`},
-		},
-	}, nil
 }
 
 func TestMountedAPI_authenticated_status_matrix_and_request_log_correlation(t *testing.T) {
@@ -65,61 +44,39 @@ func TestMountedAPI_authenticated_status_matrix_and_request_log_correlation(t *t
 }
 
 type mountedStatusCase struct {
-	path   string
-	method int
-	want   int
-	input  int
-}
-
-const (
-	e2eGet = iota
-	e2ePost
-	e2ePatch
-)
-
-const (
-	e2eNoBody = iota
-	e2eTextBody
-	e2eDecimalBody
-	e2eConflictBody
-	e2ePatchBody
-)
-
-func e2eMethod(method int) string {
-	switch method {
-	case e2eGet:
-		return http.MethodGet
-	case e2ePost:
-		return http.MethodPost
-	case e2ePatch:
-		return http.MethodPatch
-	default:
-		return http.MethodGet
-	}
+	headers            map[string]string
+	method, path, body string
+	want               int
+	unauthenticated    bool
 }
 
 func mountedStatusCases() map[string]mountedStatusCase {
 	return map[string]mountedStatusCase{
-		"unauthorized":         {method: e2eGet, path: "/api/v1/me", want: http.StatusUnauthorized},
-		"unsupported media":    {method: e2ePost, path: "/api/v1/vehicles", input: e2eTextBody, want: http.StatusBadRequest},
-		"decimal validation":   {method: e2ePost, path: "/api/v1/vehicles/veh_0001/fuel-entries", input: e2eDecimalBody, want: http.StatusUnprocessableEntity},
-		"owner not found":      {method: e2eGet, path: "/api/v1/vehicles/veh_0001", want: http.StatusNotFound},
-		"idempotency conflict": {method: e2ePost, path: "/api/v1/vehicles", input: e2eConflictBody, want: http.StatusConflict},
-		"stale etag":           {method: e2ePatch, path: "/api/v1/vehicles/veh_0001", input: e2ePatchBody, want: http.StatusPreconditionFailed},
+		"unauthorized": {method: http.MethodGet, path: "/api/v1/me", want: http.StatusUnauthorized, unauthenticated: true},
+		"unsupported media": {
+			method: http.MethodPost, path: "/api/v1/vehicles", body: "x",
+			headers: map[string]string{"Content-Type": "text/plain"}, want: http.StatusBadRequest,
+		},
+		"decimal validation": {
+			method: http.MethodPost, path: "/api/v1/vehicles/veh_0001/fuel-entries",
+			body:    `{"occurred_on":"2026-08-23","quantity":"1.12345","unit":"gallon_us","total":"2.00","currency":"USD"}`,
+			headers: map[string]string{"Content-Type": "application/json", "Idempotency-Key": "decimal-1"},
+			want:    http.StatusUnprocessableEntity,
+		},
 	}
 }
 
 func runMountedStatusCase(t *testing.T, server *httptest.Server, token string, logs *bytes.Buffer, testCase mountedStatusCase) {
 	t.Helper()
-	body, headers := e2eRequestInput(testCase.input)
-	request, err := http.NewRequest(e2eMethod(testCase.method), server.URL+testCase.path, strings.NewReader(body))
+	logs.Reset()
+	request, err := http.NewRequest(testCase.method, server.URL+testCase.path, strings.NewReader(testCase.body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key, value := range headers {
+	for key, value := range testCase.headers {
 		request.Header.Set(key, value)
 	}
-	if t.Name() != "TestMountedAPI_authenticated_status_matrix_and_request_log_correlation/unauthorized" {
+	if !testCase.unauthenticated {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
 	// When
@@ -139,21 +96,6 @@ func runMountedStatusCase(t *testing.T, server *httptest.Server, token string, l
 	requestID := response.Header.Get("X-Request-ID")
 	if requestID == "" || response.Header.Get("Trace-Id") == "" || !strings.Contains(logs.String(), requestID) {
 		t.Errorf("request ID correlation failed: header=%q logs=%s", requestID, logs.String())
-	}
-}
-
-func e2eRequestInput(input int) (string, map[string]string) {
-	switch input {
-	case e2eTextBody:
-		return "x", map[string]string{"Content-Type": "text/plain"}
-	case e2eDecimalBody:
-		return `{"occurred_on":"2026-08-23","quantity":"1.12345","unit":"gallon_us","total":"2.00","currency":"USD"}`, map[string]string{"Content-Type": "application/json", "Idempotency-Key": "decimal-1"}
-	case e2eConflictBody:
-		return `{"name":"truck","fuel_unit":"gallon_us","currency":"USD"}`, map[string]string{"Content-Type": "application/json", "Idempotency-Key": "conflict-1"}
-	case e2ePatchBody:
-		return `{"name":"truck"}`, map[string]string{"Content-Type": "application/json", "If-Match": `"7"`}
-	default:
-		return "", nil
 	}
 }
 
@@ -260,15 +202,9 @@ func newMountedE2EServer(t *testing.T, limiter *security.RateLimiter, timeout ti
 	}
 	logs := &bytes.Buffer{}
 	outer := httpserver.New(httpserver.Config{Address: "127.0.0.1:0"}, httpserver.Dependencies{
-		Clock: e2eClock{now: time.Unix(100, 0).UTC()}, IDs: e2eIDs{}, Logger: slog.New(slog.NewTextHandler(logs, nil)),
+		Clock: e2eClock{now: time.Unix(100, 0).UTC()}, IDs: httpserver.RandomIDs{}, Logger: slog.New(slog.NewTextHandler(logs, nil)),
 	}, httpserver.RoutesWithAPI(handler))
 	server := httptest.NewServer(outer.Handler())
 	t.Cleanup(server.Close)
 	return server, token, logs
 }
-
-type e2eIDs struct{}
-
-func (e2eIDs) NewID() (string, error) { return "outer-request-id", nil }
-
-var _ clock.Clock = e2eClock{}

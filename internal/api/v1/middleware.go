@@ -5,14 +5,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"time"
+
+	"gitlab.com/fueltracker/fueltracker/internal/security"
 )
 
-type (
-	requestIDKey struct{}
-	traceIDKey   struct{}
-)
+type requestIDKey struct{}
 
 // RequestContext assigns request and trace identifiers.
 func RequestContext(next http.Handler) http.Handler {
@@ -31,7 +31,6 @@ func RequestContext(next http.Handler) http.Handler {
 			traceID = requestID
 		}
 		ctx := context.WithValue(request.Context(), requestIDKey{}, requestID)
-		ctx = context.WithValue(ctx, traceIDKey{}, traceID)
 		writer.Header().Set("X-Request-ID", requestID)
 		writer.Header().Set("Trace-Id", traceID)
 		next.ServeHTTP(writer, request.WithContext(ctx))
@@ -52,11 +51,7 @@ func Recovery(next http.Handler) http.Handler {
 	})
 }
 
-var errInternal = &internalError{}
-
-type internalError struct{}
-
-func (*internalError) Error() string { return "internal server error" }
+var errInternal = errors.New("internal server error")
 
 // Limits applies the request body and execution time bounds.
 func Limits(maxBody int64, timeout time.Duration, next http.Handler) http.Handler {
@@ -67,67 +62,75 @@ func Limits(maxBody int64, timeout time.Duration, next http.Handler) http.Handle
 	return Timeout(timeout, handler)
 }
 
-// Timeout buffers a request and emits an RFC 9457 timeout problem.
+// Timeout buffers responses so a panic cannot commit a partial result.
+// Only a positive timeout runs the handler with a separate deadline.
 func Timeout(timeout time.Duration, next http.Handler) http.Handler {
-	if timeout <= 0 {
-		return next
-	}
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if timeout <= 0 {
+			writeStoredResponse(writer, serveBuffered(next, request).response())
+			return
+		}
 		ctx, cancel := context.WithTimeout(request.Context(), timeout)
 		defer cancel()
-		buffered := newTimeoutWriter()
-		done := make(chan struct{})
+		done := make(chan *bufferedWriter, 1)
 		go func() {
-			defer close(done)
-			defer func() {
-				if recover() != nil {
-					WriteProblem(buffered, request, errInternal)
-				}
-			}()
-			next.ServeHTTP(buffered, request.WithContext(ctx))
+			done <- serveBuffered(next, request.WithContext(ctx))
 		}()
 		select {
-		case <-done:
-			buffered.commit(writer)
+		case buffered := <-done:
+			writeStoredResponse(writer, buffered.response())
 		case <-ctx.Done():
 			WriteProblem(writer, request, ctx.Err())
 		}
 	})
 }
 
-type timeoutWriter struct {
+func serveBuffered(next http.Handler, request *http.Request) (buffered *bufferedWriter) {
+	defer func() {
+		if recover() != nil {
+			buffered = newBufferedWriter()
+			WriteProblem(buffered, request, errInternal)
+		}
+	}()
+	buffered = newBufferedWriter()
+	next.ServeHTTP(buffered, request)
+	return buffered
+}
+
+type bufferedWriter struct {
 	header http.Header
 	body   bytes.Buffer
 	status int
 }
 
-func newTimeoutWriter() *timeoutWriter { return &timeoutWriter{header: http.Header{}} }
+func newBufferedWriter() *bufferedWriter { return &bufferedWriter{header: http.Header{}} }
 
-func (writer *timeoutWriter) Header() http.Header { return writer.header }
+func (writer *bufferedWriter) Header() http.Header { return writer.header }
 
-func (writer *timeoutWriter) WriteHeader(status int) {
+func (writer *bufferedWriter) WriteHeader(status int) {
 	if writer.status == 0 {
 		writer.status = status
 	}
 }
 
-func (writer *timeoutWriter) Write(body []byte) (int, error) {
-	if writer.status == 0 {
-		writer.status = http.StatusOK
-	}
+func (writer *bufferedWriter) Write(body []byte) (int, error) {
+	writer.WriteHeader(http.StatusOK)
 	return writer.body.Write(body)
 }
 
-func (writer *timeoutWriter) commit(target http.ResponseWriter) {
-	for key, values := range writer.header {
+func (writer *bufferedWriter) response() security.IdempotencyResponse {
+	writer.WriteHeader(http.StatusOK)
+	return security.IdempotencyResponse{Status: writer.status, Body: writer.body.Bytes(), Headers: writer.header}
+}
+
+func writeStoredResponse(writer http.ResponseWriter, response security.IdempotencyResponse) {
+	for key, values := range response.Headers {
 		for _, value := range values {
-			target.Header().Add(key, value)
+			writer.Header().Add(key, value)
 		}
 	}
-	if writer.status != 0 {
-		target.WriteHeader(writer.status)
-	}
-	if _, err := target.Write(writer.body.Bytes()); err != nil {
-		return
+	writer.WriteHeader(response.Status)
+	if _, err := writer.Write(response.Body); err != nil {
+		return // The response is committed. A second problem response would corrupt it.
 	}
 }
