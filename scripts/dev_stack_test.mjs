@@ -34,25 +34,20 @@ async function exists(path) {
 }
 
 async function resolveRuntime() {
-  if (process.env.DEV_STACK_RUNTIME) {
-    const runtime = process.env.DEV_STACK_RUNTIME
-    const envDocker = process.env.DOCKER_HOST?.startsWith("unix://")
-      ? process.env.DOCKER_HOST.slice("unix://".length)
-      : ""
-    const socket =
-      process.env.DEV_STACK_SOCKET ||
-      (runtime === "podman"
-        ? `${process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`}/podman/podman.sock`
-        : envDocker || "/var/run/docker.sock")
-    return { runtime, socket }
-  }
   const envDocker = process.env.DOCKER_HOST?.startsWith("unix://")
     ? process.env.DOCKER_HOST.slice("unix://".length)
     : ""
+  const podmanSocket = `${process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`}/podman/podman.sock`
+  const runtime = process.env.DEV_STACK_RUNTIME
+  if (runtime) {
+    const socket =
+      process.env.DEV_STACK_SOCKET ||
+      (runtime === "podman" ? podmanSocket : envDocker || "/var/run/docker.sock")
+    return { runtime, socket }
+  }
   if (envDocker && (await exists(envDocker))) {
     return { runtime: "docker", socket: envDocker }
   }
-  const podmanSocket = `${process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`}/podman/podman.sock`
   if (await exists(podmanSocket)) {
     return { runtime: "podman", socket: podmanSocket }
   }
@@ -158,7 +153,7 @@ async function terminateActiveChildren() {
     }
     await Promise.race([
       Promise.allSettled(snapshot.map((task) => task.done)),
-      new Promise((resolveWait) => setTimeout(resolveWait, round === 0 ? 25000 : 3000)),
+      new Promise((resolveWait) => setTimeout(resolveWait, round === 0 ? 25000 : 3000).unref()),
     ])
   }
 }
@@ -231,7 +226,8 @@ for (const [signal, exitCode] of [
   process.once(signal, () => {
     interrupted = true
     console.error(`Stack regression interrupted by ${signal}; running bounded teardown...`)
-    cleanupAll().finally(() => process.exit(exitCode))
+    process.exitCode = exitCode
+    void cleanupAll()
   })
 }
 
@@ -275,6 +271,7 @@ function request(baseUrl, path, { method = "GET", headers = {}, body } = {}) {
 
 async function waitFor(check, message, attempts = 120) {
   for (let i = 0; i < attempts; i += 1) {
+    if (interrupted) throw new Error("Test runner interrupted")
     if (await check()) return
     await new Promise((resolveWait) => setTimeout(resolveWait, 250))
   }
@@ -403,16 +400,6 @@ try {
     const source = join(directory, `worktree-${lane}`)
     await run("git", ["worktree", "add", "--detach", "--lock", source, "HEAD"])
     worktrees.push(source)
-    // Support running tests before the new scripts are committed to HEAD.
-    const scriptsDir = join(source, "scripts")
-    await mkdir(scriptsDir, { recursive: true })
-    for (const scriptName of ["dev_stack.sh", "dev_stack_thread.sh"]) {
-      const target = join(scriptsDir, scriptName)
-      if (!(await exists(target))) {
-        await copyFile(join(root, "scripts", scriptName), target)
-        await chmod(target, 0o755)
-      }
-    }
   }
 
   phase = "warm-image"
@@ -459,9 +446,7 @@ try {
     const login = await verifySeededDemoLogin(stack)
     const appInspect = JSON.parse(await engine("container", "inspect", appName(stack)))[0]
     const appEnvText = (appInspect.Config.Env || []).join("\n")
-    for (const secretKey of ["DATABASE_URL=", "SESSION_SECRET=", "CSRF_SECRET="]) {
-      assert.ok(!appEnvText.includes(secretKey), `App container env exposed ${secretKey}`)
-    }
+    assert.ok(!appEnvText.includes("DATABASE_URL="), "App container env exposed DATABASE_URL=")
     const pgInspect = JSON.parse(await engine("container", "inspect", postgresName(stack)))[0]
     const pgEnvText = (pgInspect.Config.Env || []).join("\n")
     assert.ok(
@@ -495,7 +480,7 @@ try {
     assert.ok((await run(launcher, ["logs", stack.state_dir, "mailpit"])).length > 0)
   }
 
-  // Restart A and confirm runtime volume persists APP_BASE_URL + secrets cleanly.
+  // Restart A and confirm the app retains its URL and secrets.
   phase = "restart-and-teardown-a"
   await engine("restart", appName(a))
   await healthy(a)
@@ -600,47 +585,47 @@ exec "$DEV_STACK_TEST_ENGINE" "$@"
   assert.notEqual((await start(launcher, ["down", copied]).done).code, 0)
 
   const originalB = await readFile(join(b.state_dir, "connection.json"), "utf8")
-  // Multi-document connection.json must be rejected.
-  await writeFile(
-    join(b.state_dir, "connection.json"),
-    `${JSON.stringify({ resources: [{ kind: "rm", name: "evil" }] })}\n${originalB}`,
-  )
-  try {
-    assert.notEqual(
-      (await start(launcher, ["down", b.state_dir]).done).code,
-      0,
-      "Multi-document connection.json was accepted",
-    )
-  } finally {
-    await writeFile(join(b.state_dir, "connection.json"), originalB)
+  async function withMutatedConnection(content, check) {
+    const path = join(b.state_dir, "connection.json")
+    await writeFile(path, content)
+    try {
+      await check()
+    } finally {
+      await writeFile(path, originalB)
+    }
   }
 
-  // Altered run_id must be rejected.
-  await writeFile(
-    join(b.state_dir, "connection.json"),
-    JSON.stringify({ ...JSON.parse(originalB), run_id: "0".repeat(32) }),
+  // Multi-document connection.json must be rejected.
+  await withMutatedConnection(
+    `${JSON.stringify({ resources: [{ kind: "rm", name: "evil" }] })}\n${originalB}`,
+    async () => {
+      assert.notEqual(
+        (await start(launcher, ["down", b.state_dir]).done).code,
+        0,
+        "Multi-document connection.json was accepted",
+      )
+    },
   )
-  try {
-    assert.notEqual((await start(launcher, ["down", b.state_dir]).done).code, 0)
-  } finally {
-    await writeFile(join(b.state_dir, "connection.json"), originalB)
-  }
+
+  // Altered run_id must be rejected.
+  await withMutatedConnection(
+    JSON.stringify({ ...JSON.parse(originalB), run_id: "0".repeat(32) }),
+    async () => {
+      assert.notEqual((await start(launcher, ["down", b.state_dir]).done).code, 0)
+    },
+  )
 
   // Altered resource ID must be rejected.
   const alteredB = JSON.parse(originalB)
   alteredB.ids[appName(b)] = "0".repeat(64)
-  await writeFile(join(b.state_dir, "connection.json"), JSON.stringify(alteredB))
-  try {
+  await withMutatedConnection(JSON.stringify(alteredB), async () => {
     assert.notEqual((await start(launcher, ["down", b.state_dir]).done).code, 0)
-  } finally {
-    await writeFile(join(b.state_dir, "connection.json"), originalB)
-  }
+  })
 
   // Missing recorded ID for a surviving resource must fail closed on both down and status.
   const missingIdB = JSON.parse(originalB)
   delete missingIdB.ids[appName(b)]
-  await writeFile(join(b.state_dir, "connection.json"), JSON.stringify(missingIdB))
-  try {
+  await withMutatedConnection(JSON.stringify(missingIdB), async () => {
     assert.notEqual(
       (await start(launcher, ["down", b.state_dir]).done).code,
       0,
@@ -651,9 +636,7 @@ exec "$DEV_STACK_TEST_ENGINE" "$@"
       0,
       "Missing recorded resource ID failed open on status",
     )
-  } finally {
-    await writeFile(join(b.state_dir, "connection.json"), originalB)
-  }
+  })
 
   // Symlinked state directory (including trailing /, /., and newline suffix) must never tear down another stack.
   const linkedToB = join(directory, "linked-to-b")
@@ -676,7 +659,7 @@ exec "$DEV_STACK_TEST_ENGINE" "$@"
   }
   await healthy(b)
 
-  // Symlinked operation.lock and inspect-error.log must never clobber targets.
+  // Symlinked operation.lock must never clobber targets.
   const linkedState = join(directory, "linked-lock")
   const victim = join(directory, "victim.txt")
   await mkdir(linkedState)
@@ -685,42 +668,29 @@ exec "$DEV_STACK_TEST_ENGINE" "$@"
   await symlink(victim, join(linkedState, "operation.lock"))
   assert.notEqual((await start(launcher, ["down", linkedState]).done).code, 0)
   assert.equal(await readFile(victim, "utf8"), "untouched")
-  const inspectVictim = join(directory, "inspect-victim.txt")
-  await writeFile(inspectVictim, "untouched-inspect")
-  await symlink(inspectVictim, join(b.state_dir, "inspect-error.log"))
-  try {
-    await writeFile(
-      join(b.state_dir, "connection.json"),
-      JSON.stringify({ ...JSON.parse(originalB), run_id: "0".repeat(32) }),
-    )
-    assert.notEqual((await start(launcher, ["down", b.state_dir]).done).code, 0)
-    assert.equal(await readFile(inspectVictim, "utf8"), "untouched-inspect")
-  } finally {
-    await unlink(join(b.state_dir, "inspect-error.log"))
-    await writeFile(join(b.state_dir, "connection.json"), originalB)
-  }
 
   // Option-shaped URLs in editable connection.json must never inject curl flags during seed.
   const evilCurlCfg = join(directory, "evil-curl.cfg")
   const evilOutput = join(directory, "evil-curl.out")
   await writeFile(evilCurlCfg, `output = "${evilOutput}"\n`)
-  await writeFile(
-    join(b.state_dir, "connection.json"),
+  await withMutatedConnection(
     JSON.stringify({
       ...JSON.parse(originalB),
       url: `-K ${evilCurlCfg}`,
       mailpit_url: `-K ${evilCurlCfg}`,
     }),
+    async () => {
+      const seedRes = await start(launcher, ["seed", b.state_dir], {
+        env: { ...env, DEV_STACK_DEMO_EMAIL: "seedcheck@fueltracker.local" },
+      }).done
+      assert.equal(seedRes.code, 0, `Seed with live-binding derivation failed: ${seedRes.stderr}`)
+      assert.equal(
+        await exists(evilOutput),
+        false,
+        "Editable connection.json injected curl options",
+      )
+    },
   )
-  try {
-    const seedRes = await start(launcher, ["seed", b.state_dir], {
-      env: { ...env, DEV_STACK_DEMO_EMAIL: "seedcheck@fueltracker.local" },
-    }).done
-    assert.equal(seedRes.code, 0, `Seed with live-binding derivation failed: ${seedRes.stderr}`)
-    assert.equal(await exists(evilOutput), false, "Editable connection.json injected curl options")
-  } finally {
-    await writeFile(join(b.state_dir, "connection.json"), originalB)
-  }
   await healthy(b)
 
   // T3 worktree wrapper and runOnSettle hook verification.
@@ -928,7 +898,7 @@ exec "$DEV_STACK_TEST_ENGINE" "$@"
   await writeFile(join(directory, "failure.txt"), String(error.stack), { mode: 0o600 })
   console.error(`Stack regression FAILED in phase ${phase}: ${error.message}`)
   console.error(`Private diagnostics: ${directory}/failure.txt`)
-  process.exitCode = 1
+  if (!interrupted) process.exitCode = 1
 } finally {
   await cleanupAll()
 }

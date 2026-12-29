@@ -21,7 +21,7 @@ Each `up` builds a private image tag from the source worktree (or layers ownersh
 `DEV_STACK_IMAGE` when provided) and creates:
 
 - An isolated bridge network (`durfuel-dev-<id>`)
-- An isolated PostgreSQL 18 container and data volume (not published on the host)
+- An isolated PostgreSQL 19 container and data volume (not published on the host)
 - An isolated Mailpit container with a loopback-only web UI/API (`127.0.0.1:<port>`)
 - A one-shot migration run (`fueltracker migrate`)
 - A hardened, read-only `fueltracker serve` container bound to `127.0.0.1:<port>` with

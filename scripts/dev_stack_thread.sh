@@ -31,22 +31,21 @@ if [[ $action == up ]]; then
     [[ ! -e $registry ]] || fail 'A stack is registered; run down before starting another'
     mkdir -p -- "$parent"
     state=$(mktemp -d "$parent/thread.XXXXXXXXXXXX")/stack
+    cleanup_registration() {
+        rm -f -- "${tmp_registry:-}"
+        if [[ ! -e $state ]]; then
+            rm -f -- "$registry"
+            rmdir -- "${state%/*}" || true
+        fi
+    }
+    trap cleanup_registration EXIT
     tmp_registry=$(mktemp "$worktree/.local/dev-stack.json.XXXXXX")
-    if ! jq -n --arg source "$worktree" --arg state "$state" \
-        '{schema:1,source_dir:$source,state_dir:$state}' >"$tmp_registry"; then
-        rm -f -- "$tmp_registry"
-        fail 'Failed to write stack registration'
-    fi
-    mv -- "$tmp_registry" "$registry"
+    jq -n --arg source "$worktree" --arg state "$state" \
+        '{schema:1,source_dir:$source,state_dir:$state}' >"$tmp_registry"
     # Register before startup so an interrupted launch can be cleaned up later.
-    if DEV_STACK_SOURCE=$worktree bash "$launcher" up "$state"; then
-        exit 0
-    else
-        result=$?
-        # A failed prerequisite check happens before the launcher creates state.
-        if [[ ! -e $state ]]; then rm -- "$registry"; fi
-        exit "$result"
-    fi
+    mv -- "$tmp_registry" "$registry"
+    DEV_STACK_SOURCE=$worktree bash "$launcher" up "$state"
+    exit 0
 fi
 
 if [[ ! -e $registry ]]; then
@@ -62,11 +61,7 @@ state=$(jq -ser '.[0].state_dir' "$registry")
 canonical_state=$(realpath -m -- "$state")
 [[ $canonical_state == "$state" && $canonical_state == "$parent/"* ]] ||
     fail 'Invalid stack state directory'
-[[ -d $state && ! -L $state && ! -L $state/operation.lock && -f $state/connection.json && ! -L $state/connection.json ]] ||
-    fail 'Missing or linked connection record; registration retained'
-jq -se --arg source "$worktree" '
-    length == 1 and (.[0] | type == "object") and .[0].source_dir == $source
-' "$state/connection.json" >/dev/null || fail 'Stack belongs to another worktree'
+# The launcher validates the owner and connection record under operation.lock.
 case $action in
     down|settle)
         bash "$launcher" down "$state"

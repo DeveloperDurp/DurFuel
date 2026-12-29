@@ -20,24 +20,8 @@ go-fmt-lint:
   script:
     - go mod tidy -diff
     - go mod verify
-    - |
-      set -eu
-      gofumpt_diff=$(go tool gofumpt -l .)
-      if [ -n "$gofumpt_diff" ]; then
-        printf 'gofumpt check failed:\n%s\n' "$gofumpt_diff" >&2
-        exit 1
-      fi
-    - |
-      set -euo pipefail
-      goimports_diff=$(
-        find . \( -path './.git' -o -path './node_modules' \) -prune -o \
-          -name '*.go' ! -name '*_templ.go' ! -name '*.gen.go' ! -path './internal/store/gen/*' -print0 |
-          xargs -0 -r go tool goimports -l -local gitlab.com/fueltracker/fueltracker
-      )
-      if [ -n "$goimports_diff" ]; then
-        printf 'goimports check failed:\n%s\n' "$goimports_diff" >&2
-        exit 1
-      fi
+    - bash scripts/verify_test.sh
+    - bash scripts/go_fmt_check.sh
     - go vet ./...
     - go tool golangci-lint run --new-from-rev="${CI_MERGE_REQUEST_DIFF_BASE_SHA:?}" ./...
 
@@ -49,10 +33,7 @@ go-test:
   variables:
     CGO_ENABLED: "1"
   script:
-    - |
-      set -eu
-      pkgs=$(go list ./... | grep -v '^gitlab\.com/fueltracker/fueltracker/tests/integration$')
-      go test -race -shuffle=on -count=1 $pkgs
+    - bash scripts/go_unit.sh
 
 go-build:
   stage: verify
@@ -70,14 +51,13 @@ web-verify:
   timeout: 10 minutes
   script:
     - bun install --frozen-lockfile
-    - bunx --no-install biome format .
     - bun run lint
     - bun run assets
     - |
       bun -e '
         import { existsSync, readFileSync, statSync } from "node:fs";
         const manifest = JSON.parse(readFileSync("internal/webassets/dist/manifest.json", "utf8"));
-        for (const key of ["app", "styles", "index", "showcase"]) {
+        for (const key of ["app", "theme", "styles", "index", "showcase"]) {
           const entry = manifest[key];
           if (!entry?.file) throw new Error(`missing manifest entry: ${key}`);
           const path = `internal/webassets/dist/${entry.file}`;

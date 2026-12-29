@@ -65,12 +65,28 @@ detect_runtime_and_socket() {
 }
 
 if [[ $action == up ]]; then
+    source_dir=$(realpath -e -- "${DEV_STACK_SOURCE:-$root}")
+    [[ -d $source_dir && $state != "$source_dir" && $state != "$source_dir/"* ]] ||
+        fail 'Keep stack state outside the source worktree'
+    [[ -z ${DEV_STACK_OWNER_WORKTREE:-} || $DEV_STACK_OWNER_WORKTREE == "$source_dir" ]] ||
+        fail 'Owner worktree must match the source worktree'
+    [[ -z ${DEV_STACK_IMAGE:-} || $DEV_STACK_IMAGE =~ ^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$ ]] ||
+        fail 'Invalid app image reference'
     detect_runtime_and_socket
 else
     [[ -d $state && ! -L $state && ! -L $state/operation.lock ]] || fail 'Invalid or linked state directory'
+    [[ -f $state/operation.lock ]] || fail 'Missing operation lock'
+    # Exclusive flock requires write access on NFS. Do not truncate the lock.
+    exec 9<>"$state/operation.lock"
+    flock -n 9 || fail 'Another operation owns this stack'
     [[ -f $state/connection.json && ! -L $state/connection.json ]] || fail 'Missing connection record'
-    jq -se 'length == 1 and (.[0] | type == "object")' "$state/connection.json" >/dev/null ||
-        fail 'Invalid connection record'
+    jq -se --arg state "$state" --arg owner "${DEV_STACK_OWNER_WORKTREE:-}" '
+        length == 1 and (.[0] | type == "object") and
+        .[0].state_dir == $state and .[0].schema == 1 and
+        ($owner == "" or .[0].source_dir == $owner) and
+        (.[0].stack_id | type == "string" and test("^durfuel-dev-[0-9a-f]{24}$")) and
+        (.[0].run_id | type == "string" and test("^[0-9a-f]{32}$"))
+    ' "$state/connection.json" >/dev/null || fail 'Invalid or copied connection record'
     runtime=$(jq -ser '.[0].runtime' "$state/connection.json")
     socket=$(jq -ser '.[0].socket' "$state/connection.json")
 fi
@@ -103,12 +119,12 @@ fi
 
 record() {
     local tmp
-    tmp=$(mktemp "$state/connection.json.XXXXXX")
+    tmp=$(mktemp "$state/connection.json.XXXXXX") || return 1
     if ! jq "$@" "$state/connection.json" >"$tmp"; then
         rm -f -- "$tmp"
         return 1
     fi
-    mv -- "$tmp" "$state/connection.json"
+    mv -- "$tmp" "$state/connection.json" || { rm -f -- "$tmp"; return 1; }
 }
 
 resource_identity() {
@@ -173,16 +189,6 @@ inspect_present() {
 
 cleanup_resources() {
     local mode=${1:-require-id} kind name info id entry
-    local -a fixed_resources=(
-        "container:$postgres"
-        "container:$mailpit"
-        "container:$migrate"
-        "container:$app"
-        "volume:$stack-postgres-data"
-        "volume:$stack-runtime"
-        "network:$stack"
-        "image:$image"
-    )
     cleanup_deadline=$((SECONDS + 180))
     # Verify every surviving fixed resource before the first mutation.
     for entry in "${fixed_resources[@]}"; do
@@ -197,7 +203,7 @@ cleanup_resources() {
         info=$(inspect_present container "$name") || return 1
         if [[ -n $info ]]; then
             info=$(inspect_owned container "$name" "$mode") || return 1
-            id=$(jq -er '.[0] | .Id // .ID' <<<"$info")
+            id=$(resource_identity container "$info") || return 1
             engine stop --time=20 "$id" >/dev/null || return 1
             engine rm "$id" >/dev/null || return 1
         fi
@@ -212,7 +218,7 @@ cleanup_resources() {
     info=$(inspect_present network "$stack") || return 1
     if [[ -n $info ]]; then
         info=$(inspect_owned network "$stack" "$mode") || return 1
-        id=$(jq -er '.[0] | .Id // .ID // .id' <<<"$info")
+        id=$(resource_identity network "$info") || return 1
         engine network rm "$id" >/dev/null || return 1
     fi
     info=$(inspect_present image "$image") || return 1
@@ -223,10 +229,10 @@ cleanup_resources() {
     record '.status = "down"'
 }
 
-seed_demo_data() {
+seed_demo_data() (
     local app_binding app_port mailpit_binding mailpit_port app_url mailpit_url
     local email password cookie_jar pw_file csrf msg_id msg_text verify_url
-    local vehicles_html vehicle_id outback_id maverick_id tmp_login
+    local vehicle_id outback_id maverick_id tmp_login
     local -a app_curl mailpit_curl
 
     # Always derive seed endpoints from live verified container loopback bindings, never editable JSON.
@@ -246,8 +252,8 @@ seed_demo_data() {
     email=${DEV_STACK_DEMO_EMAIL:-demo@fueltracker.local}
     password="Demo-$(openssl rand -hex 12)"
     cookie_jar=$(mktemp "$state/seed-cookies.XXXXXX")
+    trap 'rm -f -- "$cookie_jar" "${pw_file:-}" "${tmp_login:-}"' EXIT
     pw_file=$(mktemp "$state/seed-password.XXXXXX")
-    trap 'rm -f -- "$cookie_jar" "$pw_file"' RETURN
     printf '%s' "$password" >"$pw_file"
 
     extract_csrf() {
@@ -271,14 +277,16 @@ seed_demo_data() {
     local mail_deadline=$((SECONDS + 30))
     while ((SECONDS < mail_deadline)); do
         msg_id=$("${mailpit_curl[@]}" -- "$mailpit_url/api/v1/messages" | \
-            jq -r --arg email "$email" '.messages[] | select(.To[]?.Address == $email) | .ID' | head -n 1)
+            jq -r --arg email "$email" 'first(.messages[] | select(.To[]?.Address == $email) | .ID) // empty')
         [[ -n $msg_id ]] && break
         sleep 0.25
     done
     [[ $msg_id =~ ^[A-Za-z0-9_-]+$ ]] || fail 'Verification email did not arrive in Mailpit'
 
     msg_text=$("${mailpit_curl[@]}" -- "$mailpit_url/api/v1/message/$msg_id" | jq -r '.Text // .HTML // ""')
-    verify_url=$(printf '%s\n' "$msg_text" | grep -oE 'https?://[^[:space:]"<>]+/verify\?token=[^[:space:]"<>]+' | head -n 1)
+    local pattern='https?://[^[:space:]"<>]+/verify\?token=[^[:space:]"<>]+'
+    [[ $msg_text =~ $pattern ]] || fail 'Verification URL did not match expected stack origin'
+    verify_url=${BASH_REMATCH[0]}
     [[ $verify_url == "$app_url/verify?token="* && $verify_url =~ ^http://localhost:[0-9]+/verify\?token=[A-Za-z0-9._~%+-]+$ ]] ||
         fail 'Verification URL did not match expected stack origin'
 
@@ -312,20 +320,15 @@ seed_demo_data() {
             --data-urlencode "volume_unit=gal_us" \
             --data-urlencode "currency=USD" \
             -- "$app_url/vehicles" >/dev/null
-        vehicles_html=$("${app_curl[@]}" --cookie "$cookie_jar" -- "$app_url/vehicles")
-        vehicle_id=$(printf '%s\n' "$vehicles_html" | \
-            grep -oE '/vehicles/[0-9a-f-]{36}/edit' | \
-            sed -E 's|^/vehicles/([^/]+)/edit$|\1|' | head -n 1)
+        vehicle_id=$("${app_curl[@]}" --cookie "$cookie_jar" -- "$app_url/vehicles" |
+            jq -Rrs --arg exclude "${6:-}" 'first(scan("/vehicles/([0-9a-f-]{36})/edit") | .[0] | select(. != $exclude)) // empty')
     }
 
     create_vehicle 'Daily Commuter' 'Subaru' 'Outback' '2022' 'odometer'
     outback_id=$vehicle_id
     [[ -n $outback_id ]] || fail 'Could not determine seeded Outback vehicle ID'
-
-    create_vehicle 'Weekend Truck' 'Ford' 'Maverick' '2024' 'odometer'
-    maverick_id=$(printf '%s\n' "$vehicles_html" | \
-        grep -oE '/vehicles/[0-9a-f-]{36}/edit' | \
-        sed -E 's|^/vehicles/([^/]+)/edit$|\1|' | grep -vxF "$outback_id" | head -n 1)
+    create_vehicle 'Weekend Truck' 'Ford' 'Maverick' '2024' 'odometer' "$outback_id"
+    maverick_id=$vehicle_id
     [[ -n $maverick_id ]] || fail 'Could not determine seeded Maverick vehicle ID'
 
     days_ago() {
@@ -390,37 +393,36 @@ seed_demo_data() {
     fi
     mv -- "$tmp_login" "$state/demo-login.json"
     record --arg login_file "$state/demo-login.json" '.seeded = true | .demo_login_file = $login_file'
-}
+)
 
-if [[ $action != up ]]; then
-    exec 9>"$state/operation.lock"
-    flock -n 9 || fail 'Another operation owns this stack'
-    jq -se --arg state "$state" '
-        length == 1 and (.[0] | type == "object") and
-        .[0].state_dir == $state and .[0].schema == 1 and
-        (.[0].stack_id | type == "string" and test("^durfuel-dev-[0-9a-f]{24}$")) and
-        (.[0].run_id | type == "string" and test("^[0-9a-f]{32}$"))
-    ' "$state/connection.json" >/dev/null || fail 'Invalid or copied connection record'
+if [[ $action == up ]]; then
+    stack=durfuel-dev-$(openssl rand -hex 12)
+    run=$(openssl rand -hex 16)
+else
     stack=$(jq -ser '.[0].stack_id' "$state/connection.json")
     run=$(jq -ser '.[0].run_id' "$state/connection.json")
-    postgres=$stack-postgres
-    mailpit=$stack-mailpit
-    migrate=$stack-migrate
-    app=$stack-app
-    image=localhost/$stack:dev
-    # Resource names always come from our generated ID, never from editable metadata.
-    jq -se --arg stack "$stack" --arg image "$image" '
-        length == 1 and .[0].resources == [
-            {kind:"container",name:($stack+"-postgres")},
-            {kind:"container",name:($stack+"-mailpit")},
-            {kind:"container",name:($stack+"-migrate")},
-            {kind:"container",name:($stack+"-app")},
-            {kind:"volume",name:($stack+"-postgres-data")},
-            {kind:"volume",name:($stack+"-runtime")},
-            {kind:"network",name:$stack},
-            {kind:"image",name:$image}
-        ]
-    ' "$state/connection.json" >/dev/null || fail 'Invalid resource manifest'
+fi
+postgres=$stack-postgres
+mailpit=$stack-mailpit
+migrate=$stack-migrate
+app=$stack-app
+image=localhost/$stack:dev
+# Derive all resource names from the validated stack ID, never from editable metadata.
+fixed_resources=(
+    "container:$postgres"
+    "container:$mailpit"
+    "container:$migrate"
+    "container:$app"
+    "volume:$stack-postgres-data"
+    "volume:$stack-runtime"
+    "network:$stack"
+    "image:$image"
+)
+manifest=$(jq -n --args '$ARGS.positional | map(capture("^(?<kind>[^:]+):(?<name>.+)$"))' "${fixed_resources[@]}")
+
+if [[ $action != up ]]; then
+    jq -se --argjson expected "$manifest" 'length == 1 and .[0].resources == $expected' \
+        "$state/connection.json" >/dev/null || fail 'Invalid resource manifest'
     case $action in
         down)
             cleanup_resources require-id || fail 'Cleanup unconfirmed; state retained'
@@ -471,14 +473,7 @@ mkdir -p -- "$(dirname -- "$state")"
 mkdir -- "$state" || fail 'State directory exists; use a new directory'
 exec 9>"$state/operation.lock"
 flock -n 9 || fail 'Another operation owns this stack'
-stack=durfuel-dev-$(openssl rand -hex 12)
-run=$(openssl rand -hex 16)
-postgres=$stack-postgres
-mailpit=$stack-mailpit
-migrate=$stack-migrate
-app=$stack-app
-image=localhost/$stack:dev
-postgres_image=${DEV_STACK_POSTGRES_IMAGE:-postgres:18.0-alpine}
+postgres_image=${DEV_STACK_POSTGRES_IMAGE:-postgres:19.0-alpine}
 mailpit_image=${DEV_STACK_MAILPIT_IMAGE:-axllent/mailpit:v1.35.1}
 labels=(
     --label "io.durfuel.dev-stack=$stack"
@@ -488,33 +483,18 @@ labels=(
 if [[ -n ${DEV_STACK_OWNER_WORKTREE:-} ]]; then
     labels+=(--label "io.durfuel.dev-worktree=$DEV_STACK_OWNER_WORKTREE")
 fi
-jq -n --arg stack "$stack" --arg run "$run" --arg state "$state" \
-    --arg runtime "$runtime" --arg socket "$socket" --arg image "$image" '
+record -n --arg stack "$stack" --arg run "$run" --arg state "$state" --arg source "$source_dir" \
+    --arg runtime "$runtime" --arg socket "$socket" --argjson resources "$manifest" '
     {
-        schema: 1,
-        stack_id: $stack,
-        run_id: $run,
-        state_dir: $state,
-        runtime: $runtime,
-        socket: $socket,
-        status: "starting",
-        seeded: false,
-        ids: {},
-        url: null,
-        mailpit_url: null,
-        demo_login_file: null,
-        resources: [
-            {kind:"container",name:($stack+"-postgres")},
-            {kind:"container",name:($stack+"-mailpit")},
-            {kind:"container",name:($stack+"-migrate")},
-            {kind:"container",name:($stack+"-app")},
-            {kind:"volume",name:($stack+"-postgres-data")},
-            {kind:"volume",name:($stack+"-runtime")},
-            {kind:"network",name:$stack},
-            {kind:"image",name:$image}
-        ]
+        schema: 1, stack_id: $stack, run_id: $run, state_dir: $state, source_dir: $source,
+        runtime: $runtime, socket: $socket, resources: $resources, ids: {},
+        status: "starting", seeded: false, url: null, mailpit_url: null, demo_login_file: null
     }
-' >"$state/connection.json"
+' || {
+    rm -f -- "$state/operation.lock"
+    rmdir -- "$state"
+    fail 'Failed to write initial connection record'
+}
 
 startup_cleanup() {
     local result=$?
@@ -523,7 +503,6 @@ startup_cleanup() {
     if ((result != 0)); then
         engine logs "$postgres" >"$state/postgres.log" 2>&1 || true
         engine logs "$mailpit" >"$state/mailpit.log" 2>&1 || true
-        engine logs "$migrate" >"$state/migrate.log" 2>&1 || true
         engine logs "$app" >"$state/app.log" 2>&1 || true
         if ! cleanup_resources allow-unrecorded >>"$state/cleanup.log" 2>&1; then
             printf 'Cleanup unconfirmed. Retry down with %s\n' "$state" >&2
@@ -535,14 +514,7 @@ trap startup_cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
-source_dir=$(realpath -- "${DEV_STACK_SOURCE:-$root}")
-[[ $state != "$source_dir" && $state != "$source_dir/"* ]] || fail 'Keep stack state outside the source worktree'
-record --arg source "$source_dir" '.source_dir = $source'
-[[ -z ${DEV_STACK_OWNER_WORKTREE:-} || $DEV_STACK_OWNER_WORKTREE == "$source_dir" ]] ||
-    fail 'Owner worktree must match the source worktree'
-
 if [[ -n ${DEV_STACK_IMAGE:-} ]]; then
-    [[ $DEV_STACK_IMAGE =~ ^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$ ]] || fail 'Invalid app image reference'
     # Add ownership labels to a private image layer when reusing a prebuilt image.
     printf 'FROM %s\n' "$DEV_STACK_IMAGE" >"$state/Dockerfile"
     timeout --foreground --signal=TERM --kill-after=5s 20m "${engine_cmd[@]}" build \
@@ -609,17 +581,18 @@ engine create --name "$postgres" "${labels[@]}" --network "$stack" \
 remember container "$postgres"
 engine start "$postgres" >/dev/null
 
-pg_deadline=$((SECONDS + 60))
-while ((SECONDS < pg_deadline)); do
-    if engine exec "$postgres" pg_isready -h 127.0.0.1 -p 5432 -U fueltracker -d fueltracker >/dev/null 2>&1; then
-        break
-    fi
-    [[ $(engine container inspect "$postgres" | jq -r '.[0].State.Running') == true ]] ||
-        fail 'PostgreSQL exited; inspect postgres.log'
-    sleep 0.5
-done
-engine exec "$postgres" pg_isready -h 127.0.0.1 -p 5432 -U fueltracker -d fueltracker >/dev/null 2>&1 ||
-    fail 'PostgreSQL readiness deadline exceeded'
+wait_ready() {
+    local container=$1 service=$2 timeout=$3 interval=$4
+    shift 4
+    local deadline=$((SECONDS + timeout))
+    until "$@" >/dev/null 2>&1; do
+        [[ $(engine container inspect "$container" | jq -r '.[0].State.Running') == true ]] ||
+            fail "$service exited; inspect ${container#"$stack-"}.log"
+        ((SECONDS < deadline)) || fail "$service readiness deadline exceeded"
+        sleep "$interval"
+    done
+}
+wait_ready "$postgres" PostgreSQL 60 0.5 engine exec "$postgres" pg_isready -h 127.0.0.1 -p 5432 -U fueltracker -d fueltracker
 
 # Start isolated Mailpit (loopback-only web UI/API for email verification & resets).
 engine create --name "$mailpit" "${labels[@]}" --network "$stack" \
@@ -637,17 +610,7 @@ mailpit_port=${BASH_REMATCH[1]}
 mailpit_url=http://127.0.0.1:$mailpit_port
 record --arg mailpit_url "$mailpit_url" '.mailpit_url = $mailpit_url'
 
-mailpit_deadline=$((SECONDS + 30))
-while ((SECONDS < mailpit_deadline)); do
-    if curl --noproxy '*' --globoff --silent --fail --max-time 2 -- "$mailpit_url/api/v1/info" >/dev/null; then
-        break
-    fi
-    [[ $(engine container inspect "$mailpit" | jq -r '.[0].State.Running') == true ]] ||
-        fail 'Mailpit exited; inspect mailpit.log'
-    sleep 0.25
-done
-curl --noproxy '*' --globoff --silent --fail --max-time 2 -- "$mailpit_url/api/v1/info" >/dev/null ||
-    fail 'Mailpit readiness deadline exceeded'
+wait_ready "$mailpit" Mailpit 30 0.25 curl --noproxy '*' --globoff --silent --fail --max-time 2 -- "$mailpit_url/api/v1/info"
 
 # Run one-shot forward migrations using the stack's own image.
 engine create --name "$migrate" "${labels[@]}" --network "$stack" \
@@ -679,27 +642,8 @@ pick_loopback_port() {
 app_port=''
 for _ in 1 2 3 4 5; do
     candidate_port=$(pick_loopback_port)
-    url=${DEV_STACK_PUBLIC_URL:-http://localhost:$candidate_port}
-    trusted_host=${url#http://}
-    trusted_host=${trusted_host#https://}
-    trusted_host=${trusted_host%%/*}
-    [[ -n $trusted_host ]] || fail "Invalid public URL: $url"
-
-    engine run --rm --user=65532:65532 --network=none --read-only \
-        --cap-drop=ALL --security-opt=no-new-privileges \
-        --memory=64m --cpus=0.25 --pids-limit=32 \
-        --volume "$stack-runtime:/run/durfuel" \
-        --entrypoint /bin/sh --interactive "$image" -c '
-            umask 077
-            IFS= read -r base_url
-            IFS= read -r host
-            printf "%s\n" "$host" > /run/durfuel/trusted-host
-            printf "%s\n" "$base_url" > /run/durfuel/app-base-url
-        ' <<EOF
-$url
-$trusted_host
-EOF
-
+    trusted_host=localhost:$candidate_port
+    url=http://$trusted_host
     engine create --name "$app" "${labels[@]}" --network "$stack" \
         --publish "127.0.0.1:${candidate_port}:8080" \
         --read-only --user=65532:65532 \
@@ -707,15 +651,15 @@ EOF
         --memory=512m --cpus=1 --pids-limit=256 \
         --tmpfs /tmp:rw,noexec,nosuid,size=64m \
         --volume "$stack-runtime:/run/durfuel:ro" \
-        --health-cmd 'host=$(cat /run/durfuel/trusted-host 2>/dev/null) && test -n "$host" && wget -qO- --header="Host: $host" http://127.0.0.1:8080/health/ready >/dev/null' \
+        --env "APP_BASE_URL=$url" --env "TRUSTED_HOST=$trusted_host" \
+        --health-cmd 'wget -qO- --header="Host: $TRUSTED_HOST" http://127.0.0.1:8080/health/ready >/dev/null' \
         --health-interval=10s --health-timeout=3s --health-start-period=10s --health-retries=6 \
         --env HOST=0.0.0.0 \
         --env PORT=8080 \
         --env "SMTP_URL=smtp://${mailpit}:1025" \
         --entrypoint /bin/sh "$image" -c '
-            APP_BASE_URL=$(cat /run/durfuel/app-base-url)
             DATABASE_URL=$(cat /run/durfuel/database-url)
-            export APP_BASE_URL DATABASE_URL
+            export DATABASE_URL
             exec /usr/local/bin/fueltracker serve
         ' >/dev/null
     remember container "$app"
@@ -723,27 +667,16 @@ EOF
         app_port=$candidate_port
         break
     fi
-    engine rm --force "$app" >/dev/null 2>&1 || true
+    engine rm --force "$app" >/dev/null || fail 'Could not remove failed app container'
     record --arg name "$app" 'del(.ids[$name])'
 done
 [[ -n $app_port ]] || fail 'Could not bind an available loopback port for app; inspect app-start.log'
 record --arg url "$url" --argjson port "$app_port" '.url = $url | .port = $port'
 
-deadline=$((SECONDS + 60))
-while ((SECONDS < deadline)); do
-    if curl --noproxy '*' --globoff --silent --fail --max-time 2 \
-        -H "Host: $trusted_host" -- "http://127.0.0.1:$app_port/health/ready" >/dev/null; then
-        break
-    fi
-    [[ $(engine container inspect "$app" | jq -r '.[0].State.Running') == true ]] ||
-        fail 'App exited; inspect app.log'
-    sleep 0.5
-done
-curl --noproxy '*' --globoff --silent --fail --max-time 2 \
-    -H "Host: $trusted_host" -- "http://127.0.0.1:$app_port/health/ready" >/dev/null ||
-    fail 'Application readiness deadline exceeded'
+wait_ready "$app" Application 60 0.5 curl --noproxy '*' --globoff --silent --fail --max-time 2 \
+    -H "Host: $trusted_host" -- "http://127.0.0.1:$app_port/health/ready"
 
-if [[ $seed_enabled == 1 && -z ${DEV_STACK_PUBLIC_URL:-} ]]; then
+if [[ $seed_enabled == 1 ]]; then
     seed_demo_data
 fi
 

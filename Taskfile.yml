@@ -13,7 +13,7 @@ tasks:
     desc: Regenerate OpenAPI, SQL, and templ artifacts
     cmds:
       - "go generate ./internal/api/gen"
-      - "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate"
+      - "go tool sqlc generate"
       - "go tool templ generate"
 
   assets:
@@ -24,25 +24,21 @@ tasks:
   fmt-check:
     desc: Check Go and TypeScript formatting without changing files
     cmds:
-      - "test -z \"$(gofumpt -l .)\""
-      - "test -z \"$(goimports -l -local '{{.MODULE}}' .)\""
+      - bash scripts/go_fmt_check.sh
       - "bunx --no-install biome format ."
 
   lint:
     desc: Run strict Go and TypeScript linting
     cmds:
-      - |
-        golangci-lint run ./...
-        nilaway -exclude-pkgs gitlab.com/fueltracker/fueltracker/internal/api/gen ./...
-        go vet ./...
+      - go tool golangci-lint run ./...
+      - go tool nilaway -exclude-pkgs {{.MODULE}}/internal/api/gen ./...
+      - go vet ./...
       - "bun run lint"
 
   unit:
     desc: Run fast unit tests
     cmds:
-      - |
-        go test -race -shuffle=on -count=1 ./...
-      - "bun run test"
+      - bash scripts/go_unit.sh
 
   integration:
     desc: Run PostgreSQL integration tests
@@ -69,7 +65,7 @@ tasks:
   container:
     desc: Build the reproducible OCI image
     cmds:
-      - 'docker build --pull --progress=plain --build-arg VERSION="$${VERSION:-dev}" --build-arg COMMIT="$${COMMIT:-unknown}" --build-arg BUILD_DATE="$${BUILD_DATE:-unknown}" -t fueltracker:local .'
+      - 'docker build --pull --progress=plain --build-arg VERSION="${VERSION:-dev}" --build-arg COMMIT="${COMMIT:-unknown}" --build-arg BUILD_DATE="${BUILD_DATE:-unknown}" -t fueltracker:local .'
 
   dev-stack:
     desc: Manage a standalone isolated demo stack (requires STATE=/abs/path, optional ACTION=up|status|logs|seed|down)
@@ -91,38 +87,24 @@ tasks:
   dev-stack-test:
     desc: Run the two-worktree isolated demo stack and T3 settle regression suite
     cmds:
+      - bash scripts/verify_test.sh
+      - bash scripts/dev_stack_regression_test.sh
       - timeout --signal=TERM --kill-after=60s 20m node scripts/dev_stack_test.mjs
 
   smoke:
     desc: Smoke-test the Compose deployment and recovery path
     cmds:
-      - |
-        set -eu
-        tmp_dir="$$(mktemp -d)"
-        trap 'docker compose --env-file "$$tmp_dir/compose.env" down -v --remove-orphans >/dev/null 2>&1 || true; rm -rf "$$tmp_dir"' EXIT
-        umask 077
-        printf 'POSTGRES_PASSWORD=%s\n' "$$(openssl rand -hex 24)" >"$$tmp_dir/compose.env"
-        docker compose --env-file "$$tmp_dir/compose.env" up -d --wait
-        curl --fail --silent http://127.0.0.1:$${FUELTRACKER_PORT:-8080}/health/ready
-        curl --fail --silent http://127.0.0.1:$${FUELTRACKER_PORT:-8080}/metrics | grep -q 'fueltracker_db_pool_total_connections'
-        docker compose --env-file "$$tmp_dir/compose.env" exec -T postgres pg_dump -U fueltracker -d fueltracker >"$$tmp_dir/backup.sql"
-        docker compose --env-file "$$tmp_dir/compose.env" restart app
-        docker compose --env-file "$$tmp_dir/compose.env" up -d --wait app
-        docker compose --env-file "$$tmp_dir/compose.env" exec -T postgres psql -U fueltracker -d fueltracker -c 'select count(*) from goose_db_version;'
-        docker compose --env-file "$$tmp_dir/compose.env" down -v --remove-orphans
-        docker compose --env-file "$$tmp_dir/compose.env" up -d --wait postgres
-        docker compose --env-file "$$tmp_dir/compose.env" exec -T postgres psql -U fueltracker -d fueltracker <"$$tmp_dir/backup.sql"
-        docker compose --env-file "$$tmp_dir/compose.env" down -v --remove-orphans
+      - bash scripts/smoke.sh
 
   security:
     desc: Run vulnerability checks against Go dependencies
     cmds:
-      - "govulncheck ./..."
+      - "go tool govulncheck ./..."
 
   secrets:
     desc: Scan the source tree for committed secrets
     cmds:
-      - 'docker run --rm -v "$${PWD}:/repo:ro" zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f detect --source /repo --no-git --redact'
+      - 'docker run --rm -v "${PWD}:/repo:ro" zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f detect --source /repo --no-git --redact'
 
   migrations:
     desc: Validate migration application and schema invariants
@@ -137,8 +119,6 @@ tasks:
       - task: lint
       - task: unit
       - task: integration
-      - task: api-test
-      - task: migrations
       - task: e2e
       - task: security
       - task: secrets

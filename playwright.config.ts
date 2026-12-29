@@ -15,7 +15,7 @@ const e2eServerCommand =
   process.env["E2E_SERVER_COMMAND"] ??
   (hasGo
     ? `E2E_ADDR=127.0.0.1:${e2ePort} go run ./tests/e2e/server`
-    : `docker run --rm --network host -e E2E_ADDR=127.0.0.1:${e2ePort} -v "${process.cwd()}:/workspace" -w /workspace -v fueltracker-go-mod:/go/pkg/mod -v fueltracker-go-build:/root/.cache/go-build golang:1.26 go run ./tests/e2e/server`)
+    : `docker run --rm --network host -e E2E_ADDR=127.0.0.1:${e2ePort} -v "${process.cwd()}:/workspace" -w /workspace -v fueltracker-go-mod:/go/pkg/mod -v fueltracker-go-build:/root/.cache/go-build golang:1.27.5-bookworm go run ./tests/e2e/server`)
 const showcaseServerCommand =
   process.env["SHOWCASE_SERVER_COMMAND"] ??
   `SHOWCASE_PORT=${showcasePort} node tests/e2e/serve-built.mjs`
