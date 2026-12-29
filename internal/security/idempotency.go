@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"gitlab.com/fueltracker/fueltracker/internal/clock"
 )
 
 // Idempotency errors map to the API's 4xx problem responses.
@@ -25,15 +27,13 @@ type IdempotencyRequest struct {
 }
 
 // IdempotencyResponse is the exact response retained for replay.
-//
-//nolint:govet // fields mirror the HTTP response contract.
 type IdempotencyResponse struct {
-	Body    []byte
 	Headers http.Header
+	Body    []byte
 	Status  int
 }
 
-// IdempotencyEntry is the T7 row returned by an atomic claim.
+// IdempotencyEntry is the row returned by an atomic claim.
 type IdempotencyEntry struct {
 	ExpiresAt   time.Time
 	Response    IdempotencyResponse
@@ -45,33 +45,22 @@ type IdempotencyEntry struct {
 type IdempotencyStore interface {
 	ClaimIdempotency(context.Context, string, string, string, [32]byte, time.Time) (IdempotencyEntry, bool, error)
 	CompleteIdempotency(context.Context, string, string, string, IdempotencyResponse) error
-	DeleteExpiredIdempotency(context.Context, time.Time) error
 }
 
 // IdempotencyService implements canonical fingerprinting and replay policy.
 type IdempotencyService struct {
 	store IdempotencyStore
-	clock Clock
+	clock clock.Clock
 }
 
 // IdempotencyClaim tells the caller to execute or replay an operation.
-//
-//nolint:govet // owner and replay fields are the public decision contract.
 type IdempotencyClaim struct {
-	Owner  bool
 	Replay IdempotencyResponse
-}
-
-// IdempotencyResult is a convenient concurrent-test result carrier.
-//
-//nolint:govet // test carrier fields remain grouped by result semantics.
-type IdempotencyResult struct {
-	Result IdempotencyClaim
-	Err    error
+	Owner  bool
 }
 
 // NewIdempotencyService constructs an idempotency service.
-func NewIdempotencyService(store IdempotencyStore, clock Clock) IdempotencyService {
+func NewIdempotencyService(store IdempotencyStore, clock clock.Clock) IdempotencyService {
 	return IdempotencyService{store: store, clock: clock}
 }
 
@@ -114,11 +103,6 @@ func (s IdempotencyService) Complete(
 		return errors.New("invalid idempotency response status")
 	}
 	return s.store.CompleteIdempotency(ctx, request.Principal, request.Operation, request.Key, cloneResponse(response))
-}
-
-// Cleanup deletes rows whose 24-hour retention window has elapsed.
-func (s IdempotencyService) Cleanup(ctx context.Context) error {
-	return s.store.DeleteExpiredIdempotency(ctx, s.clock.Now())
 }
 
 func validateIdempotencyRequest(request IdempotencyRequest) error {

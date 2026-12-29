@@ -3,6 +3,7 @@ package account
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"gitlab.com/fueltracker/fueltracker/internal/auth"
+	"gitlab.com/fueltracker/fueltracker/internal/clock"
 	"gitlab.com/fueltracker/fueltracker/internal/mail"
 )
 
@@ -18,8 +20,6 @@ var (
 	ErrEmailUnavailable = errors.New("email unavailable")
 	// ErrInvalidCredentials identifies credentials that cannot authenticate.
 	ErrInvalidCredentials = errors.New("invalid credentials")
-	// ErrUnverified identifies an account awaiting email verification.
-	ErrUnverified = errors.New("email not verified")
 	// ErrTokenInvalid identifies an expired, consumed, or wrong-purpose token.
 	ErrTokenInvalid = errors.New("invalid account token")
 	// ErrThrottled identifies an account operation rejected by its quota.
@@ -31,9 +31,9 @@ var (
 )
 
 // Service coordinates account persistence, credentials, sessions, mail, and audit.
-//
-//nolint:govet // dependency fields stay grouped by lifecycle responsibility.
 type Service struct {
+	verificationURL      func(string) string
+	resetURL             func(string) string
 	users                UserRepository
 	sessions             auth.SessionService
 	sessionRepo          SessionRepository
@@ -43,13 +43,11 @@ type Service struct {
 	audit                Auditor
 	lifecycle            PasswordLifecycle
 	verification         VerificationLifecycle
-	clock                auth.Clock
+	clock                clock.Clock
 	password             auth.PasswordHasher
 	verificationLifetime time.Duration
 	resetLifetime        time.Duration
 	sessionLifetime      time.Duration
-	verificationURL      func(string) string
-	resetURL             func(string) string
 }
 
 // NewService constructs an account service from explicit dependencies.
@@ -72,8 +70,8 @@ func (s Service) Register(ctx context.Context, input RegisterInput) (RegisterOut
 	if err != nil {
 		return RegisterOutcome{}, err
 	}
-	if !s.allowed(ctx, "signup:"+email.String()) {
-		return RegisterOutcome{}, ErrThrottled
+	if err = s.checkThrottle(ctx, "signup:"+email.String()); err != nil {
+		return RegisterOutcome{}, err
 	}
 	if _, err = s.users.GetByEmail(ctx, email); err == nil {
 		return RegisterOutcome{}, ErrEmailUnavailable
@@ -86,15 +84,13 @@ func (s Service) Register(ctx context.Context, input RegisterInput) (RegisterOut
 		return RegisterOutcome{}, err
 	}
 	user := User{ID: auth.UserID(uuid.NewString()), Email: email, Password: hash}
-	secret, token, err := verificationToken(user.ID, s.clock.Now().Add(s.verificationLifetime))
+	secret, token, err := auth.NewTokenRecord(
+		auth.TokenEmailVerification, string(user.ID), s.clock.Now().Add(s.verificationLifetime),
+	)
 	if err != nil {
 		return RegisterOutcome{}, err
 	}
-	transactional, ok := s.users.(TransactionalUserRepository)
-	if !ok {
-		return RegisterOutcome{}, ErrAccountUnavailable
-	}
-	if err = transactional.CreateWithVerification(ctx, user, token); err != nil {
+	if err = s.users.CreateWithVerification(ctx, user, token); err != nil {
 		return RegisterOutcome{}, fmt.Errorf("create account transaction: %w", err)
 	}
 	if s.verificationURL == nil {
@@ -112,45 +108,46 @@ func (s Service) Register(ctx context.Context, input RegisterInput) (RegisterOut
 
 // VerifyEmail atomically consumes a verification token and persists account state.
 func (s Service) VerifyEmail(ctx context.Context, secret string) (auth.UserID, error) {
-	if s.verification != nil {
-		event := AuditEvent{ID: uuid.New(), Action: ActionVerify, OccurredAt: s.clock.Now()}
-		return s.verification.ConsumeAndVerify(ctx, VerificationAttempt{
-			Digest: verificationDigest(secret), At: s.clock.Now(), Audit: event,
-		})
+	if s.verification == nil {
+		return "", ErrAccountUnavailable
 	}
-	record, err := s.tokens.Consume(ctx, secret)
-	if err != nil || record.Kind != auth.TokenEmailVerification {
-		return "", ErrTokenInvalid
-	}
-	userID := auth.UserID(record.Subject)
-	if err = s.users.SetVerified(ctx, userID); err != nil {
-		return "", fmt.Errorf("verify account: %w", err)
-	}
-	if err = s.record(ctx, userID, ActionVerify); err != nil {
-		return "", err
-	}
-	return userID, nil
+	return s.verification.ConsumeAndVerify(ctx, s.attempt(sha256.Sum256([]byte(secret)), ActionVerify))
 }
 
-// Login authenticates an account and creates or rotates its server-side session.
+func (s Service) attempt(digest [32]byte, action string) VerificationAttempt {
+	now := s.clock.Now()
+	return VerificationAttempt{
+		Digest: digest, At: now,
+		Audit: AuditEvent{ID: uuid.New(), Action: action, OccurredAt: now},
+	}
+}
+
+// Login authenticates an account and issues a fresh session for that account.
 func (s Service) Login(ctx context.Context, input LoginInput) (LoginOutcome, error) {
 	email, err := auth.NewEmail(input.Email)
 	if err != nil {
 		return LoginOutcome{}, ErrInvalidCredentials
 	}
-	if !s.allowed(ctx, "login:"+email.String()) {
-		return LoginOutcome{}, ErrThrottled
+	if err = s.checkThrottle(ctx, "login:"+email.String()); err != nil {
+		return LoginOutcome{}, err
 	}
 	user, err := s.users.GetByEmail(ctx, email)
 	if err != nil || !user.Verified || !s.password.Verify(user.Password, input.Password) {
 		return LoginOutcome{}, ErrInvalidCredentials
 	}
 	var session auth.Session
-	if input.Session == "" {
-		session, err = s.sessions.Create(ctx, auth.Principal{UserID: user.ID}, s.sessionLifetime)
-	} else {
-		session, err = s.sessions.Rotate(ctx, input.Session)
-	}
+	err = s.sessionRepo.WithLogin(ctx, user, func(store auth.SessionStore) error {
+		sessions := auth.NewSessionService(store, s.clock)
+		if input.Session != "" {
+			logoutErr := sessions.Logout(ctx, input.Session)
+			if logoutErr != nil && !errors.Is(logoutErr, auth.ErrSessionUnavailable) {
+				return logoutErr
+			}
+		}
+		var createErr error
+		session, createErr = sessions.Create(ctx, auth.Principal{UserID: user.ID}, s.sessionLifetime)
+		return createErr
+	})
 	if err != nil {
 		return LoginOutcome{}, err
 	}
@@ -167,8 +164,8 @@ func (s Service) RequestPasswordReset(ctx context.Context, rawEmail string) (Res
 	if err != nil {
 		return response, err
 	}
-	if !s.allowed(ctx, "reset:"+email.String()) {
-		return response, ErrThrottled
+	if err = s.checkThrottle(ctx, "reset:"+email.String()); err != nil {
+		return response, err
 	}
 	user, err := s.users.GetByEmail(ctx, email)
 	if errors.Is(err, auth.ErrUserNotFound) {
@@ -193,27 +190,20 @@ func (s Service) RequestPasswordReset(ctx context.Context, rawEmail string) (Res
 
 // ResetPassword consumes a reset token and invalidates all existing sessions.
 func (s Service) ResetPassword(ctx context.Context, input ResetPasswordInput) (auth.UserID, error) {
-	record, err := s.tokens.Consume(ctx, input.Token)
-	if err != nil || record.Kind != auth.TokenPasswordReset {
-		return "", ErrTokenInvalid
+	if s.lifecycle == nil {
+		return "", ErrAccountUnavailable
 	}
-	return s.replacePassword(ctx, auth.UserID(record.Subject), input.Password, ActionPasswordReset)
-}
-
-// ChangePassword verifies the current password and issues a fresh session.
-func (s Service) ChangePassword(ctx context.Context, input ChangePasswordInput) (auth.Session, error) {
-	principal, err := s.sessions.Authenticate(ctx, input.Session)
+	// Reject invalid tokens before expensive hashing. The transaction must
+	// still check purpose, expiry and single use again after hashing.
+	digest := sha256.Sum256([]byte(input.Token))
+	if err := s.lifecycle.CheckPasswordReset(ctx, digest, s.clock.Now()); err != nil {
+		return "", err
+	}
+	hash, err := s.password.Hash(input.Password)
 	if err != nil {
-		return auth.Session{}, auth.ErrSessionUnavailable
+		return "", err
 	}
-	user, err := s.users.GetByID(ctx, principal.UserID)
-	if err != nil || !s.password.Verify(user.Password, input.CurrentPassword) {
-		return auth.Session{}, ErrInvalidCredentials
-	}
-	if _, err = s.replacePassword(ctx, principal.UserID, input.NewPassword, ActionPasswordChange); err != nil {
-		return auth.Session{}, err
-	}
-	return s.sessions.Create(ctx, principal, s.sessionLifetime)
+	return s.lifecycle.ConsumeAndReset(ctx, s.attempt(digest, ActionPasswordReset), hash)
 }
 
 // Logout revokes one session and records the account action.
@@ -246,14 +236,9 @@ func (s Service) Sessions(ctx context.Context, userID auth.UserID) ([]Session, e
 	return s.sessionRepo.List(ctx, userID, s.clock.Now())
 }
 
-// AuthenticateSession validates a browser session and returns its principal.
-func (s Service) AuthenticateSession(ctx context.Context, secret string) (auth.Principal, error) {
-	return s.sessions.Authenticate(ctx, secret)
-}
-
 // Authenticate validates a browser session and returns its principal.
 func (s Service) Authenticate(ctx context.Context, secret string) (auth.Principal, error) {
-	return s.AuthenticateSession(ctx, secret)
+	return s.sessions.Authenticate(ctx, secret)
 }
 
 // RevokeSession revokes one owner-scoped browser session.
@@ -262,47 +247,21 @@ func (s Service) RevokeSession(ctx context.Context, sessionID string, userID aut
 	if err != nil {
 		return auth.ErrSessionUnavailable
 	}
-	revoker, ok := s.sessionRepo.(OwnedSessionRevoker)
-	if !ok {
-		return auth.ErrSessionUnavailable
-	}
-	return revoker.RevokeOwned(ctx, userID, id, s.clock.Now())
+	return s.sessionRepo.RevokeOwned(ctx, userID, id, s.clock.Now())
 }
 
-func (s Service) replacePassword(
-	ctx context.Context, userID auth.UserID, raw string, action string,
-) (auth.UserID, error) {
-	hash, err := s.password.Hash(raw)
-	if err != nil {
-		return "", err
-	}
-	if s.lifecycle != nil {
-		event := AuditEvent{ID: uuid.New(), OccurredAt: s.clock.Now(), UserID: &userID, Action: action}
-		if err = s.lifecycle.ReplacePasswordAndRevokeSessions(ctx, PasswordReplacement{
-			UserID: userID, Hash: hash, At: s.clock.Now(), Audit: event,
-		}); err != nil {
-			return "", err
-		}
-		return userID, nil
-	}
-	if err = s.users.UpdatePassword(ctx, userID, hash); err != nil {
-		return "", err
-	}
-	if err = s.sessionRepo.RevokeAll(ctx, userID, s.clock.Now()); err != nil {
-		return "", err
-	}
-	if err = s.record(ctx, userID, action); err != nil {
-		return "", err
-	}
-	return userID, nil
-}
-
-func (s Service) allowed(ctx context.Context, subject string) bool {
+func (s Service) checkThrottle(ctx context.Context, subject string) error {
 	if s.throttle == nil {
-		return true
+		return nil
 	}
 	allowed, err := s.throttle.Allow(ctx, subject, s.clock.Now())
-	return err == nil && allowed
+	if err != nil {
+		return fmt.Errorf("%w: throttle: %w", ErrAccountUnavailable, err)
+	}
+	if !allowed {
+		return ErrThrottled
+	}
+	return nil
 }
 
 func (s Service) record(ctx context.Context, userID auth.UserID, action string) error {

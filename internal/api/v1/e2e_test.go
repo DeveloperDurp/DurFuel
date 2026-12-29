@@ -16,6 +16,7 @@ import (
 	"gitlab.com/fueltracker/fueltracker/internal/clock"
 	"gitlab.com/fueltracker/fueltracker/internal/httpserver"
 	"gitlab.com/fueltracker/fueltracker/internal/security"
+	"gitlab.com/fueltracker/fueltracker/internal/security/securitytest"
 )
 
 type e2eStrictServer struct{ gen.StrictServerInterface }
@@ -163,7 +164,7 @@ func TestMountedAPI_rate_limit_and_timeout_are_problem_responses(t *testing.T) {
 
 func assertMountedRateLimit(t *testing.T) {
 	t.Helper()
-	rateStore := &e2eRateStore{counts: make(map[string]int)}
+	rateStore := securitytest.NewRateStore()
 	limiter := security.NewRateLimiter(rateStore, e2eClock{now: time.Unix(100, 0).UTC()}, security.RateLimit{Limit: 1, Window: time.Minute})
 	server, token, _ := newMountedE2EServer(t, &limiter, 100*time.Millisecond)
 	if token == "" {
@@ -239,7 +240,7 @@ func newMountedE2EServer(t *testing.T, limiter *security.RateLimiter, timeout ti
 	if err != nil {
 		t.Fatal(err)
 	}
-	patStore := newE2EPATStore()
+	patStore := securitytest.NewPATStore()
 	patService := security.NewPATService(patStore, e2eClock{now: time.Unix(100, 0).UTC()})
 	issued, err := patService.Issue(context.Background(), security.PATIssue{
 		Principal: "user-1", Name: "e2e", Scopes: []security.Scope{

@@ -25,7 +25,11 @@ func TestPostgresIdempotency_20ConcurrentCreatesPersistOneResource(t *testing.T)
 		Body: []byte(`{"name":"Concurrent","mode":"odometer"}`),
 	}
 	const workers = 24
-	results := make(chan security.IdempotencyResult, workers)
+	type claimResult struct {
+		Err    error
+		Result security.IdempotencyClaim
+	}
+	results := make(chan claimResult, workers)
 	var group sync.WaitGroup
 	// When
 	for range workers {
@@ -33,7 +37,7 @@ func TestPostgresIdempotency_20ConcurrentCreatesPersistOneResource(t *testing.T)
 		go func() {
 			defer group.Done()
 			claim, err := service.Claim(context.Background(), request)
-			results <- security.IdempotencyResult{Result: claim, Err: err}
+			results <- claimResult{Result: claim, Err: err}
 		}()
 	}
 	group.Wait()
@@ -84,7 +88,7 @@ func TestPostgresIdempotency_20ConcurrentCreatesPersistOneResource(t *testing.T)
 	require.Equal(t, security.ProblemCodeIdempotencyPayloadMismatch, problem.Code)
 }
 
-func TestPostgresSecurityAdapters_persistPATRateAndRedactedAudit(t *testing.T) {
+func TestPostgresSecurityAdapters_persistPATAndRate(t *testing.T) {
 	// Given
 	fixture := newStoreFixture(t)
 	ctx := context.Background()
@@ -101,19 +105,11 @@ func TestPostgresSecurityAdapters_persistPATRateAndRedactedAudit(t *testing.T) {
 	require.Equal(t, fixture.owner.String(), verified.Principal)
 	require.NotEqual(t, token, issued.Record.TokenHash)
 	limiter := security.NewRateLimiter(fixture.pool, clock.System{}, security.RateLimit{Limit: 1, Window: time.Minute})
-	first := limiter.Allow(ctx, "api:"+fixture.owner.String())
-	second := limiter.Allow(ctx, "api:"+fixture.owner.String())
+	first, err := limiter.Allow(ctx, "api:"+fixture.owner.String())
+	require.NoError(t, err)
+	second, err := limiter.Allow(ctx, "api:"+fixture.owner.String())
+	require.NoError(t, err)
 	require.True(t, first.Allowed)
 	require.False(t, second.Allowed)
 	require.Equal(t, "0", second.Headers.Get("RateLimit-Remaining"))
-	require.NoError(t, security.RecordAudit(ctx, fixture.pool, security.AuditEvent{
-		Principal: fixture.owner.String(), Action: "pat.verify", EntityType: "pat",
-		Metadata: map[string]string{"authorization": "Bearer " + token, "safe": "ok"},
-	}))
-	// Then
-	audits, err := fixture.pool.ListAudits(ctx, fixture.owner, nil, 10)
-	require.NoError(t, err)
-	require.Len(t, audits, 1)
-	require.NotContains(t, string(audits[0].Metadata), token)
-	require.Contains(t, string(audits[0].Metadata), "REDACTED")
 }

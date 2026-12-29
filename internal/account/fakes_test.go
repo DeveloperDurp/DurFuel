@@ -2,24 +2,25 @@ package account_test
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"gitlab.com/fueltracker/fueltracker/internal/account"
 	"gitlab.com/fueltracker/fueltracker/internal/auth"
+	"gitlab.com/fueltracker/fueltracker/internal/auth/authtest"
 )
 
-//nolint:govet // fake dependency layout is kept readable for test fixtures.
 type fakeUsers struct {
-	mu                  sync.Mutex
 	users               map[auth.UserID]account.User
-	tokens              *fakeTokens
+	tokens              *authtest.Tokens
+	mu                  sync.Mutex
 	committedBeforeMail bool
 }
 
 func newFakeUsers() *fakeUsers { return &fakeUsers{users: make(map[auth.UserID]account.User)} }
-func (f *fakeUsers) Create(_ context.Context, user account.User) error {
+func (f *fakeUsers) CreateWithVerification(ctx context.Context, user account.User, token auth.TokenRecord) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, existing := range f.users {
@@ -27,15 +28,11 @@ func (f *fakeUsers) Create(_ context.Context, user account.User) error {
 			return account.ErrEmailUnavailable
 		}
 	}
-	f.users[user.ID] = user
-	return nil
-}
-
-func (f *fakeUsers) CreateWithVerification(ctx context.Context, user account.User, token auth.TokenRecord) error {
-	if err := f.Create(ctx, user); err != nil {
+	if err := f.tokens.Put(ctx, token); err != nil {
 		return err
 	}
-	return f.tokens.Put(ctx, token)
+	f.users[user.ID] = user
+	return nil
 }
 
 func (f *fakeUsers) GetByEmail(_ context.Context, email auth.Email) (account.User, error) {
@@ -59,147 +56,73 @@ func (f *fakeUsers) GetByID(_ context.Context, id auth.UserID) (account.User, er
 	return user, nil
 }
 
-func (f *fakeUsers) SetVerified(_ context.Context, id auth.UserID) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	user, ok := f.users[id]
-	if !ok || user.Verified {
-		return errors.New("already verified or absent")
-	}
-	user.Verified = true
-	f.users[id] = user
-	return nil
-}
-
-func (f *fakeUsers) UpdatePassword(_ context.Context, id auth.UserID, password auth.PasswordHash) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	user, ok := f.users[id]
-	if !ok {
-		return auth.ErrUserNotFound
-	}
-	user.Password = password
-	f.users[id] = user
-	return nil
-}
-
-//nolint:govet // fake dependency layout is kept readable for test fixtures.
 type fakeSessions struct {
-	mu      sync.Mutex
-	records map[[32]byte]auth.SessionRecord
+	*authtest.Sessions
+	users *fakeUsers
 }
 
-func newFakeSessions() *fakeSessions {
-	return &fakeSessions{records: make(map[[32]byte]auth.SessionRecord)}
-}
-
-func (f *fakeSessions) Put(_ context.Context, record auth.SessionRecord) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.records[record.Digest] = record
-	return nil
-}
-
-func (f *fakeSessions) Get(_ context.Context, digest [32]byte, now time.Time) (auth.SessionRecord, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	record, ok := f.records[digest]
-	if !ok || record.RevokedAt != nil || !now.Before(record.ExpiresAt) {
-		return auth.SessionRecord{}, auth.ErrSessionUnavailable
+func (f *fakeSessions) WithLogin(_ context.Context, user account.User, issue func(auth.SessionStore) error) error {
+	f.users.mu.Lock()
+	defer f.users.mu.Unlock()
+	current := f.users.users[user.ID]
+	if !current.Verified || current.Password != user.Password {
+		return account.ErrInvalidCredentials
 	}
-	return record, nil
+	return issue(f.Sessions)
 }
 
-func (f *fakeSessions) Revoke(_ context.Context, digest [32]byte, now time.Time) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	record, ok := f.records[digest]
-	if !ok {
-		return auth.ErrSessionUnavailable
-	}
-	record.RevokedAt = &now
-	f.records[digest] = record
-	return nil
-}
-
-func (f *fakeSessions) Rotate(
-	_ context.Context, oldDigest, newDigest [32]byte, now time.Time,
-) (auth.SessionRecord, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	old, ok := f.records[oldDigest]
-	if !ok || old.RevokedAt != nil || !now.Before(old.ExpiresAt) {
-		return auth.SessionRecord{}, auth.ErrSessionUnavailable
-	}
-	old.RevokedAt = &now
-	f.records[oldDigest] = old
-	replacement := auth.SessionRecord{Digest: newDigest, Principal: old.Principal, ExpiresAt: old.ExpiresAt}
-	f.records[newDigest] = replacement
-	return replacement, nil
-}
-
-func (f *fakeSessions) RevokeAll(_ context.Context, userID auth.UserID, now time.Time) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for digest, record := range f.records {
-		if record.Principal.UserID == userID {
-			record.RevokedAt = &now
-			f.records[digest] = record
-		}
-	}
-	return nil
-}
-
-func (f *fakeSessions) List(_ context.Context, _ auth.UserID, _ time.Time) ([]account.Session, error) {
+func (*fakeSessions) List(context.Context, auth.UserID, time.Time) ([]account.Session, error) {
 	return []account.Session{}, nil
 }
 
-func (f *fakeSessions) Authenticate(ctx context.Context, secret string) (auth.Principal, error) {
-	return auth.NewSessionService(f, testClock{now: time.Unix(100, 0).UTC()}).Authenticate(ctx, secret)
+func (*fakeSessions) RevokeOwned(context.Context, auth.UserID, uuid.UUID, time.Time) error {
+	return auth.ErrSessionUnavailable
 }
 
-//nolint:govet // fake dependency layout is kept readable for test fixtures.
-type fakeTokens struct {
-	mu      sync.Mutex
-	records map[[32]byte]auth.TokenRecord
+func (d *dependencies) ConsumeAndVerify(ctx context.Context, a account.VerificationAttempt) (auth.UserID, error) {
+	return d.consume(ctx, a, auth.TokenEmailVerification, auth.PasswordHash{})
 }
 
-func newFakeTokens() *fakeTokens { return &fakeTokens{records: make(map[[32]byte]auth.TokenRecord)} }
-
-func (f *fakeTokens) Put(_ context.Context, record auth.TokenRecord) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.records[record.Digest] = record
+func (d *dependencies) CheckPasswordReset(_ context.Context, digest [32]byte, now time.Time) error {
+	if !d.tokens.LiveFor(digest, now, auth.TokenPasswordReset) {
+		return account.ErrTokenInvalid
+	}
 	return nil
 }
 
-func (f *fakeTokens) Take(_ context.Context, digest [32]byte, now time.Time) (auth.TokenRecord, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	record, ok := f.records[digest]
-	if !ok || record.UsedAt != nil || record.RevokedAt != nil || !now.Before(record.ExpiresAt) {
-		return auth.TokenRecord{}, auth.ErrTokenUnavailable
-	}
-	record.UsedAt = &now
-	f.records[digest] = record
-	return record, nil
+func (d *dependencies) ConsumeAndReset(ctx context.Context, a account.VerificationAttempt, hash auth.PasswordHash) (auth.UserID, error) {
+	return d.consume(ctx, a, auth.TokenPasswordReset, hash)
 }
 
-func (f *fakeTokens) Revoke(_ context.Context, digest [32]byte, now time.Time) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	record, ok := f.records[digest]
-	if !ok {
-		return auth.ErrTokenUnavailable
+func (d *dependencies) consume(ctx context.Context, a account.VerificationAttempt, kind auth.TokenKind, hash auth.PasswordHash) (auth.UserID, error) {
+	d.users.mu.Lock()
+	defer d.users.mu.Unlock()
+	record, err := d.tokens.TakeFor(a.Digest, a.At, kind)
+	if err != nil {
+		return "", account.ErrTokenInvalid
 	}
-	record.RevokedAt = &now
-	f.records[digest] = record
-	return nil
+	id := auth.UserID(record.Subject)
+	user := d.users.users[id]
+	if kind == auth.TokenEmailVerification {
+		user.Verified = true
+	} else {
+		user.Password = hash
+		if err = d.sessions.RevokeAll(ctx, id, a.At); err != nil {
+			return "", err
+		}
+	}
+	d.users.users[id] = user
+	return id, d.audit.Record(ctx, a.Audit)
 }
 
-type fakeThrottle struct{ allowed bool }
+type fakeThrottle struct {
+	err     error
+	allowed bool
+}
 
-func (f *fakeThrottle) Allow(context.Context, string, time.Time) (bool, error) { return f.allowed, nil }
+func (f *fakeThrottle) Allow(context.Context, string, time.Time) (bool, error) {
+	return f.allowed, f.err
+}
 
 type fakeAudit struct{ actions []string }
 

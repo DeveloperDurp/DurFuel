@@ -17,6 +17,7 @@ import (
 	"gitlab.com/fueltracker/fueltracker/internal/api/gen"
 	"gitlab.com/fueltracker/fueltracker/internal/fuelentry"
 	"gitlab.com/fueltracker/fueltracker/internal/security"
+	"gitlab.com/fueltracker/fueltracker/internal/security/securitytest"
 	"gitlab.com/fueltracker/fueltracker/internal/store"
 	"gitlab.com/fueltracker/fueltracker/internal/vehicle"
 )
@@ -43,7 +44,7 @@ func setupTagAPITest(t *testing.T) (*httptest.Server, uuid.UUID, string, string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	patStore := newE2EPATStore()
+	patStore := securitytest.NewPATStore()
 	patService := security.NewPATService(patStore, e2eClock{now: now})
 	ownerToken := issueTestPAT(t, &patService, ownerID.String())
 	otherToken := issueTestPAT(t, &patService, otherID.String())

@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"gitlab.com/fueltracker/fueltracker/internal/auth"
+	"gitlab.com/fueltracker/fueltracker/internal/clock"
 	"gitlab.com/fueltracker/fueltracker/internal/mail"
 )
 
@@ -20,44 +21,26 @@ type User struct {
 
 // UserRepository persists normalized account identity and credentials.
 type UserRepository interface {
-	Create(context.Context, User) error
+	CreateWithVerification(context.Context, User, auth.TokenRecord) error
 	GetByEmail(context.Context, auth.Email) (User, error)
 	GetByID(context.Context, auth.UserID) (User, error)
-	SetVerified(context.Context, auth.UserID) error
-	UpdatePassword(context.Context, auth.UserID, auth.PasswordHash) error
-}
-
-// TransactionalUserRepository atomically persists a user and verification token.
-type TransactionalUserRepository interface {
-	UserRepository
-	CreateWithVerification(context.Context, User, auth.TokenRecord) error
 }
 
 // SessionRepository persists digest-only server sessions and owner operations.
 type SessionRepository interface {
 	auth.SessionStore
+	WithLogin(context.Context, User, func(auth.SessionStore) error) error
 	RevokeAll(context.Context, auth.UserID, time.Time) error
 	List(context.Context, auth.UserID, time.Time) ([]Session, error)
-}
-
-// OwnedSessionRevoker is the optional owner-scoped browser session mutation.
-type OwnedSessionRevoker interface {
 	RevokeOwned(context.Context, auth.UserID, uuid.UUID, time.Time) error
 }
 
 // Session is the non-secret session listing projection.
-//
-//nolint:govet // listing fields mirror the public session projection.
 type Session struct {
-	ID        uuid.UUID
 	ExpiresAt time.Time
 	CreatedAt time.Time
 	RevokedAt *time.Time
-}
-
-// TokenRepository persists digest-only one-time tokens.
-type TokenRepository interface {
-	auth.TokenStore
+	ID        uuid.UUID
 }
 
 // Throttler applies a durable account operation quota.
@@ -70,9 +53,10 @@ type Auditor interface {
 	Record(context.Context, AuditEvent) error
 }
 
-// PasswordLifecycle atomically updates a password, revokes sessions, and audits.
+// PasswordLifecycle atomically consumes a reset token, updates a password, revokes sessions, and audits.
 type PasswordLifecycle interface {
-	ReplacePasswordAndRevokeSessions(context.Context, PasswordReplacement) error
+	CheckPasswordReset(context.Context, [32]byte, time.Time) error
+	ConsumeAndReset(context.Context, VerificationAttempt, auth.PasswordHash) (auth.UserID, error)
 }
 
 // VerificationLifecycle atomically consumes a token, verifies an account, and audits.
@@ -81,29 +65,25 @@ type VerificationLifecycle interface {
 }
 
 // PasswordReplacement is the atomic password/session/audit mutation input.
-//
-//nolint:govet // fields mirror the atomic password lifecycle boundary.
 type PasswordReplacement struct {
 	UserID auth.UserID
 	Hash   auth.PasswordHash
-	At     time.Time
 	Audit  AuditEvent
+	At     time.Time
 }
 
 // VerificationAttempt is the atomic verification token/account mutation input.
-//
-//nolint:govet // fields mirror the atomic verification lifecycle boundary.
 type VerificationAttempt struct {
-	Digest [32]byte
-	At     time.Time
 	Audit  AuditEvent
+	At     time.Time
+	Digest [32]byte
 }
 
 // Repositories is the concrete store seam used to construct a Service.
 type Repositories struct {
 	Users        UserRepository
 	Sessions     SessionRepository
-	Tokens       TokenRepository
+	Tokens       auth.TokenStore
 	Throttle     Throttler
 	Audit        Auditor
 	Lifecycle    PasswordLifecycle
@@ -111,14 +91,11 @@ type Repositories struct {
 }
 
 // AuditEvent contains only identifiers and an action, never credentials or tokens.
-//
-//nolint:govet // event fields mirror the redaction-safe audit contract.
 type AuditEvent struct {
 	OccurredAt time.Time
-	ID         uuid.UUID
 	UserID     *auth.UserID
 	Action     string
-	EntityID   *uuid.UUID
+	ID         uuid.UUID
 }
 
 const (
@@ -132,32 +109,28 @@ const (
 	ActionLogout = "logout"
 	// ActionLogoutAll records account-wide session revocation.
 	ActionLogoutAll = "logout_all"
-	// ActionPasswordChange records an authenticated password change.
-	ActionPasswordChange = "password_change"
 	// ActionPasswordReset records a reset-token password change.
 	ActionPasswordReset = "password_reset"
 )
 
 // Config supplies account service dependencies and policy durations.
-//
-//nolint:govet // configuration fields are grouped by dependency and policy.
 type Config struct {
-	Users        UserRepository
-	Sessions     SessionRepository
-	Tokens       TokenRepository
-	Mailer       mail.Sender
-	Throttle     Throttler
-	Audit        Auditor
-	Lifecycle    PasswordLifecycle
-	Verification VerificationLifecycle
-	Clock        auth.Clock
-	Password     auth.PasswordHasher
+	VerificationURL func(string) string
+	ResetURL        func(string) string
+	Users           UserRepository
+	Sessions        SessionRepository
+	Tokens          auth.TokenStore
+	Mailer          mail.Sender
+	Throttle        Throttler
+	Audit           Auditor
+	Lifecycle       PasswordLifecycle
+	Verification    VerificationLifecycle
+	Clock           clock.Clock
+	Password        auth.PasswordHasher
 
 	VerificationLifetime time.Duration
 	ResetLifetime        time.Duration
 	SessionLifetime      time.Duration
-	VerificationURL      func(string) string
-	ResetURL             func(string) string
 }
 
 // RegisterInput contains public registration fields.
@@ -172,7 +145,7 @@ type RegisterOutcome struct {
 	Email  auth.Email
 }
 
-// LoginInput contains login credentials and an optional session to rotate.
+// LoginInput contains login credentials and an optional previous session to revoke.
 type LoginInput struct {
 	Email    string
 	Password string
@@ -189,13 +162,6 @@ type LoginOutcome struct {
 type ResetPasswordInput struct {
 	Token    string
 	Password string
-}
-
-// ChangePasswordInput contains a session and password replacement fields.
-type ChangePasswordInput struct {
-	Session         string
-	CurrentPassword string
-	NewPassword     string
 }
 
 // ResetResponse is intentionally identical for known and unknown emails.

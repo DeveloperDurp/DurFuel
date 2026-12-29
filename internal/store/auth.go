@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -13,43 +12,9 @@ import (
 )
 
 type (
-	authUserStore    struct{ store *Store }
 	authTokenStore   struct{ store *Store }
 	authSessionStore struct{ store *Store }
 )
-
-// AuthRepositories returns PostgreSQL-backed auth interface adapters.
-func (s *Store) AuthRepositories() auth.Repositories {
-	return auth.Repositories{
-		Users: authUserStore{store: s}, Tokens: authTokenStore{store: s}, Sessions: authSessionStore{store: s},
-	}
-}
-
-var (
-	_ auth.UserStore    = authUserStore{}
-	_ auth.SessionStore = authSessionStore{}
-	_ auth.TokenStore   = authTokenStore{}
-)
-
-func (a authUserStore) GetByEmail(ctx context.Context, email auth.Email) (auth.UserRecord, error) {
-	row, err := a.store.q.GetUserByEmail(ctx, email.String())
-	if err != nil {
-		mapped := mapError("get auth user", err)
-		if errors.Is(mapped, ErrNotFound) {
-			return auth.UserRecord{}, auth.ErrUserNotFound
-		}
-		return auth.UserRecord{}, mapped
-	}
-	parsedEmail, err := auth.NewEmail(row.Email)
-	if err != nil {
-		return auth.UserRecord{}, fmt.Errorf("map auth user email: %w", err)
-	}
-	passwordHash, err := auth.ParsePasswordHash(row.PasswordHash)
-	if err != nil {
-		return auth.UserRecord{}, fmt.Errorf("map auth password hash: %w", err)
-	}
-	return auth.UserRecord{ID: auth.UserID(row.ID.String()), Email: parsedEmail, PasswordHash: passwordHash}, nil
-}
 
 func (a authTokenStore) Put(ctx context.Context, record auth.TokenRecord) error {
 	userID, err := uuid.Parse(record.Subject)

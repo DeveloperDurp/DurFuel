@@ -13,7 +13,7 @@ const (
 	ProblemCodeIdempotencyPayloadMismatch = "idempotency_payload_mismatch"
 )
 
-// Problem is transport-neutral metadata for Todo 18's RFC 9457 mapper.
+// Problem is transport-neutral metadata for the RFC 9457 mapper.
 type Problem struct {
 	Type   string
 	Code   string
@@ -36,7 +36,7 @@ func newProblemError(cause error, problem Problem) *ProblemError {
 	return &ProblemError{cause: cause, problem: problem}
 }
 
-// ProblemFor is the Todo 18 mapping contract; it never serializes transport data.
+// ProblemFor returns stable metadata for recognized errors.
 func ProblemFor(err error) (Problem, bool) {
 	var problemErr *ProblemError
 	if !errors.As(err, &problemErr) {

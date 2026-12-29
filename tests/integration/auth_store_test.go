@@ -29,10 +29,10 @@ func TestAuthStore_persists_only_digests_and_consumes_tokens_once(t *testing.T) 
 	require.NoError(t, err)
 	_, err = f.pool.CreateUser(ctx, store.User{ID: uuid.New(), Email: email.String(), PasswordHash: passwordHash.String()})
 	require.NoError(t, err)
-	repositories := f.pool.AuthRepositories()
+	repositories := f.pool.AccountRepositories()
 	loaded, err := repositories.Users.GetByEmail(ctx, email)
 	require.NoError(t, err)
-	require.True(t, hasher.Verify(loaded.PasswordHash, passwordText))
+	require.True(t, hasher.Verify(loaded.Password, passwordText))
 	secret := "verification-secret"
 	digest := sha256.Sum256([]byte(secret))
 	record := auth.TokenRecord{Digest: digest, Kind: auth.TokenEmailVerification, Subject: f.owner.String(), ExpiresAt: now.Add(time.Hour)}
@@ -74,6 +74,7 @@ func TestAuthStore_session_rotation_is_atomic_under_concurrency(t *testing.T) {
 	f := newStoreFixture(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Microsecond)
+	sessions := f.pool.AccountRepositories().Sessions
 	oldSecret := "old-session-secret"
 	oldDigest := sha256.Sum256([]byte(oldSecret))
 	created, err := f.pool.CreateSession(ctx, store.Session{ID: uuid.New(), UserID: f.owner, Hash: oldDigest[:], ExpiresAt: now.Add(time.Hour)})
@@ -87,7 +88,7 @@ func TestAuthStore_session_rotation_is_atomic_under_concurrency(t *testing.T) {
 	for range 2 {
 		go func() {
 			defer group.Done()
-			_, rotateErr := f.pool.AuthRepositories().Sessions.Rotate(ctx, oldDigest, sha256.Sum256([]byte(uuid.NewString())), now)
+			_, rotateErr := sessions.Rotate(ctx, oldDigest, sha256.Sum256([]byte(uuid.NewString())), now)
 			errs <- rotateErr
 		}()
 	}
@@ -110,9 +111,9 @@ func TestAuthStore_session_rotation_is_atomic_under_concurrency(t *testing.T) {
 	require.Equal(t, 1, success)
 	require.Equal(t, 1, failure)
 	logoutDigest := sha256.Sum256([]byte("logout-session"))
-	require.NoError(t, f.pool.AuthRepositories().Sessions.Put(ctx, auth.SessionRecord{Digest: logoutDigest, Principal: auth.Principal{UserID: auth.UserID(f.owner.String())}, ExpiresAt: now.Add(time.Hour)}))
+	require.NoError(t, sessions.Put(ctx, auth.SessionRecord{Digest: logoutDigest, Principal: auth.Principal{UserID: auth.UserID(f.owner.String())}, ExpiresAt: now.Add(time.Hour)}))
 	logoutAt := time.Now().UTC().Add(time.Second)
-	require.NoError(t, f.pool.AuthRepositories().Sessions.Revoke(ctx, logoutDigest, logoutAt))
-	_, err = f.pool.AuthRepositories().Sessions.Get(ctx, logoutDigest, logoutAt)
+	require.NoError(t, sessions.Revoke(ctx, logoutDigest, logoutAt))
+	_, err = sessions.Get(ctx, logoutDigest, logoutAt)
 	require.ErrorIs(t, err, auth.ErrSessionUnavailable)
 }

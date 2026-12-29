@@ -53,7 +53,7 @@ func NewPasswordHasher(parameters PasswordParameters) PasswordHasher {
 
 // Hash produces a salted Argon2id PHC string.
 func (h PasswordHasher) Hash(password string) (PasswordHash, error) {
-	if password == "" || h.parameters.Memory == 0 || h.parameters.Iterations == 0 || h.parameters.Parallelism == 0 {
+	if password == "" || !h.parameters.valid() {
 		return PasswordHash{}, ErrInvalidPasswordHash
 	}
 	salt := make([]byte, 16)
@@ -61,7 +61,7 @@ func (h PasswordHasher) Hash(password string) (PasswordHash, error) {
 		return PasswordHash{}, fmt.Errorf("generate password salt: %w", err)
 	}
 	key := argon2.IDKey([]byte(password), salt, h.parameters.Iterations,
-		h.parameters.Memory, h.parameters.Parallelism, 32)
+		h.parameters.Memory, h.parameters.Parallelism, argonKeyLength)
 	encoded := fmt.Sprintf("$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s",
 		h.parameters.Memory, h.parameters.Iterations, h.parameters.Parallelism,
 		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key))
@@ -79,32 +79,43 @@ func (h PasswordHasher) Verify(hash PasswordHash, password string) bool {
 	return subtle.ConstantTimeCompare(actual, expected) == 1
 }
 
-// NeedsUpgrade reports whether a hash uses older or invalid work factors.
-func (h PasswordHasher) NeedsUpgrade(hash PasswordHash) bool {
-	parameters, _, _, err := parsePasswordHash(hash.encoded)
-	return err != nil || parameters != h.parameters
+// Bound work before handing stored parameters to Argon2. The production policy
+// uses 64 MiB, three iterations and two lanes.
+func (p PasswordParameters) valid() bool {
+	return p.Parallelism > 0 && p.Parallelism <= 16 && p.Memory >= 8*uint32(p.Parallelism) &&
+		p.Memory <= 256*1024 && p.Iterations > 0 && p.Iterations <= 10
+}
+
+func factorDigits(value, prefix string) string {
+	digits, ok := strings.CutPrefix(value, prefix)
+	if !ok || strings.HasPrefix(digits, "0") {
+		return ""
+	}
+	return digits
 }
 
 func parsePasswordHash(encoded string) (PasswordParameters, []byte, []byte, error) {
 	parts := strings.Split(encoded, "$")
-	if len(parts) != 6 || parts[1] != "argon2id" || parts[2] != "v=19" {
+	if len(parts) != 6 || parts[0] != "" || strings.ContainsAny(encoded, "\r\n") ||
+		parts[1] != "argon2id" || parts[2] != "v=19" {
 		return PasswordParameters{}, nil, nil, ErrInvalidPasswordHash
 	}
 	values := strings.Split(parts[3], ",")
 	if len(values) != 3 {
 		return PasswordParameters{}, nil, nil, ErrInvalidPasswordHash
 	}
-	memory, errMemory := strconv.ParseUint(strings.TrimPrefix(values[0], "m="), 10, 32)
-	iterations, errIterations := strconv.ParseUint(strings.TrimPrefix(values[1], "t="), 10, 32)
-	parallelism, errParallelism := strconv.ParseUint(strings.TrimPrefix(values[2], "p="), 10, 8)
-	salt, errSalt := base64.RawStdEncoding.DecodeString(parts[4])
-	expected, errExpected := base64.RawStdEncoding.DecodeString(parts[5])
-	if errMemory != nil || errIterations != nil || errParallelism != nil ||
-		errSalt != nil || errExpected != nil || len(expected) != argonKeyLength {
+	memory, errMemory := strconv.ParseUint(factorDigits(values[0], "m="), 10, 32)
+	iterations, errIterations := strconv.ParseUint(factorDigits(values[1], "t="), 10, 32)
+	lanes, errLanes := strconv.ParseUint(factorDigits(values[2], "p="), 10, 8)
+	if errMemory != nil || errIterations != nil || errLanes != nil {
 		return PasswordParameters{}, nil, nil, ErrInvalidPasswordHash
 	}
-	parameters := PasswordParameters{
-		Memory: uint32(memory), Iterations: uint32(iterations), Parallelism: uint8(parallelism),
+	parameters := PasswordParameters{Memory: uint32(memory), Iterations: uint32(iterations), Parallelism: uint8(lanes)}
+	salt, errSalt := base64.RawStdEncoding.Strict().DecodeString(parts[4])
+	expected, errExpected := base64.RawStdEncoding.Strict().DecodeString(parts[5])
+	if !parameters.valid() || errSalt != nil || len(salt) == 0 ||
+		errExpected != nil || len(expected) != argonKeyLength {
+		return PasswordParameters{}, nil, nil, ErrInvalidPasswordHash
 	}
 	return parameters, salt, expected, nil
 }

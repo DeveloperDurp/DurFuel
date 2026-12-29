@@ -78,13 +78,11 @@ func TestStore_adapters_cover_named_queries_and_ownership(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.pool.DeleteExpiredIdempotency(ctx, now.Add(2*time.Hour)))
 
-	_, err = f.pool.UpsertRateLimit(ctx, store.RateLimitWindow{ID: uuid.New(), SubjectKey: "owner", StartedAt: now})
-	require.NoError(t, err)
 	audit, err := f.pool.CreateAudit(ctx, store.AuditEvent{ID: uuid.New(), UserID: &f.owner, Action: "create", EntityType: "vehicle", EntityID: &f.vehicle, OccurredAt: now, Metadata: []byte(`{"ok":true}`)})
 	require.NoError(t, err)
-	audits, err := f.pool.ListAudits(ctx, f.owner, nil, 10)
-	require.NoError(t, err)
-	require.Contains(t, auditIDs(audits), audit.ID)
+	var id uuid.UUID
+	require.NoError(t, f.pool.Pool().QueryRow(ctx, "SELECT id FROM audit_events WHERE user_id=$1 AND id=$2", f.owner, audit.ID).Scan(&id))
+	require.Equal(t, audit.ID, id)
 }
 
 func TestStore_entries_cursor_rollback_deadline_and_concurrency(t *testing.T) {
@@ -162,10 +160,3 @@ func entryWithNotes(entry store.EntryInput, notes string) store.EntryInput {
 	return entry
 }
 func stringValue(value string) *string { return &value }
-func auditIDs(events []store.AuditEvent) []uuid.UUID {
-	ids := make([]uuid.UUID, 0, len(events))
-	for _, event := range events {
-		ids = append(ids, event.ID)
-	}
-	return ids
-}

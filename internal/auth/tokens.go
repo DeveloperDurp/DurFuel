@@ -2,12 +2,12 @@ package auth
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
+
+	"gitlab.com/fueltracker/fueltracker/internal/clock"
 )
 
 // ErrTokenUnavailable identifies a missing, expired, used, or revoked token.
@@ -25,13 +25,13 @@ const (
 )
 
 // TokenRecord is the digest-only persistence representation of a token.
-type TokenRecord struct { //nolint:govet // persistence field order mirrors the T7 token seam.
-	Digest    [32]byte
+type TokenRecord struct {
+	UsedAt    *time.Time
+	RevokedAt *time.Time
 	ExpiresAt time.Time
 	Kind      TokenKind
 	Subject   string
-	UsedAt    *time.Time
-	RevokedAt *time.Time
+	Digest    [32]byte
 }
 
 // TokenStore is the atomic persistence seam for one-time tokens.
@@ -41,29 +41,35 @@ type TokenStore interface {
 	Revoke(context.Context, [32]byte, time.Time) error
 }
 
-// TokenService issues, consumes, and revokes one-time token secrets.
+// TokenService issues and consumes one-time token secrets.
 type TokenService struct {
 	store TokenStore
-	clock Clock
+	clock clock.Clock
 }
 
 // NewTokenService constructs a token service.
-func NewTokenService(store TokenStore, clock Clock) TokenService {
+func NewTokenService(store TokenStore, clock clock.Clock) TokenService {
 	return TokenService{store: store, clock: clock}
+}
+
+// NewTokenRecord prepares a secret and its digest-only record for transactional issuance.
+func NewTokenRecord(kind TokenKind, subject string, expires time.Time) (string, TokenRecord, error) {
+	secret, digest, err := newSecret()
+	if err != nil {
+		return "", TokenRecord{}, err
+	}
+	return secret, TokenRecord{Digest: digest, Kind: kind, Subject: subject, ExpiresAt: expires}, nil
 }
 
 // Issue creates a high-entropy token and returns its secret once.
 func (s TokenService) Issue(
 	ctx context.Context, kind TokenKind, subject string, lifetime time.Duration,
 ) (string, error) {
-	bytes := make([]byte, 32)
-	if _, err := rand.Read(bytes); err != nil {
-		return "", fmt.Errorf("generate token: %w", err)
+	secret, record, err := NewTokenRecord(kind, subject, s.clock.Now().Add(lifetime))
+	if err != nil {
+		return "", err
 	}
-	secret := hex.EncodeToString(bytes)
-	digest := sha256.Sum256([]byte(secret))
-	record := TokenRecord{Digest: digest, Kind: kind, Subject: subject, ExpiresAt: s.clock.Now().Add(lifetime)}
-	if err := s.store.Put(ctx, record); err != nil {
+	if err = s.store.Put(ctx, record); err != nil {
 		return "", fmt.Errorf("store token: %w", err)
 	}
 	return secret, nil
@@ -77,12 +83,4 @@ func (s TokenService) Consume(ctx context.Context, secret string) (TokenRecord, 
 		return TokenRecord{}, fmt.Errorf("consume token: %w", err)
 	}
 	return record, nil
-}
-
-// Revoke invalidates a token without revealing its secret.
-func (s TokenService) Revoke(ctx context.Context, secret string) error {
-	if err := s.store.Revoke(ctx, sha256.Sum256([]byte(secret)), s.clock.Now()); err != nil {
-		return fmt.Errorf("revoke token: %w", err)
-	}
-	return nil
 }

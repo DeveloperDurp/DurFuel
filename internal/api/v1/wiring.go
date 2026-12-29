@@ -36,7 +36,9 @@ func Handler(server gen.StrictServerInterface, options Options) (http.Handler, e
 	router := chi.NewRouter()
 	middlewares := make([]gen.MiddlewareFunc, 0, 2)
 	if options.RateLimiter != nil {
-		middlewares = append(middlewares, rateLimitMiddleware(options.RateLimiter))
+		middlewares = append(middlewares, func(next http.Handler) http.Handler {
+			return RateLimit(options.RateLimiter, options.Logger, next)
+		})
 	}
 	if options.Idempotency != nil {
 		middlewares = append(middlewares, idempotencyMiddleware(options.Idempotency))
@@ -66,15 +68,24 @@ func Handler(server gen.StrictServerInterface, options Options) (http.Handler, e
 	return RequestContext(Recovery(handler)), nil
 }
 
-// RateLimit applies the authenticated principal's RFC 9331 quota.
-func RateLimit(limiter *security.RateLimiter, next http.Handler) http.Handler {
+// RateLimit applies the authenticated principal's HTTP quota.
+func RateLimit(limiter *security.RateLimiter, logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		principal, err := PrincipalFromContext(request.Context())
 		if err != nil {
 			WriteProblem(writer, request, err)
 			return
 		}
-		result := limiter.Allow(request.Context(), "api:"+string(principal.UserID))
+		result, err := limiter.Allow(request.Context(), "api:"+string(principal.UserID))
+		if err != nil {
+			if logger != nil {
+				logger.ErrorContext(request.Context(), "api.rate_limit.unavailable")
+			}
+			WriteProblem(writer, request, &problemStatusError{
+				status: http.StatusServiceUnavailable, title: "Service unavailable", kind: "rate-limit-unavailable",
+			})
+			return
+		}
 		for key, values := range result.Headers {
 			for _, value := range values {
 				writer.Header().Add(key, value)
@@ -86,10 +97,6 @@ func RateLimit(limiter *security.RateLimiter, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(writer, request)
 	})
-}
-
-func rateLimitMiddleware(limiter *security.RateLimiter) gen.MiddlewareFunc {
-	return func(next http.Handler) http.Handler { return RateLimit(limiter, next) }
 }
 
 var errRateLimited = &problemStatusError{status: http.StatusTooManyRequests, title: "Too many requests"}

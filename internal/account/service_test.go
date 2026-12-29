@@ -11,6 +11,7 @@ import (
 
 	"gitlab.com/fueltracker/fueltracker/internal/account"
 	"gitlab.com/fueltracker/fueltracker/internal/auth"
+	"gitlab.com/fueltracker/fueltracker/internal/auth/authtest"
 	"gitlab.com/fueltracker/fueltracker/internal/mail"
 )
 
@@ -33,6 +34,7 @@ func TestAccount_registers_normalized_email_and_sends_after_commit(t *testing.T)
 	require.Equal(t, "alice@example.com", outcome.Email.String())
 	require.Len(t, deps.users.users, 1)
 	require.Len(t, deps.mail.Messages(), 1)
+	require.True(t, deps.users.committedBeforeMail)
 	require.Equal(t, account.ActionSignup, deps.audit.actions[0])
 }
 
@@ -66,12 +68,12 @@ func TestAccount_reset_is_enumeration_safe_and_invalidates_sessions(t *testing.T
 		Email: registered.Email.String(), Password: "old-password",
 	})
 	require.NoError(t, err)
+	// When
 	known, err := service.RequestPasswordReset(context.Background(), " A@EXAMPLE.COM ")
 	require.NoError(t, err)
 	unknown, err := service.RequestPasswordReset(context.Background(), "missing@example.com")
 	require.NoError(t, err)
 
-	// When
 	// Then
 	require.Equal(t, known.Message, unknown.Message)
 	resetToken := tokenFromMessage(t, deps.mail.Messages()[1], "reset?token=")
@@ -79,7 +81,7 @@ func TestAccount_reset_is_enumeration_safe_and_invalidates_sessions(t *testing.T
 		Token: resetToken, Password: "new-password",
 	})
 	require.NoError(t, err)
-	_, err = deps.sessions.Authenticate(context.Background(), oldSession.Session.Secret)
+	_, err = service.Authenticate(t.Context(), oldSession.Session.Secret)
 	require.ErrorIs(t, err, auth.ErrSessionUnavailable)
 }
 
@@ -98,7 +100,7 @@ func TestAccount_throttle_returns_typed_outcome_without_side_effects(t *testing.
 	require.Empty(t, deps.mail.Messages())
 }
 
-func TestAccount_password_change_rotates_and_logout_all_revokes_sessions(t *testing.T) {
+func TestAccount_logout_all_revokes_sessions(t *testing.T) {
 	// Given
 	deps := newDependencies(t)
 	service := account.NewService(deps.config())
@@ -119,17 +121,12 @@ func TestAccount_password_change_rotates_and_logout_all_revokes_sessions(t *test
 	require.NoError(t, err)
 
 	// When
-	rotated, err := service.ChangePassword(context.Background(), account.ChangePasswordInput{
-		Session: first.Session.Secret, CurrentPassword: "old-password", NewPassword: "new-password",
-	})
-	require.NoError(t, err)
-	require.NotEqual(t, first.Session.Secret, rotated.Secret)
 	require.NoError(t, service.LogoutAll(context.Background(), registered.UserID))
 
 	// Then
-	_, err = deps.sessions.Authenticate(context.Background(), rotated.Secret)
+	_, err = service.Authenticate(t.Context(), first.Session.Secret)
 	require.ErrorIs(t, err, auth.ErrSessionUnavailable)
-	_, err = deps.sessions.Authenticate(context.Background(), second.Session.Secret)
+	_, err = service.Authenticate(t.Context(), second.Session.Secret)
 	require.ErrorIs(t, err, auth.ErrSessionUnavailable)
 }
 
@@ -151,7 +148,7 @@ type dependencies struct {
 	clock    testClock
 	users    *fakeUsers
 	sessions *fakeSessions
-	tokens   *fakeTokens
+	tokens   *authtest.Tokens
 	mail     *mail.Fake
 	throttle *fakeThrottle
 	audit    *fakeAudit
@@ -162,18 +159,19 @@ func newDependencies(t *testing.T) *dependencies {
 	t.Helper()
 	deps := &dependencies{
 		clock: testClock{now: time.Unix(100, 0).UTC()}, users: newFakeUsers(),
-		sessions: newFakeSessions(), tokens: newFakeTokens(), mail: mail.NewFake(),
+		tokens: authtest.NewTokens(), mail: mail.NewFake(),
 		throttle: &fakeThrottle{allowed: true}, audit: &fakeAudit{},
 		hasher: auth.NewPasswordHasher(auth.PasswordParameters{Memory: 8 * 1024, Iterations: 1, Parallelism: 1}),
 	}
 	deps.users.tokens = deps.tokens
+	deps.sessions = &fakeSessions{authtest.NewSessions(), deps.users}
 	return deps
 }
 
 func (d *dependencies) config() account.Config {
 	return account.Config{
 		Users: d.users, Sessions: d.sessions, Tokens: d.tokens, Mailer: orderingMailer{users: d.users, delegate: d.mail},
-		Throttle: d.throttle, Audit: d.audit, Clock: d.clock, Password: d.hasher,
+		Verification: d, Lifecycle: d, Throttle: d.throttle, Audit: d.audit, Clock: d.clock, Password: d.hasher,
 		VerificationLifetime: time.Hour, ResetLifetime: time.Hour, SessionLifetime: time.Hour,
 		VerificationURL: func(secret string) string { return "https://example.test/verify?token=" + secret },
 		ResetURL:        func(secret string) string { return "https://example.test/reset?token=" + secret },
@@ -197,4 +195,20 @@ func tokenFromMessage(t *testing.T, message mail.Message, marker string) string 
 	parts := strings.Split(message.Text, marker)
 	require.Len(t, parts, 2)
 	return strings.TrimSpace(parts[1])
+}
+
+func TestAccount_throttle_failure_is_not_quota_exhaustion(t *testing.T) {
+	deps := newDependencies(t)
+	deps.throttle.err = context.DeadlineExceeded
+	service := account.NewService(deps.config())
+	const email = "a@example.com"
+	_, signup := service.Register(t.Context(), account.RegisterInput{Email: email})
+	_, login := service.Login(t.Context(), account.LoginInput{Email: email})
+	_, reset := service.RequestPasswordReset(t.Context(), email)
+	for _, err := range []error{signup, login, reset} {
+		require.ErrorIs(t, err, account.ErrAccountUnavailable)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NotErrorIs(t, err, account.ErrThrottled)
+	}
+	require.Empty(t, deps.mail.Messages())
 }

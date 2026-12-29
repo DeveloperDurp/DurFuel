@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -15,11 +14,12 @@ import (
 	"gitlab.com/fueltracker/fueltracker/internal/api/gen"
 	"gitlab.com/fueltracker/fueltracker/internal/auth"
 	"gitlab.com/fueltracker/fueltracker/internal/security"
+	"gitlab.com/fueltracker/fueltracker/internal/security/securitytest"
 )
 
 func TestIdempotencyMiddleware_replays_original_response_for_same_principal_and_payload(t *testing.T) {
 	// Given
-	store := newAPIFakeIdempotencyStore()
+	store := securitytest.NewIdempotencyStore()
 	clock := apiTestClock{at: time.Unix(100, 0).UTC()}
 	service := security.NewIdempotencyService(store, clock)
 	handler := idempotencyMiddleware(&service)(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
@@ -48,7 +48,7 @@ func TestIdempotencyMiddleware_replays_original_response_for_same_principal_and_
 
 func TestIdempotencyMiddleware_rejects_changed_payload_and_parallel_reuse(t *testing.T) {
 	// Given
-	store := newAPIFakeIdempotencyStore()
+	store := securitytest.NewIdempotencyStore()
 	service := security.NewIdempotencyService(store, apiTestClock{at: time.Unix(100, 0).UTC()})
 	handler := idempotencyMiddleware(&service)(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		writer.WriteHeader(http.StatusCreated)
@@ -65,7 +65,10 @@ func TestIdempotencyMiddleware_rejects_changed_payload_and_parallel_reuse(t *tes
 	// Then
 	require.Equal(t, http.StatusUnprocessableEntity, changedResponse.Code)
 
-	store.seedInFlight()
+	_, err := service.Claim(t.Context(), security.IdempotencyRequest{
+		Principal: "user-1", Operation: "POST /api/v1/vehicles", Key: "create-vehicle-2", Body: []byte(`{"name":"truck"}`),
+	})
+	require.NoError(t, err)
 	parallel := apiRequest(`{"name":"truck"}`, "create-vehicle-2")
 	parallelResponse := httptest.NewRecorder()
 	handler.ServeHTTP(parallelResponse, parallel)
@@ -74,7 +77,7 @@ func TestIdempotencyMiddleware_rejects_changed_payload_and_parallel_reuse(t *tes
 
 func TestIdempotencyMiddleware_does_not_replay_between_principals(t *testing.T) {
 	// Given
-	store := newAPIFakeIdempotencyStore()
+	store := securitytest.NewIdempotencyStore()
 	service := security.NewIdempotencyService(store, apiTestClock{at: time.Unix(100, 0).UTC()})
 	calls := 0
 	handler := idempotencyMiddleware(&service)(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
@@ -126,43 +129,3 @@ func apiRequestForPrincipal(body, key, principal string) *http.Request {
 type apiTestClock struct{ at time.Time }
 
 func (clock apiTestClock) Now() time.Time { return clock.at }
-
-type apiFakeIdempotencyStore struct {
-	entries  map[string]security.IdempotencyEntry
-	inFlight bool
-	mu       sync.Mutex
-}
-
-func newAPIFakeIdempotencyStore() *apiFakeIdempotencyStore {
-	return &apiFakeIdempotencyStore{entries: make(map[string]security.IdempotencyEntry)}
-}
-
-func (store *apiFakeIdempotencyStore) seedInFlight() {
-	store.inFlight = true
-}
-
-func (store *apiFakeIdempotencyStore) ClaimIdempotency(_ context.Context, principal, operation, key string, fingerprint [32]byte, expiry time.Time) (security.IdempotencyEntry, bool, error) {
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	compound := principal + ":" + operation + ":" + key
-	if store.inFlight {
-		return security.IdempotencyEntry{Fingerprint: fingerprint, Complete: false}, false, nil
-	}
-	entry, found := store.entries[compound]
-	if found {
-		return entry, false, nil
-	}
-	store.entries[compound] = security.IdempotencyEntry{Fingerprint: fingerprint, ExpiresAt: expiry}
-	return security.IdempotencyEntry{}, true, nil
-}
-
-func (store *apiFakeIdempotencyStore) CompleteIdempotency(_ context.Context, principal, operation, key string, response security.IdempotencyResponse) error {
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	store.entries[principal+":"+operation+":"+key] = security.IdempotencyEntry{Complete: true, Fingerprint: store.entries[principal+":"+operation+":"+key].Fingerprint, Response: response}
-	return nil
-}
-
-func (*apiFakeIdempotencyStore) DeleteExpiredIdempotency(context.Context, time.Time) error {
-	return nil
-}

@@ -13,3 +13,10 @@ RETURNING id, user_id, token_hash, purpose, expires_at, consumed_at, created_at;
 UPDATE verification_tokens
 SET consumed_at = $2
 WHERE token_hash = $1 AND consumed_at IS NULL;
+
+-- name: HasLivePasswordReset :one
+SELECT EXISTS (
+    SELECT 1 FROM verification_tokens
+    WHERE token_hash = $1 AND purpose = 'password_reset'
+      AND consumed_at IS NULL AND expires_at > $2
+);

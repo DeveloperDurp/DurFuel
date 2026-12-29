@@ -1,20 +1,24 @@
-package security
+package security_test
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"gitlab.com/fueltracker/fueltracker/internal/security"
+	"gitlab.com/fueltracker/fueltracker/internal/security/securitytest"
 )
 
 func TestPAT_issue_reveals_once_and_verifies_scopes(t *testing.T) {
 	// Given
-	store := NewFakePATStore()
-	service := NewPATService(store, fixedClock{at: time.Date(2026, 8, 23, 0, 0, 0, 0, time.UTC)})
+	store := securitytest.NewPATStore()
+	service := security.NewPATService(store, fixedClock{at: time.Date(2026, 8, 23, 0, 0, 0, 0, time.UTC)})
 	// When
-	issued, err := service.Issue(context.Background(), PATIssue{Principal: "user-1", Name: "writer", Scopes: []Scope{ScopeVehiclesWrite}, ExpiresAt: time.Time{}})
+	issued, err := service.Issue(t.Context(), security.PATIssue{Principal: "user-1", Name: "writer", Scopes: []security.Scope{security.ScopeVehiclesWrite}, ExpiresAt: time.Time{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,14 +30,14 @@ func TestPAT_issue_reveals_once_and_verifies_scopes(t *testing.T) {
 	if issued.Record.TokenHash == token {
 		t.Fatal("raw token persisted")
 	}
-	if _, err = issued.Reveal(); !errors.Is(err, ErrPATRevealed) {
+	if _, err = issued.Reveal(); !errors.Is(err, security.ErrPATRevealed) {
 		t.Fatalf("second Reveal() error = %v", err)
 	}
-	verified, err := service.Verify(context.Background(), token, ScopeVehiclesWrite)
+	verified, err := service.Verify(t.Context(), token, security.ScopeVehiclesWrite)
 	if err != nil || verified.Principal != "user-1" {
 		t.Fatalf("Verify() = %#v, %v", verified, err)
 	}
-	if _, err = service.Verify(context.Background(), token, ScopeFuelEntriesWrite); err == nil {
+	if _, err = service.Verify(t.Context(), token, security.ScopeFuelEntriesWrite); err == nil {
 		t.Fatal("wrong scope was accepted")
 	}
 }
@@ -41,10 +45,10 @@ func TestPAT_issue_reveals_once_and_verifies_scopes(t *testing.T) {
 func TestPAT_all_scopes_expiry_and_revocation(t *testing.T) {
 	// Given
 	now := time.Date(2026, 8, 23, 0, 0, 0, 0, time.UTC)
-	store := NewFakePATStore()
-	service := NewPATService(store, fixedClock{at: now})
-	for _, scope := range []Scope{ScopeVehiclesRead, ScopeVehiclesWrite, ScopeFuelEntriesRead, ScopeFuelEntriesWrite, ScopeStatsRead, ScopeExportsRead} {
-		issued, err := service.Issue(context.Background(), PATIssue{Principal: "user-1", Name: "scope", Scopes: []Scope{scope}})
+	store := securitytest.NewPATStore()
+	service := security.NewPATService(store, fixedClock{at: now})
+	for _, scope := range []security.Scope{security.ScopeVehiclesRead, security.ScopeVehiclesWrite, security.ScopeFuelEntriesRead, security.ScopeFuelEntriesWrite, security.ScopeStatsRead, security.ScopeExportsRead} {
+		issued, err := service.Issue(t.Context(), security.PATIssue{Principal: "user-1", Name: "scope", Scopes: []security.Scope{scope}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,11 +56,11 @@ func TestPAT_all_scopes_expiry_and_revocation(t *testing.T) {
 		if revealErr != nil {
 			t.Fatal(revealErr)
 		}
-		if _, err = service.Verify(context.Background(), token, scope); err != nil {
+		if _, err = service.Verify(t.Context(), token, scope); err != nil {
 			t.Fatalf("scope %q: %v", scope, err)
 		}
 	}
-	expired, err := service.Issue(context.Background(), PATIssue{Principal: "user-1", Name: "expired", Scopes: []Scope{ScopeStatsRead}, ExpiresAt: now})
+	expired, err := service.Issue(t.Context(), security.PATIssue{Principal: "user-1", Name: "expired", Scopes: []security.Scope{security.ScopeStatsRead}, ExpiresAt: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,22 +69,26 @@ func TestPAT_all_scopes_expiry_and_revocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, expiredErr := service.Verify(context.Background(), expiredToken, ScopeStatsRead)
-	if err = service.Revoke(context.Background(), expired.Record.ID); err != nil {
+	_, expiredErr := service.Verify(t.Context(), expiredToken, security.ScopeStatsRead)
+	if err = store.RevokePATForOwner(t.Context(), expired.Record.Principal, expired.Record.ID, now); err != nil {
 		t.Fatal(err)
 	}
-	_, revokedErr := service.Verify(context.Background(), expiredToken, ScopeStatsRead)
+	_, revokedErr := service.Verify(t.Context(), expiredToken, security.ScopeStatsRead)
 	// Then
-	if !errors.Is(expiredErr, ErrPATExpired) || !errors.Is(revokedErr, ErrPATRevoked) {
+	if !errors.Is(expiredErr, security.ErrPATExpired) || !errors.Is(revokedErr, security.ErrPATRevoked) {
 		t.Fatalf("expiry/revocation = %v/%v", expiredErr, revokedErr)
 	}
 }
 
 func TestIdempotency_concurrent_claims_have_one_owner(t *testing.T) {
 	// Given
-	store := NewFakeIdempotencyStore()
-	service := NewIdempotencyService(store, fixedClock{at: time.Unix(100, 0).UTC()})
+	store := securitytest.NewIdempotencyStore()
+	service := security.NewIdempotencyService(store, fixedClock{at: time.Unix(100, 0).UTC()})
 	const workers = 20
+	type IdempotencyResult struct {
+		Err    error
+		Result security.IdempotencyClaim
+	}
 	results := make(chan IdempotencyResult, workers)
 	var group sync.WaitGroup
 	// When
@@ -88,7 +96,7 @@ func TestIdempotency_concurrent_claims_have_one_owner(t *testing.T) {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			result, err := service.Claim(context.Background(), IdempotencyRequest{Principal: "u1", Operation: "create", Key: "key-1", Body: []byte(`{"b":2,"a":1}`)})
+			result, err := service.Claim(t.Context(), security.IdempotencyRequest{Principal: "u1", Operation: "create", Key: "key-1", Body: []byte(`{"b":2,"a":1}`)})
 			results <- IdempotencyResult{Result: result, Err: err}
 		}()
 	}
@@ -97,7 +105,7 @@ func TestIdempotency_concurrent_claims_have_one_owner(t *testing.T) {
 	// Then
 	claimed := 0
 	for result := range results {
-		if result.Err != nil && !errors.Is(result.Err, ErrIdempotencyInFlight) {
+		if result.Err != nil && !errors.Is(result.Err, security.ErrIdempotencyInFlight) {
 			t.Fatal(result.Err)
 		}
 		if result.Err == nil && result.Result.Owner {
@@ -111,97 +119,71 @@ func TestIdempotency_concurrent_claims_have_one_owner(t *testing.T) {
 
 func TestIdempotency_replays_response_and_rejects_changed_payload(t *testing.T) {
 	// Given
-	store := NewFakeIdempotencyStore()
-	service := NewIdempotencyService(store, fixedClock{at: time.Unix(100, 0).UTC()})
-	request := IdempotencyRequest{Principal: "u1", Operation: "create", Key: "key-1", Body: []byte(`{"a":1}`)}
-	_, err := service.Claim(context.Background(), request)
+	store := securitytest.NewIdempotencyStore()
+	service := security.NewIdempotencyService(store, fixedClock{at: time.Unix(100, 0).UTC()})
+	request := security.IdempotencyRequest{Principal: "u1", Operation: "create", Key: "key-1", Body: []byte(`{"a":1}`)}
+	_, err := service.Claim(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	response := IdempotencyResponse{Status: http.StatusCreated, Body: []byte(`{"id":"x"}`), Headers: http.Header{"Location": []string{"/x"}}}
-	if err = service.Complete(context.Background(), request, response); err != nil {
+	response := security.IdempotencyResponse{Status: http.StatusCreated, Body: []byte(`{"id":"x"}`), Headers: http.Header{"Location": []string{"/x"}}}
+	if err = service.Complete(t.Context(), request, response); err != nil {
 		t.Fatal(err)
 	}
 	// When
-	replay, err := service.Claim(context.Background(), IdempotencyRequest{Principal: "u1", Operation: "create", Key: "key-1", Body: []byte("{ \"a\": 1 }")})
+	replay, err := service.Claim(t.Context(), security.IdempotencyRequest{Principal: "u1", Operation: "create", Key: "key-1", Body: []byte("{ \"a\": 1 }")})
 	// Then
 	if err != nil || replay.Replay.Status != http.StatusCreated || string(replay.Replay.Body) != `{"id":"x"}` || replay.Replay.Headers.Get("Location") != "/x" {
 		t.Fatalf("replay = %#v, %v", replay, err)
 	}
-	_, err = service.Claim(context.Background(), IdempotencyRequest{Principal: "u1", Operation: "create", Key: "key-1", Body: []byte(`{"a":2}`)})
-	problem, ok := ProblemFor(err)
-	if !errors.Is(err, ErrIdempotencyPayloadMismatch) || !ok || problem.Status != 422 || problem.Type != ProblemTypeIdempotencyPayloadMismatch || problem.Code != ProblemCodeIdempotencyPayloadMismatch {
+	_, err = service.Claim(t.Context(), security.IdempotencyRequest{Principal: "u1", Operation: "create", Key: "key-1", Body: []byte(`{"a":2}`)})
+	problem, ok := security.ProblemFor(err)
+	if !errors.Is(err, security.ErrIdempotencyPayloadMismatch) || !ok || problem.Status != 422 || problem.Type != security.ProblemTypeIdempotencyPayloadMismatch || problem.Code != security.ProblemCodeIdempotencyPayloadMismatch {
 		t.Fatalf("changed payload error = %v", err)
 	}
 }
 
 func TestIdempotency_in_flight_error_exposes_conflict_mapping(t *testing.T) {
 	// Given
-	store := NewFakeIdempotencyStore()
-	service := NewIdempotencyService(store, fixedClock{at: time.Unix(100, 0).UTC()})
-	request := IdempotencyRequest{Principal: "u1", Operation: "create", Key: "key-1", Body: []byte(`{"a":1}`)}
-	if _, err := service.Claim(context.Background(), request); err != nil {
+	store := securitytest.NewIdempotencyStore()
+	service := security.NewIdempotencyService(store, fixedClock{at: time.Unix(100, 0).UTC()})
+	request := security.IdempotencyRequest{Principal: "u1", Operation: "create", Key: "key-1", Body: []byte(`{"a":1}`)}
+	if _, err := service.Claim(t.Context(), request); err != nil {
 		t.Fatal(err)
 	}
 	// When
-	_, err := service.Claim(context.Background(), request)
-	problem, ok := ProblemFor(err)
+	_, err := service.Claim(t.Context(), request)
+	problem, ok := security.ProblemFor(err)
 	// Then
-	if !errors.Is(err, ErrIdempotencyInFlight) || !ok || problem.Status != 409 || problem.Type != ProblemTypeIdempotencyInFlight || problem.Code != ProblemCodeIdempotencyInFlight {
+	if !errors.Is(err, security.ErrIdempotencyInFlight) || !ok || problem.Status != 409 || problem.Type != security.ProblemTypeIdempotencyInFlight || problem.Code != security.ProblemCodeIdempotencyInFlight {
 		t.Fatalf("in-flight error = %v", err)
-	}
-}
-
-func TestIdempotency_cleanup_removes_expired_rows(t *testing.T) {
-	// Given
-	clock := fixedClock{at: time.Unix(100, 0).UTC()}
-	store := NewFakeIdempotencyStore()
-	service := NewIdempotencyService(store, clock)
-	request := IdempotencyRequest{Principal: "u1", Operation: "create", Key: "key-1", Body: []byte(`{"a":1}`)}
-	if _, err := service.Claim(context.Background(), request); err != nil {
-		t.Fatal(err)
-	}
-	// When
-	cleanupService := NewIdempotencyService(store, fixedClock{at: clock.at.Add(24 * time.Hour)})
-	err := cleanupService.Cleanup(context.Background())
-	// Then
-	if err != nil {
-		t.Fatalf("cleanup = %v", err)
 	}
 }
 
 func TestETag_if_match_is_strong_and_versioned(t *testing.T) {
 	// Given
-	etag := ETag(7)
+	etag := security.ETag(7)
 	// When
 	// Then
-	if etag != `"7"` || CheckIfMatch(etag, 7) != nil || !errors.Is(CheckIfMatch(etag, 6), ErrETagMismatch) {
+	if etag != `"7"` || security.CheckIfMatch(etag, 7) != nil || !errors.Is(security.CheckIfMatch(etag, 6), security.ErrETagMismatch) {
 		t.Fatalf("etag checks failed: %q", etag)
 	}
 }
 
-func TestRateLimiter_sets_rfc9331_headers_and_exhausts_window(t *testing.T) {
+func TestRateLimiter_sets_http_headers_and_exhausts_window(t *testing.T) {
 	// Given
 	clock := fixedClock{at: time.Unix(120, 0).UTC()}
-	limiter := NewRateLimiter(NewFakeRateStore(), clock, RateLimit{Limit: 2, Window: time.Minute})
+	limiter := security.NewRateLimiter(securitytest.NewRateStore(), clock, security.RateLimit{Limit: 2, Window: time.Minute})
 	// When
-	first := limiter.Allow(context.Background(), "api:user-1")
-	second := limiter.Allow(context.Background(), "api:user-1")
-	third := limiter.Allow(context.Background(), "api:user-1")
+	first, err := limiter.Allow(t.Context(), "api:user-1")
+	require.NoError(t, err)
+	second, err := limiter.Allow(t.Context(), "api:user-1")
+	require.NoError(t, err)
+	third, err := limiter.Allow(t.Context(), "api:user-1")
+	require.NoError(t, err)
 	// Then
 	if !first.Allowed || !second.Allowed || third.Allowed || third.Headers.Get("RateLimit-Remaining") != "0" || third.Headers.Get("RateLimit-Reset") == "" {
 		t.Fatalf("rate results = %#v %#v %#v", first, second, third)
-	}
-}
-
-func TestAudit_redacts_secret_fields(t *testing.T) {
-	// Given
-	event := AuditEvent{Action: "pat.created", Metadata: map[string]string{"authorization": "Bearer ft_pat_secret", "name": "writer"}}
-	// When
-	redacted := RedactAudit(event)
-	// Then
-	if redacted.Metadata["authorization"] != "[REDACTED]" || redacted.Metadata["name"] != "writer" {
-		t.Fatalf("redaction = %#v", redacted.Metadata)
 	}
 }
 

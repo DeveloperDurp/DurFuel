@@ -10,11 +10,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+
+	"gitlab.com/fueltracker/fueltracker/internal/clock"
 )
 
 const tokenPrefix = "ft_pat_"
@@ -48,35 +51,29 @@ var (
 )
 
 // PATRecord is the hash-only persisted representation of a PAT.
-//
-//nolint:govet // field order follows the persistence contract.
 type PATRecord struct {
 	ExpiresAt  time.Time
 	RevokedAt  time.Time
 	LastUsedAt time.Time
-	Scopes     []Scope
 	ID         string
 	Principal  string
 	Name       string
 	TokenHash  string
+	Scopes     []Scope
 }
 
 // PATIssue contains validated PAT issuance inputs.
-//
-//nolint:govet // field order follows the issuance contract.
 type PATIssue struct {
 	ExpiresAt time.Time
-	Scopes    []Scope
 	Principal string
 	Name      string
+	Scopes    []Scope
 }
 
 // IssuedPAT holds a one-time reveal handle and persisted record.
-//
-//nolint:govet // the public record precedes its private reveal state.
 type IssuedPAT struct {
-	Record PATRecord
 	state  *patReveal
+	Record PATRecord
 }
 
 type patReveal struct {
@@ -85,23 +82,22 @@ type patReveal struct {
 	mu       sync.Mutex
 }
 
-// PATStore is the T7 persistence seam for PAT rows and scope updates.
+// PATStore persists PATs and tracks their use.
 type PATStore interface {
 	CreatePAT(context.Context, PATRecord) error
 	FindPATByHash(context.Context, string) (PATRecord, error)
 	TouchPAT(context.Context, string, time.Time) error
-	RevokePAT(context.Context, string, time.Time) error
 }
 
-// PATService issues, verifies, and revokes scoped PATs.
+// PATService issues and verifies scoped PATs.
 type PATService struct {
 	store       PATStore
-	clock       Clock
+	clock       clock.Clock
 	lastUseWait time.Duration
 }
 
 // NewPATService constructs a PAT service with a one-minute last-used throttle.
-func NewPATService(store PATStore, clock Clock) PATService {
+func NewPATService(store PATStore, clock clock.Clock) PATService {
 	return PATService{store: store, clock: clock, lastUseWait: time.Minute}
 }
 
@@ -124,19 +120,19 @@ func (s PATService) Issue(ctx context.Context, input PATIssue) (IssuedPAT, error
 	if _, err := rand.Read(secret); err != nil {
 		return IssuedPAT{}, fmt.Errorf("generate PAT secret: %w", err)
 	}
-	idBytes := make([]byte, 16)
-	if _, err := rand.Read(idBytes); err != nil {
+	id, err := uuid.NewRandom()
+	if err != nil {
 		return IssuedPAT{}, fmt.Errorf("generate PAT ID: %w", err)
 	}
 	token := tokenPrefix + base64.RawURLEncoding.EncodeToString(secret)
 	hash := sha256.Sum256(secret)
 	record := PATRecord{
-		ID: uuid.UUID(idBytes).String(), Principal: input.Principal,
+		ID: id.String(), Principal: input.Principal,
 		Name:      input.Name,
 		TokenHash: hex.EncodeToString(hash[:]),
 		Scopes:    append([]Scope(nil), input.Scopes...), ExpiresAt: input.ExpiresAt,
 	}
-	if err := s.store.CreatePAT(ctx, record); err != nil {
+	if err = s.store.CreatePAT(ctx, record); err != nil {
 		return IssuedPAT{}, fmt.Errorf("persist PAT: %w", err)
 	}
 	return IssuedPAT{Record: record, state: &patReveal{secret: token}}, nil
@@ -202,28 +198,8 @@ func validatePATAccess(record PATRecord, required Scope, now time.Time) error {
 	if !record.ExpiresAt.IsZero() && !now.Before(record.ExpiresAt) {
 		return ErrPATExpired
 	}
-	if _, ok := validScopes[required]; !ok || !hasScope(record.Scopes, required) {
+	if _, ok := validScopes[required]; !ok || !slices.Contains(record.Scopes, required) {
 		return ErrPATScope
 	}
 	return nil
 }
-
-// Revoke marks a PAT unusable through the persistence seam.
-func (s PATService) Revoke(ctx context.Context, id string) error {
-	if id == "" {
-		return ErrPATIssue
-	}
-	return s.store.RevokePAT(ctx, id, s.clock.Now())
-}
-
-func hasScope(scopes []Scope, required Scope) bool {
-	for _, scope := range scopes {
-		if scope == required {
-			return true
-		}
-	}
-	return false
-}
-
-// Clock supplies time without coupling security logic to wall-clock calls.
-type Clock interface{ Now() time.Time }

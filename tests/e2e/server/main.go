@@ -17,6 +17,7 @@ import (
 	"gitlab.com/fueltracker/fueltracker/internal/fuelentry"
 	"gitlab.com/fueltracker/fueltracker/internal/httpserver"
 	"gitlab.com/fueltracker/fueltracker/internal/security"
+	"gitlab.com/fueltracker/fueltracker/internal/security/securitytest"
 	"gitlab.com/fueltracker/fueltracker/internal/statistics"
 	"gitlab.com/fueltracker/fueltracker/internal/vehicle"
 	webui "gitlab.com/fueltracker/fueltracker/internal/web"
@@ -67,7 +68,7 @@ func (f *fakeAccount) Login(_ context.Context, input account.LoginInput) (accoun
 	valid := f.verified && input.Email == "driver@example.test" && input.Password == f.password
 	f.mu.Unlock()
 	if !valid {
-		return account.LoginOutcome{}, auth.ErrInvalidCredentials
+		return account.LoginOutcome{}, account.ErrInvalidCredentials
 	}
 	return account.LoginOutcome{
 		UserID:  auth.UserID(testUser.String()),
@@ -112,77 +113,6 @@ func (f *fakeAccount) RevokeSession(_ context.Context, sessionID string, _ auth.
 		}
 	}
 	return errors.New("session not found")
-}
-
-type fakePATStore struct {
-	records []security.PATRecord
-	mu      sync.Mutex
-}
-
-func (f *fakePATStore) CreatePAT(_ context.Context, record security.PATRecord) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.records = append(f.records, record)
-	return nil
-}
-
-func (f *fakePATStore) FindPATByHash(_ context.Context, hash string) (security.PATRecord, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, record := range f.records {
-		if record.TokenHash == hash {
-			return record, nil
-		}
-	}
-	return security.PATRecord{}, security.ErrInvalidPAT
-}
-
-func (f *fakePATStore) TouchPAT(_ context.Context, id string, now time.Time) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for index := range f.records {
-		if f.records[index].ID == id {
-			f.records[index].LastUsedAt = now
-			return nil
-		}
-	}
-	return security.ErrInvalidPAT
-}
-
-func (f *fakePATStore) RevokePAT(_ context.Context, id string, now time.Time) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for index := range f.records {
-		if f.records[index].ID == id {
-			f.records[index].RevokedAt = now
-			return nil
-		}
-	}
-	return errors.New("token not found")
-}
-
-func (f *fakePATStore) ListPATs(_ context.Context, userID string) ([]security.PATRecord, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	result := make([]security.PATRecord, 0, len(f.records))
-	for _, record := range f.records {
-		if record.Principal == userID {
-			result = append(result, record)
-		}
-	}
-	return result, nil
-}
-
-func (f *fakePATStore) RevokePATForOwner(_ context.Context, userID, id string, now time.Time) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for index := range f.records {
-		if f.records[index].Principal == userID && f.records[index].ID == id {
-			f.records[index].RevokedAt = now
-			return nil
-		}
-	}
-	return errors.New("token not found")
 }
 
 type fakeVehicles struct {
@@ -376,7 +306,7 @@ var (
 
 func main() {
 	accountFake := &fakeAccount{}
-	patStore := &fakePATStore{}
+	patStore := securitytest.NewPATStore()
 	vehicleFake := &fakeVehicles{}
 	entriesFake := newFakeFuelEntries()
 	csvFake := newFakeCSV(vehicleFake)

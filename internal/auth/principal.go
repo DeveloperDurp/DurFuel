@@ -1,38 +1,25 @@
+// Package auth contains credential, session, token, and authorization primitives.
 package auth
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 )
 
 var (
+	// ErrUserNotFound identifies an absent user record.
+	ErrUserNotFound = errors.New("user not found")
 	// ErrUnauthenticated identifies a missing principal.
 	ErrUnauthenticated = errors.New("unauthenticated")
 	// ErrForbidden identifies an owner mismatch.
 	ErrForbidden = errors.New("forbidden")
 )
 
-type (
-	// UserID identifies an authenticated user.
-	UserID string
-	// OwnerID identifies the owner of a private resource.
-	OwnerID string
-)
+// UserID identifies an authenticated user.
+type UserID string
 
 // Principal is the authenticated identity carried by a request.
 type Principal struct{ UserID UserID }
-
-// RequireOwner enforces authentication and owner-scoped access.
-func RequireOwner(principal Principal, owner OwnerID) error {
-	if principal.UserID == "" {
-		return ErrUnauthenticated
-	}
-	if UserID(owner) != principal.UserID {
-		return ErrForbidden
-	}
-	return nil
-}
 
 type principalContextKey struct{}
 
@@ -48,9 +35,4 @@ func PrincipalFromContext(ctx context.Context) (Principal, error) {
 		return Principal{}, ErrUnauthenticated
 	}
 	return principal, nil
-}
-
-// ConstantTimeEqual compares equal-length secret values without early exit.
-func ConstantTimeEqual(left, right []byte) bool {
-	return subtle.ConstantTimeCompare(left, right) == 1
 }

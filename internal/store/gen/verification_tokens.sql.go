@@ -75,6 +75,26 @@ func (q *Queries) CreateVerificationToken(ctx context.Context, arg CreateVerific
 	return i, err
 }
 
+const hasLivePasswordReset = `-- name: HasLivePasswordReset :one
+SELECT EXISTS (
+    SELECT 1 FROM verification_tokens
+    WHERE token_hash = $1 AND purpose = 'password_reset'
+      AND consumed_at IS NULL AND expires_at > $2
+)
+`
+
+type HasLivePasswordResetParams struct {
+	TokenHash []byte
+	ExpiresAt time.Time
+}
+
+func (q *Queries) HasLivePasswordReset(ctx context.Context, arg HasLivePasswordResetParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasLivePasswordReset, arg.TokenHash, arg.ExpiresAt)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const revokeVerificationToken = `-- name: RevokeVerificationToken :execrows
 UPDATE verification_tokens
 SET consumed_at = $2

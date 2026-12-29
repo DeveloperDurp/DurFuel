@@ -39,7 +39,7 @@ type Querier interface {
 	GetUser(ctx context.Context, id uuid.UUID) (User, error)
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
 	GetVehicle(ctx context.Context, arg GetVehicleParams) (Vehicle, error)
-	ListAudits(ctx context.Context, arg ListAuditsParams) ([]AuditEvent, error)
+	HasLivePasswordReset(ctx context.Context, arg HasLivePasswordResetParams) (bool, error)
 	ListAuthSessions(ctx context.Context, userID uuid.UUID) ([]Session, error)
 	ListEntries(ctx context.Context, arg ListEntriesParams) ([]ListEntriesRow, error)
 	ListEntriesByTag(ctx context.Context, arg ListEntriesByTagParams) ([]ListEntriesByTagRow, error)
@@ -60,7 +60,6 @@ type Querier interface {
 	UpdateImportBatch(ctx context.Context, arg UpdateImportBatchParams) (int64, error)
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) (int64, error)
 	UpdateVehicle(ctx context.Context, arg UpdateVehicleParams) (int64, error)
-	UpsertRateLimit(ctx context.Context, arg UpsertRateLimitParams) (AuthRateLimitWindow, error)
 	UpsertTag(ctx context.Context, arg UpsertTagParams) (Tag, error)
 }
 

@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"gitlab.com/fueltracker/fueltracker/internal/clock"
 )
 
 // ErrRateSubjectInvalid identifies an unbounded or malformed rate subject.
@@ -29,7 +31,7 @@ type RateStore interface {
 	ConsumeRate(context.Context, string, time.Time, RateLimit) (RateWindow, error)
 }
 
-// RateResult contains the decision and RFC 9331 response fields.
+// RateResult contains the decision and HTTP RateLimit response fields.
 type RateResult struct {
 	Headers http.Header
 	Allowed bool
@@ -38,41 +40,40 @@ type RateResult struct {
 // RateLimiter evaluates a principal or endpoint quota.
 type RateLimiter struct {
 	store  RateStore
-	clock  Clock
+	clock  clock.Clock
 	config RateLimit
 }
 
 // NewRateLimiter constructs a rate limiter over a persistent store.
-func NewRateLimiter(store RateStore, clock Clock, config RateLimit) RateLimiter {
+func NewRateLimiter(store RateStore, clock clock.Clock, config RateLimit) RateLimiter {
 	return RateLimiter{store: store, clock: clock, config: config}
 }
 
-// Allow consumes one request and returns RFC 9331 quota headers.
-func (l RateLimiter) Allow(ctx context.Context, subject string) RateResult {
-	if len(subject) == 0 || len(subject) > 255 || strings.TrimSpace(subject) != subject ||
-		l.config.Limit < 1 || l.config.Window <= 0 {
-		return RateResult{Headers: http.Header{}}
+// Allow consumes one request and returns HTTP RateLimit quota headers.
+func (l RateLimiter) Allow(ctx context.Context, subject string) (RateResult, error) {
+	if len(subject) == 0 || len(subject) > 255 || strings.TrimSpace(subject) != subject {
+		return RateResult{}, ErrRateSubjectInvalid
+	}
+	if l.config.Limit < 1 || l.config.Window <= 0 {
+		return RateResult{}, errors.New("invalid rate limit")
+	}
+	if err := ctx.Err(); err != nil {
+		return RateResult{}, err
 	}
 	now := l.clock.Now()
 	window, err := l.store.ConsumeRate(ctx, subject, now, l.config)
 	if err != nil {
-		return RateResult{Headers: http.Header{}}
+		return RateResult{}, err
 	}
-	remaining := l.config.Limit - window.Count
-	if remaining < 0 {
-		remaining = 0
-	}
-	remainingDuration := window.StartedAt.Add(l.config.Window).Sub(now)
+	remaining := max(0, l.config.Limit-window.Count)
+	remainingDuration := max(0, window.StartedAt.Add(l.config.Window).Sub(now))
 	reset := int64(remainingDuration / time.Second)
 	if remainingDuration%time.Second != 0 {
 		reset++
-	}
-	if reset < 0 {
-		reset = 0
 	}
 	headers := http.Header{}
 	headers.Set("RateLimit-Limit", strconv.Itoa(l.config.Limit))
 	headers.Set("RateLimit-Remaining", strconv.Itoa(remaining))
 	headers.Set("RateLimit-Reset", strconv.FormatInt(reset, 10))
-	return RateResult{Allowed: window.Count <= l.config.Limit, Headers: headers}
+	return RateResult{Allowed: window.Count <= l.config.Limit, Headers: headers}, nil
 }

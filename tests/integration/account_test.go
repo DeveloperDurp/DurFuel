@@ -14,6 +14,7 @@ import (
 
 	"gitlab.com/fueltracker/fueltracker/internal/account"
 	"gitlab.com/fueltracker/fueltracker/internal/auth"
+	"gitlab.com/fueltracker/fueltracker/internal/clock"
 	"gitlab.com/fueltracker/fueltracker/internal/mail"
 )
 
@@ -21,7 +22,7 @@ func TestAccount_postgres_persists_signup_and_rejects_normalized_duplicate(t *te
 	// Given
 	f := newStoreFixture(t)
 	clock := integrationClock{now: time.Unix(200, 0).UTC()}
-	repositories := f.pool.AccountRepositories(clock)
+	repositories := f.pool.AccountRepositories()
 	mailer := mail.NewFake()
 	hasher := auth.NewPasswordHasher(auth.PasswordParameters{Memory: 8 * 1024, Iterations: 1, Parallelism: 1})
 	service := newAccountService(repositories, clock, mailer, hasher)
@@ -44,7 +45,7 @@ func TestAccount_postgres_full_lifecycle_invalidates_sessions_and_audits_actions
 	// Given
 	f := newStoreFixture(t)
 	clock := integrationClock{now: time.Now().UTC().Add(time.Second).Truncate(time.Microsecond)}
-	repositories := f.pool.AccountRepositories(clock)
+	repositories := f.pool.AccountRepositories()
 	mailer := mail.NewFake()
 	hasher := auth.NewPasswordHasher(auth.PasswordParameters{Memory: 8 * 1024, Iterations: 1, Parallelism: 1})
 	service := newAccountService(repositories, clock, mailer, hasher)
@@ -69,14 +70,12 @@ func TestAccount_postgres_full_lifecycle_invalidates_sessions_and_audits_actions
 	require.ErrorIs(t, err, auth.ErrSessionUnavailable)
 	secondLogin, err := service.Login(context.Background(), account.LoginInput{Email: registered.Email.String(), Password: "reset-password"})
 	require.NoError(t, err)
-	changed, err := service.ChangePassword(context.Background(), account.ChangePasswordInput{Session: secondLogin.Session.Secret, CurrentPassword: "reset-password", NewPassword: "changed-password"})
-	require.NoError(t, err)
-	require.NoError(t, service.Logout(context.Background(), changed.Secret))
-	_, err = repositories.Sessions.Get(context.Background(), digest(changed.Secret), clock.Now())
+	require.NoError(t, service.Logout(t.Context(), secondLogin.Session.Secret))
+	_, err = repositories.Sessions.Get(t.Context(), digest(secondLogin.Session.Secret), clock.Now())
 	require.ErrorIs(t, err, auth.ErrSessionUnavailable)
 	var auditCount int
-	require.NoError(t, f.pool.Pool().QueryRow(context.Background(), "SELECT count(*) FROM audit_events WHERE user_id=$1 AND action IN ('signup','email_verify','login','password_reset','password_change','logout')", uuid.MustParse(string(registered.UserID))).Scan(&auditCount))
-	require.Equal(t, 7, auditCount)
+	require.NoError(t, f.pool.Pool().QueryRow(t.Context(), "SELECT count(*) FROM audit_events WHERE user_id=$1 AND action IN ('signup','email_verify','login','password_reset','logout')", uuid.MustParse(string(registered.UserID))).Scan(&auditCount))
+	require.Equal(t, 6, auditCount)
 	var metadata []byte
 	require.NoError(t, f.pool.Pool().QueryRow(context.Background(), "SELECT metadata FROM audit_events WHERE user_id=$1 ORDER BY occurred_at DESC LIMIT 1", uuid.MustParse(string(registered.UserID))).Scan(&metadata))
 	require.NotContains(t, string(metadata), "password")
@@ -87,7 +86,7 @@ func TestAccount_postgres_concurrent_verification_consumes_token_once(t *testing
 	// Given
 	f := newStoreFixture(t)
 	clock := integrationClock{now: time.Now().UTC().Add(time.Second).Truncate(time.Microsecond)}
-	repositories := f.pool.AccountRepositories(clock)
+	repositories := f.pool.AccountRepositories()
 	mailer := mail.NewFake()
 	hasher := auth.NewPasswordHasher(auth.PasswordParameters{Memory: 8 * 1024, Iterations: 1, Parallelism: 1})
 	service := newAccountService(repositories, clock, mailer, hasher)
@@ -133,7 +132,7 @@ func TestAccount_postgres_reset_is_generic_for_unknown_expired_and_reused_tokens
 	// Given
 	f := newStoreFixture(t)
 	clock := integrationClock{now: time.Now().UTC().Add(time.Second).Truncate(time.Microsecond)}
-	repositories := f.pool.AccountRepositories(clock)
+	repositories := f.pool.AccountRepositories()
 	mailer := mail.NewFake()
 	hasher := auth.NewPasswordHasher(auth.PasswordParameters{Memory: 8 * 1024, Iterations: 1, Parallelism: 1})
 	service := newAccountService(repositories, clock, mailer, hasher)
@@ -167,7 +166,7 @@ func TestAccount_postgres_mail_failure_preserves_retryable_unconsumed_token(t *t
 	// Given
 	f := newStoreFixture(t)
 	clock := integrationClock{now: time.Now().UTC().Add(time.Second).Truncate(time.Microsecond)}
-	repositories := f.pool.AccountRepositories(clock)
+	repositories := f.pool.AccountRepositories()
 	sender := &recordingSender{err: errors.New("smtp unavailable")}
 	hasher := auth.NewPasswordHasher(auth.PasswordParameters{Memory: 8 * 1024, Iterations: 1, Parallelism: 1})
 	service := newAccountService(repositories, clock, sender, hasher)
@@ -194,7 +193,7 @@ func (s *recordingSender) Send(_ context.Context, message mail.Message) error {
 	return s.err
 }
 
-func newAccountService(repositories account.Repositories, clock integrationClock, mailer mail.Sender, hasher auth.PasswordHasher) account.Service {
+func newAccountService(repositories account.Repositories, clock clock.Clock, mailer mail.Sender, hasher auth.PasswordHasher) account.Service {
 	return account.NewService(account.Config{
 		Users: repositories.Users, Sessions: repositories.Sessions, Tokens: repositories.Tokens,
 		Throttle: repositories.Throttle, Audit: repositories.Audit, Lifecycle: repositories.Lifecycle,

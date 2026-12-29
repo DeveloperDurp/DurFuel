@@ -71,7 +71,7 @@ func Run(ctx context.Context) error {
 	if smtpFrom == "" {
 		smtpFrom = "noreply@" + configuration.SMTPURL.Hostname()
 	}
-	repositories := applicationStore.AccountRepositories(productionClock)
+	repositories := applicationStore.AccountRepositories()
 	accountService := account.NewService(account.Config{
 		Users: repositories.Users, Sessions: repositories.Sessions, Tokens: repositories.Tokens,
 		Throttle: repositories.Throttle, Audit: repositories.Audit, Lifecycle: repositories.Lifecycle,

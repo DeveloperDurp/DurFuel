@@ -20,11 +20,7 @@ const createPATScopeSQL = `INSERT INTO personal_access_token_scopes
 const findPATSQL = `SELECT id,user_id,name,expires_at,revoked_at,last_used_at
 FROM personal_access_tokens WHERE token_hash=$1`
 
-const (
-	touchPATSQL  = `UPDATE personal_access_tokens SET last_used_at=$2 WHERE id=$1`
-	revokePATSQL = `UPDATE personal_access_tokens SET revoked_at=$2,row_version=row_version+1
-WHERE id=$1 AND revoked_at IS NULL`
-)
+const touchPATSQL = `UPDATE personal_access_tokens SET last_used_at=$2 WHERE id=$1`
 
 // ListPATs returns owner-scoped public PAT metadata without token hashes.
 func (s *Store) ListPATs(ctx context.Context, userID string) ([]security.PATRecord, error) {
@@ -147,22 +143,6 @@ func (s *Store) TouchPAT(ctx context.Context, id string, now time.Time) error {
 	}
 	_, err = s.db.Exec(ctx, touchPATSQL, tokenID, now)
 	return mapError("touch personal access token", err)
-}
-
-// RevokePAT marks a PAT revoked and increments its row version.
-func (s *Store) RevokePAT(ctx context.Context, id string, now time.Time) error {
-	tokenID, err := uuid.Parse(id)
-	if err != nil {
-		return security.ErrInvalidPAT
-	}
-	result, err := s.db.Exec(ctx, revokePATSQL, tokenID, now)
-	if err != nil {
-		return mapError("revoke personal access token", err)
-	}
-	if result.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
 }
 
 func patValues(record security.PATRecord) (uuid.UUID, uuid.UUID, []byte, error) {
