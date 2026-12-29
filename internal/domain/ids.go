@@ -10,14 +10,12 @@ type (
 	VehicleID struct{ value string }
 	// FillID identifies a fill event.
 	FillID struct{ value string }
-	// TripID identifies a trip event.
-	TripID struct{ value string }
 )
 
 func newID(raw RawID, field string) (string, error) {
 	value := strings.TrimSpace(string(raw))
 	if value == "" {
-		return "", fieldError(field, ErrEmptyValue, value)
+		return "", fieldError(field, ErrEmptyValue)
 	}
 	return value, nil
 }
@@ -34,12 +32,5 @@ func NewFillID(raw RawID) (FillID, error) {
 	return FillID{value: value}, err
 }
 
-// NewTripID parses a trip identifier.
-func NewTripID(raw RawID) (TripID, error) {
-	value, err := newID(raw, "trip_id")
-	return TripID{value: value}, err
-}
-
 func (id VehicleID) String() string { return id.value }
 func (id FillID) String() string    { return id.value }
-func (id TripID) String() string    { return id.value }

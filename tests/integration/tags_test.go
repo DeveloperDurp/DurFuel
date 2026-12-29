@@ -87,10 +87,11 @@ func TestTags_postgres_crud_filter_delete_safety_and_owner_isolation(t *testing.
 	require.Equal(t, second.ID, page1.Entries[0].ID)
 	require.NotNil(t, page1.NextCursor)
 
-	page2, err := entrySvc.ListByTag(ctx, f.owner, ownerVehicle.ID, "HIGHWAY", page1.NextCursor, 10)
+	page2, err := entrySvc.ListByTag(ctx, f.owner, ownerVehicle.ID, "HIGHWAY", page1.NextCursor, 1)
 	require.NoError(t, err)
 	require.Len(t, page2.Entries, 1)
 	require.Equal(t, first.ID, page2.Entries[0].ID)
+	require.Nil(t, page2.NextCursor)
 
 	// Cross-tenant tag attachment is rejected at the store boundary.
 	ownerTagRows, err := f.pool.ListUserTags(ctx, f.owner)
@@ -189,7 +190,7 @@ func TestTags_postgres_csv_import_export_round_trip(t *testing.T) {
 	require.Equal(t, []string{"=formula", "work"}, records[1].Tags)
 
 	// Imported entries on a service-created vehicle inherit the active epoch and can have tags edited and cleared.
-	page, err := entrySvc.List(ctx, f.owner, createdVehicle.ID, nil, 10)
+	page, err := entrySvc.ListByTag(ctx, f.owner, createdVehicle.ID, "", nil, 10)
 	require.NoError(t, err)
 	require.Len(t, page.Entries, 2)
 	target := page.Entries[0]

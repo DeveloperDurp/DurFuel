@@ -247,7 +247,7 @@ func (r *apiTagRepo) DuplicateExists(context.Context, uuid.UUID, uuid.UUID, time
 	return false, nil
 }
 
-func (r *apiTagRepo) CreateEntry(_ context.Context, input store.EntryInput) (store.Entry, error) {
+func (r *apiTagRepo) CreateEntryTransactional(_ context.Context, input store.EntryInput) (store.Entry, error) {
 	entry := store.Entry{
 		ID: input.ID, UserID: input.UserID, VehicleID: input.VehicleID,
 		OccurredAt: input.OccurredAt, FillStatus: input.FillStatus, VehicleMode: input.VehicleMode,
@@ -266,10 +266,6 @@ func (r *apiTagRepo) GetEntry(_ context.Context, ownerID, entryID uuid.UUID) (st
 		return store.Entry{}, store.ErrNotFound
 	}
 	return entry, nil
-}
-
-func (r *apiTagRepo) ListEntries(ctx context.Context, ownerID, vehicleID uuid.UUID, _ *store.Cursor, _ int32) ([]store.Entry, error) {
-	return r.ListEntriesByTag(ctx, ownerID, vehicleID, "", nil, 100)
 }
 
 func (r *apiTagRepo) ListEntriesByTag(_ context.Context, ownerID, vehicleID uuid.UUID, tag string, _ *store.Cursor, _ int32) ([]store.Entry, error) {
@@ -295,7 +291,7 @@ func (r *apiTagRepo) ListEntriesByTag(_ context.Context, ownerID, vehicleID uuid
 	return result, nil
 }
 
-func (r *apiTagRepo) UpdateEntryAndGet(_ context.Context, input store.EntryInput, version int64) (store.Entry, error) {
+func (r *apiTagRepo) UpdateEntryTransactional(_ context.Context, input store.EntryInput, version int64) (store.Entry, error) {
 	current, ok := r.entries[input.ID]
 	if !ok || current.UserID != input.UserID || current.RowVersion != version {
 		return store.Entry{}, store.ErrNotFound
@@ -312,7 +308,7 @@ func (r *apiTagRepo) UpdateEntryAndGet(_ context.Context, input store.EntryInput
 	return updated, nil
 }
 
-func (r *apiTagRepo) DeleteEntryAndGet(_ context.Context, ownerID, vehicleID, entryID uuid.UUID, version int64) (store.Entry, error) {
+func (r *apiTagRepo) DeleteEntryTransactional(_ context.Context, ownerID, vehicleID, entryID uuid.UUID, version int64) (store.Entry, error) {
 	current, ok := r.entries[entryID]
 	if !ok || current.UserID != ownerID || current.VehicleID != vehicleID || current.RowVersion != version {
 		return store.Entry{}, store.ErrNotFound
@@ -323,4 +319,24 @@ func (r *apiTagRepo) DeleteEntryAndGet(_ context.Context, ownerID, vehicleID, en
 
 func (r *apiTagRepo) ListStatsInputs(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time) ([]store.StatsInput, error) {
 	return nil, nil
+}
+
+func (r *apiTagRepo) GetVehicleEntryContext(context.Context, uuid.UUID, uuid.UUID) (store.EntryContext, error) {
+	return store.EntryContext{Mode: "odometer"}, nil
+}
+
+func (r *apiTagRepo) GetEntryEpoch(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, error) {
+	return uuid.Nil, nil
+}
+
+func (r *apiTagRepo) ListUserTags(context.Context, uuid.UUID) ([]store.Tag, error) { return nil, nil }
+
+func (r *apiTagRepo) ListVehicleTags(context.Context, uuid.UUID, uuid.UUID) ([]store.Tag, error) {
+	return nil, nil
+}
+
+func (r *apiTagRepo) CreateEntryRolloverTransactional(
+	context.Context, store.EntryInput, string, time.Time,
+) (store.Entry, error) {
+	return store.Entry{}, store.ErrNotFound
 }

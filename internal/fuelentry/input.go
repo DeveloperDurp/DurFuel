@@ -2,6 +2,7 @@ package fuelentry
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -10,107 +11,100 @@ import (
 )
 
 func parseInput(ownerID, vehicleID, entryID uuid.UUID, input Input) (store.EntryInput, error) {
-	tags, tagErr := NormalizeTags(input.Tags)
-	if tagErr != nil {
-		return store.EntryInput{}, tagErr
+	tags, err := NormalizeTags(input.Tags)
+	if err != nil {
+		return store.EntryInput{}, err
 	}
-	if input.FillStatus == "missed" {
+	parsed := store.EntryInput{
+		ID: entryID, UserID: ownerID, VehicleID: vehicleID, EpochID: input.EpochID,
+		OccurredAt: input.OccurredAt, FillStatus: input.FillStatus, VehicleMode: input.VehicleMode,
+		Notes: textPtr(input.Notes), Tags: tags,
+	}
+	switch input.FillStatus {
+	case "missed":
 		if input.Volume != "" || input.UnitPrice != "" || input.Currency != "" {
 			return store.EntryInput{}, ErrMissedVolume
 		}
-		if input.VehicleMode == "odometer" && input.Distance == "" {
-			return store.EntryInput{}, ErrChronology
-		}
-		var distancePtr, distanceUnitPtr *string
-		if input.VehicleMode != "none" && input.Distance != "" {
-			distance, err := domain.NewDistance(
-				domain.RawDecimal(input.Distance), parseDistanceUnit(input.DistanceUnit),
-			)
-			if err != nil {
-				return store.EntryInput{}, fmt.Errorf("%w: distance: %w", ErrInvalidInput, err)
+		if input.VolumeUnit != "" {
+			if _, unitErr := domain.NewVolumeUnit(domain.RawUnit(input.VolumeUnit)); unitErr != nil {
+				return store.EntryInput{}, fmt.Errorf("%w: %w", ErrInvalidInput, unitErr)
 			}
-			if input.VehicleMode == "odometer" && distance.String() == "0" {
-				return store.EntryInput{}, ErrChronology
-			}
-			distancePtr = textPtr(input.Distance)
-			distanceUnitPtr = textPtr(canonicalDistanceUnit(input.DistanceUnit))
 		}
-		return store.EntryInput{
-			ID: entryID, UserID: ownerID, VehicleID: vehicleID, EpochID: input.EpochID,
-			OccurredAt: input.OccurredAt, FillStatus: input.FillStatus,
-			VehicleMode: input.VehicleMode, DistanceInput: distancePtr,
-			DistanceUnit: distanceUnitPtr, Notes: textPtr(input.Notes), Tags: tags,
-		}, nil
-	}
-	if input.Volume == "" {
-		return store.EntryInput{}, ErrZeroVolume
-	}
-	volume, err := domain.NewVolume(domain.RawDecimal(input.Volume), parseVolumeUnit(input.VolumeUnit))
-	if err != nil || volume.String() == "0" {
-		if err != nil {
-			return store.EntryInput{}, fmt.Errorf("%w: volume: %w", ErrInvalidInput, err)
+	case "full", "partial":
+		if err = parsePurchase(&parsed, input); err != nil {
+			return store.EntryInput{}, err
 		}
-		return store.EntryInput{}, ErrZeroVolume
+	default:
+		return store.EntryInput{}, ErrInvalidInput
 	}
+	if err = parseDistance(&parsed, input); err != nil {
+		return store.EntryInput{}, err
+	}
+	return parsed, nil
+}
+
+func parseDistance(parsed *store.EntryInput, input Input) error {
 	if input.VehicleMode == "odometer" && input.Distance == "" {
-		return store.EntryInput{}, ErrChronology
+		return ErrChronology
 	}
-	if input.Distance != "" {
-		distance, distErr := domain.NewDistance(
-			domain.RawDecimal(input.Distance), parseDistanceUnit(input.DistanceUnit),
-		)
-		if distErr != nil {
-			return store.EntryInput{}, fmt.Errorf("%w: distance: %w", ErrInvalidInput, distErr)
-		}
-		if input.VehicleMode == "odometer" && distance.String() == "0" {
-			return store.EntryInput{}, ErrChronology
-		}
+	hasDistance := input.VehicleMode != "none" && input.Distance != ""
+	if !hasDistance && input.DistanceUnit == "" {
+		return nil
 	}
+	rawUnit := strings.ToLower(strings.TrimSpace(input.DistanceUnit))
+	unit, err := domain.NewDistanceUnit(domain.RawUnit(rawUnit))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidInput, err)
+	}
+	if !hasDistance {
+		return nil
+	}
+	distance, err := domain.NewDistance(domain.RawDecimal(input.Distance), unit)
+	if err != nil {
+		return fmt.Errorf("%w: distance: %w", ErrInvalidInput, err)
+	}
+	if input.VehicleMode == "odometer" && distance.Value().IsZero() {
+		return ErrChronology
+	}
+	parsed.DistanceInput, parsed.DistanceUnit = textPtr(input.Distance), textPtr(unit.String())
+	return nil
+}
+
+func parsePurchase(parsed *store.EntryInput, input Input) error {
+	if input.Volume == "" {
+		return ErrZeroVolume
+	}
+	unit, err := domain.NewVolumeUnit(domain.RawUnit(input.VolumeUnit))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidInput, err)
+	}
+	volume, err := domain.NewVolume(domain.RawDecimal(input.Volume), unit)
+	if err != nil {
+		return fmt.Errorf("%w: volume: %w", ErrInvalidInput, err)
+	}
+	if volume.Value().IsZero() {
+		return ErrZeroVolume
+	}
+	parsed.Volume, parsed.VolumeUnit = textPtr(input.Volume), textPtr(unit.String())
 	if (input.UnitPrice == "") != (input.Currency == "") {
-		return store.EntryInput{}, ErrPriceCurrencyPair
+		return ErrPriceCurrencyPair
 	}
 	if input.UnitPrice != "" {
-		currency, curErr := domain.NewCurrency(domain.RawCurrency(input.Currency))
-		if curErr != nil {
-			return store.EntryInput{}, fmt.Errorf("%w: currency: %w", ErrInvalidInput, curErr)
+		price, priceErr := parsePrice(input.UnitPrice, input.Currency)
+		if priceErr != nil {
+			return fmt.Errorf("%w: unit price: %w", ErrInvalidInput, priceErr)
 		}
-		if _, priceErr := domain.NewMoney(domain.RawDecimal(input.UnitPrice), currency); priceErr != nil {
-			return store.EntryInput{}, fmt.Errorf("%w: unit price: %w", ErrInvalidInput, priceErr)
-		}
+		parsed.UnitPrice, parsed.Currency = textPtr(input.UnitPrice), textPtr(price.Currency().String())
 	}
-	return store.EntryInput{
-		ID: entryID, UserID: ownerID, VehicleID: vehicleID, EpochID: input.EpochID,
-		OccurredAt: input.OccurredAt, FillStatus: input.FillStatus,
-		VehicleMode: input.VehicleMode, DistanceInput: textPtr(input.Distance),
-		DistanceUnit: textPtr(input.DistanceUnit), Volume: textPtr(input.Volume),
-		VolumeUnit: textPtr(input.VolumeUnit), UnitPrice: textPtr(input.UnitPrice),
-		Currency: textPtr(input.Currency), Notes: textPtr(input.Notes), Tags: tags,
-	}, nil
+	return nil
 }
 
-func canonicalDistanceUnit(value string) string {
-	if value == "mi" {
-		return "mi"
+func parsePrice(raw, code string) (domain.Money, error) {
+	currency, err := domain.NewCurrency(domain.RawCurrency(code))
+	if err != nil {
+		return domain.Money{}, err
 	}
-	return "km"
-}
-
-func parseDistanceUnit(value string) domain.DistanceUnit {
-	if value == "mi" {
-		return domain.Miles
-	}
-	return domain.Kilometers
-}
-
-func parseVolumeUnit(value string) domain.VolumeUnit {
-	switch value {
-	case "gal_us":
-		return domain.GallonsUS
-	case "gal_imp":
-		return domain.GallonsImperial
-	default:
-		return domain.Liters
-	}
+	return domain.NewMoney(domain.RawDecimal(raw), currency)
 }
 
 func textPtr(value string) *string {

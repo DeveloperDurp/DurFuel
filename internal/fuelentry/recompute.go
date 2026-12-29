@@ -25,87 +25,91 @@ func (s *Service) recomputeAffected(
 	if rawMode == "trip" {
 		mode = fuelcalc.Trip
 	}
-	return recompute(entries, vehicleID, mode)
-}
-
-func impact(result fuelcalc.Result, occurredAt, now time.Time, warning string) Impact {
-	resultImpact := Impact{From: occurredAt, Until: now, Result: &result, Warning: warning}
-	for _, interval := range result.Intervals {
-		id, err := uuid.Parse(interval.EndingID.String())
-		if err != nil {
-			continue
-		}
-		resultImpact.AffectedIntervalIDs = append(resultImpact.AffectedIntervalIDs, id)
-		if interval.EndedAt.Before(occurredAt) {
-			resultImpact.PrecedingIntervalIDs = append(resultImpact.PrecedingIntervalIDs, id)
-			continue
-		}
-		resultImpact.FollowingIntervalIDs = append(resultImpact.FollowingIntervalIDs, id)
-	}
-	return resultImpact
-}
-
-func recompute(entries []store.StatsInput, vehicleID uuid.UUID, mode fuelcalc.Mode) (fuelcalc.Result, error) {
-	parsedVehicleID, err := domain.NewVehicleID(domain.RawID(vehicleID.String()))
+	events, err := EventsFromEntries(entries)
 	if err != nil {
 		return fuelcalc.Result{}, err
-	}
-	events := make([]fuelcalc.Event, 0, len(entries))
-	for _, entry := range entries {
-		fillID, fillErr := domain.NewFillID(domain.RawID(entry.ID.String()))
-		if fillErr != nil {
-			return fuelcalc.Result{}, fillErr
-		}
-		volume, volumeErr := domain.NewVolume(
-			domain.RawDecimal(valueOrZero(entry.Volume)), parseVolumeUnit(valueOrZero(entry.VolumeUnit)),
-		)
-		if volumeErr != nil {
-			return fuelcalc.Result{}, volumeErr
-		}
-		event := fuelcalc.Event{
-			ID: fillID, VehicleID: parsedVehicleID, OccurredOn: entry.OccurredAt,
-			Epoch: entry.EpochID.String(), Status: fillStatus(entry.FillStatus),
-			Missed: entry.FillStatus == "missed", Volume: volume,
-		}
-		if entry.DistanceInput != nil && *entry.DistanceInput != "" && entry.DistanceUnit != nil && *entry.DistanceUnit != "" {
-			distance, distanceErr := domain.NewDistance(
-				domain.RawDecimal(*entry.DistanceInput), parseDistanceUnit(*entry.DistanceUnit),
-			)
-			if distanceErr != nil {
-				return fuelcalc.Result{}, distanceErr
-			}
-			if mode == fuelcalc.Odometer {
-				event.Odometer = distance
-			} else {
-				event.TripDistance = distance
-			}
-		}
-		if entry.UnitPrice != nil && *entry.UnitPrice != "" && entry.Currency != nil && *entry.Currency != "" {
-			currency, currencyErr := domain.NewCurrency(domain.RawCurrency(*entry.Currency))
-			if currencyErr != nil {
-				return fuelcalc.Result{}, currencyErr
-			}
-			total, totalErr := domain.NewMoney(domain.RawDecimal(*entry.UnitPrice), currency)
-			if totalErr != nil {
-				return fuelcalc.Result{}, totalErr
-			}
-			event.Total = total
-		}
-		events = append(events, event)
 	}
 	return fuelcalc.Recompute(events, fuelcalc.Config{Mode: mode})
 }
 
-func fillStatus(value string) domain.FillStatus {
-	if value == "partial" {
-		return domain.NewPartialFill()
+func impact(result fuelcalc.Result, now time.Time) Impact {
+	change := Impact{Until: now, Result: &result}
+	for _, interval := range result.Intervals {
+		id, err := uuid.Parse(interval.EndingID.String())
+		if err == nil {
+			change.AffectedIntervalIDs = append(change.AffectedIntervalIDs, id)
+		}
 	}
-	return domain.NewFullFill()
+	return change
 }
 
-func valueOrZero(value *string) string {
+// EventsFromEntries converts stored measurements and per-unit prices without rounding.
+func EventsFromEntries(entries []store.StatsInput) ([]fuelcalc.Event, error) {
+	events := make([]fuelcalc.Event, len(entries))
+	for i, entry := range entries {
+		event, err := eventFromEntry(entry)
+		if err != nil {
+			return nil, err
+		}
+		events[i] = event
+	}
+	return events, nil
+}
+
+func eventFromEntry(entry store.StatsInput) (fuelcalc.Event, error) {
+	vehicleID, err := domain.NewVehicleID(domain.RawID(entry.VehicleID.String()))
+	if err != nil {
+		return fuelcalc.Event{}, err
+	}
+	id, err := domain.NewFillID(domain.RawID(entry.ID.String()))
+	if err != nil {
+		return fuelcalc.Event{}, err
+	}
+	event := fuelcalc.Event{
+		ID: id, VehicleID: vehicleID, OccurredOn: entry.OccurredAt,
+		Epoch: entry.EpochID.String(), Status: domain.FullFill{}, Missed: entry.FillStatus == "missed",
+	}
+	if entry.FillStatus == "partial" {
+		event.Status = domain.PartialFill{}
+	}
+	switch entry.VehicleMode {
+	case "trip":
+		event.Mode = fuelcalc.Trip
+	case "odometer":
+		event.Mode = fuelcalc.Odometer
+	}
+	if entry.DistanceInput != nil && *entry.DistanceInput != "" {
+		distance, distErr := storedDistance(*entry.DistanceInput, valueOr(entry.DistanceUnit, ""))
+		if distErr != nil {
+			return fuelcalc.Event{}, distErr
+		}
+		if event.Mode == fuelcalc.Trip {
+			event.TripDistance = distance
+		} else {
+			event.Odometer = distance
+		}
+	}
+	unit, err := domain.NewVolumeUnit(domain.RawUnit(valueOr(entry.VolumeUnit, "l")))
+	if err != nil {
+		return fuelcalc.Event{}, err
+	}
+	event.Volume, err = domain.NewVolume(domain.RawDecimal(valueOr(entry.Volume, "0")), unit)
+	if err != nil {
+		return fuelcalc.Event{}, err
+	}
+	if entry.UnitPrice != nil && *entry.UnitPrice != "" {
+		price, priceErr := parsePrice(*entry.UnitPrice, valueOr(entry.Currency, ""))
+		if priceErr != nil {
+			return fuelcalc.Event{}, priceErr
+		}
+		event.Total = price.Mul(event.Volume.Value())
+	}
+	return event, nil
+}
+
+func valueOr(value *string, fallback string) string {
 	if value == nil || *value == "" {
-		return "0"
+		return fallback
 	}
 	return *value
 }

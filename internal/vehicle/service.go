@@ -90,23 +90,7 @@ func (s *Service) list(ctx context.Context, ownerID uuid.UUID, activeOnly bool) 
 func (s *Service) Update(
 	ctx context.Context, ownerID, vehicleID uuid.UUID, input Input, version int64,
 ) (Vehicle, error) {
-	current, err := s.repository.GetVehicleProfile(ctx, ownerID, vehicleID)
-	if err != nil {
-		return Vehicle{}, err
-	}
-	if input.Mode != current.Mode {
-		return Vehicle{}, fmt.Errorf("vehicle mode update: %w", ErrConfirmationRequired)
-	}
-	profile, err := parseProfile(ownerID, vehicleID, input, s.now())
-	if err != nil {
-		return Vehicle{}, err
-	}
-	profile.ArchivedAt = current.ArchivedAt
-	updated, err := s.repository.UpdateVehicleProfile(ctx, profile, version, nil)
-	if err != nil {
-		return Vehicle{}, err
-	}
-	return fromStore(updated)
+	return s.UpdateWithMode(ctx, ownerID, vehicleID, input, false, version)
 }
 
 // ValidateInput validates vehicle profile fields without persisting changes.
@@ -141,7 +125,6 @@ func (s *Service) UpdateWithMode(
 		}
 	}
 	profile.ArchivedAt = current.ArchivedAt
-	profile.RowVersion = current.RowVersion
 	updated, err := s.repository.UpdateVehicleProfile(ctx, profile, version, epoch)
 	if err != nil {
 		return Vehicle{}, err
@@ -219,30 +202,6 @@ func parseProfile(ownerID, id uuid.UUID, input Input, now time.Time) (store.Vehi
 	if strings.TrimSpace(input.Nickname) == "" {
 		return store.VehicleProfile{}, errors.New("vehicle: nickname is required")
 	}
-	fuelType, err := ParseFuelType(input.FuelType)
-	if err != nil {
-		return store.VehicleProfile{}, err
-	}
-	currency, err := ParseCurrency(input.Currency)
-	if err != nil {
-		return store.VehicleProfile{}, err
-	}
-	distance, err := ParseDistanceUnit(input.DistanceUnit)
-	if err != nil {
-		return store.VehicleProfile{}, err
-	}
-	volume, err := ParseVolumeUnit(input.VolumeUnit)
-	if err != nil {
-		return store.VehicleProfile{}, err
-	}
-	economy, err := ParseEconomyUnit(input.EconomyUnit)
-	if err != nil {
-		return store.VehicleProfile{}, err
-	}
-	mode, err := ParseTrackingMode(input.Mode)
-	if err != nil {
-		return store.VehicleProfile{}, err
-	}
 	var modelYear *int
 	if input.Year != nil {
 		if *input.Year < 1886 || *input.Year > now.Year()+1 {
@@ -251,21 +210,29 @@ func parseProfile(ownerID, id uuid.UUID, input Input, now time.Time) (store.Vehi
 		value := *input.Year
 		modelYear = &value
 	}
+	input.Timezone = strings.TrimSpace(input.Timezone)
+	if input.Timezone == "" || input.Timezone == "Local" {
+		return store.VehicleProfile{}, errors.New("vehicle: invalid timezone")
+	}
 	if _, loadErr := time.LoadLocation(input.Timezone); loadErr != nil {
 		return store.VehicleProfile{}, errors.New("vehicle: invalid timezone")
 	}
 	makeValue := optionalText(input.Make)
 	model := optionalText(input.Model)
-	return store.VehicleProfile{
+	profile := store.VehicleProfile{
 		ID: id, UserID: ownerID, Nickname: strings.TrimSpace(input.Nickname),
 		Make: makeValue, Model: model, ModelYear: modelYear,
-		FuelType: string(fuelType), Currency: string(currency),
-		DistanceUnit: string(distance), VolumeUnit: string(volume),
-		EconomyUnit: string(economy), Timezone: input.Timezone, Mode: string(mode),
-	}, nil
+		FuelType: input.FuelType, Currency: input.Currency,
+		DistanceUnit: input.DistanceUnit, VolumeUnit: input.VolumeUnit,
+		EconomyUnit: input.EconomyUnit, Timezone: input.Timezone, Mode: input.Mode,
+	}
+	if _, err := parseEnums(profile); err != nil {
+		return store.VehicleProfile{}, err
+	}
+	return profile, nil
 }
 
-func fromStore(profile store.VehicleProfile) (Vehicle, error) {
+func parseEnums(profile store.VehicleProfile) (Vehicle, error) {
 	fuelType, err := ParseFuelType(profile.FuelType)
 	if err != nil {
 		return Vehicle{}, err
@@ -290,20 +257,26 @@ func fromStore(profile store.VehicleProfile) (Vehicle, error) {
 	if err != nil {
 		return Vehicle{}, err
 	}
-	var year *int
-	if profile.ModelYear != nil {
-		value := *profile.ModelYear
-		year = &value
-	}
 	return Vehicle{
-		CreatedAt: profile.CreatedAt, UpdatedAt: profile.UpdatedAt,
-		ID: profile.ID, OwnerID: profile.UserID, Nickname: profile.Nickname,
-		Make: profile.Make, Model: profile.Model, Year: year,
-		FuelType: fuelType, Currency: currency,
-		DistanceUnit: distance, VolumeUnit: volume, EconomyUnit: economy,
-		Timezone: profile.Timezone, Mode: mode,
-		Retired: profile.ArchivedAt != nil, Version: profile.RowVersion,
+		FuelType: fuelType, Currency: currency, DistanceUnit: distance,
+		VolumeUnit: volume, EconomyUnit: economy, Mode: mode,
 	}, nil
+}
+
+func fromStore(profile store.VehicleProfile) (Vehicle, error) {
+	vehicle, err := parseEnums(profile)
+	if err != nil {
+		return Vehicle{}, err
+	}
+	vehicle.ID, vehicle.OwnerID = profile.ID, profile.UserID
+	vehicle.CreatedAt, vehicle.UpdatedAt = profile.CreatedAt, profile.UpdatedAt
+	vehicle.Nickname, vehicle.Make, vehicle.Model = profile.Nickname, profile.Make, profile.Model
+	vehicle.Timezone, vehicle.Retired, vehicle.Version = profile.Timezone, profile.ArchivedAt != nil, profile.RowVersion
+	if profile.ModelYear != nil {
+		year := *profile.ModelYear
+		vehicle.Year = &year
+	}
+	return vehicle, nil
 }
 
 func optionalText(value *string) *string {

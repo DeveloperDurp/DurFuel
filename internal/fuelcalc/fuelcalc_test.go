@@ -70,6 +70,8 @@ func TestRecompute_accumulatesPartialsAndUsesTripDistance(t *testing.T) {
 	require.Equal(t, "16.09344", result.Intervals[2].Distance.String())
 	require.Equal(t, "10", result.Intervals[2].Volume.String())
 	require.Equal(t, "1.609344", result.Intervals[2].Economy.String())
+	require.Equal(t, "10", result.Totals.Spend["USD"].String())
+	require.Equal(t, "1", result.Totals.PricePerVolume["USD"].String())
 }
 
 func TestRecompute_sumsMixedUnitTripDistancesAndMultiplePartials(t *testing.T) {
@@ -171,7 +173,7 @@ func TestRecompute_aggregatesCurrencySeparatelyAndDoesNotMutateInput(t *testing.
 	require.Equal(t, "1", result.Totals.Economy.String())
 }
 
-func TestRecompute_buildsRollingAndSparsePeriodSeries(t *testing.T) {
+func TestRecompute_buildsRollingSeries(t *testing.T) {
 	// Given
 	vehicle, err := domain.NewVehicleID(domain.RawID("car-1"))
 	require.NoError(t, err)
@@ -182,16 +184,13 @@ func TestRecompute_buildsRollingAndSparsePeriodSeries(t *testing.T) {
 	}
 
 	// When
-	result, err := Recompute(events, Config{Mode: Odometer, RollingWindow: 14 * 24 * time.Hour, Period: 30 * 24 * time.Hour})
+	result, err := Recompute(events, Config{Mode: Odometer, RollingWindow: 14 * 24 * time.Hour})
 
 	// Then
 	require.NoError(t, err)
 	require.Len(t, result.Rolling, 3)
 	require.Equal(t, "1", result.Rolling[1].Economy.String())
 	require.Equal(t, "2", result.Rolling[2].Economy.String())
-	require.Len(t, result.Periods, 2)
-	require.Equal(t, "10", result.Periods[0].Distance.String())
-	require.Equal(t, "20", result.Periods[1].Distance.String())
 }
 
 func TestRecompute_keepsCurrencySpendSeparate(t *testing.T) {
@@ -299,7 +298,7 @@ func missedEvent(t testT, vehicle domain.VehicleID, id, date string) Event {
 	return Event{ID: fillID, VehicleID: vehicle, OccurredOn: when, Missed: true}
 }
 
-func distance(t testT, raw string, unit domain.DistanceUnit) domain.Distance { //nolint:unparam // tests exercise both canonical and converted units.
+func distance(t testT, raw string, unit domain.DistanceUnit) domain.Distance {
 	t.Helper()
 	value, err := domain.NewDistance(domain.RawDecimal(raw), unit)
 	require.NoError(t, err)
@@ -307,3 +306,160 @@ func distance(t testT, raw string, unit domain.DistanceUnit) domain.Distance { /
 }
 
 func format(value float64) string { return fmt.Sprintf("%.0f", value) }
+
+func TestRecompute_tracksPartialPurchasesPerVehicle(t *testing.T) {
+	car, err := domain.NewVehicleID("car")
+	require.NoError(t, err)
+	van, err := domain.NewVehicleID("van")
+	require.NoError(t, err)
+	partial := event(t, car, "b", "2026-01-02", 110, 5, 10, domain.PartialFill{})
+	yen, err := domain.NewCurrency("JPY")
+	require.NoError(t, err)
+	closing := event(t, car, "d", "2026-01-04", 130, 10, 0, domain.FullFill{})
+	closing.Total, err = domain.NewMoney("500", yen)
+	require.NoError(t, err)
+	result, err := Recompute([]Event{
+		event(t, car, "a", "2026-01-01", 100, 3, 9, domain.FullFill{}),
+		partial, event(t, van, "c", "2026-01-03", 200, 4, 3, domain.FullFill{}), closing,
+		event(t, van, "e", "2026-01-05", 220, 2, 4, domain.FullFill{}),
+	}, Config{Mode: Odometer})
+	require.NoError(t, err)
+	require.Equal(t, "14", result.Totals.Spend["USD"].String())
+	require.Equal(t, "500", result.Totals.Spend["JPY"].String())
+	require.Equal(t, "2", result.Totals.PricePerVolume["USD"].String())
+	require.Equal(t, "50", result.Totals.PricePerVolume["JPY"].String())
+	require.Equal(t, "50", result.Totals.Distance.String())
+	require.Equal(t, "17", result.Totals.Volume.String())
+	require.Equal(t, "30", result.Totals.DistanceByCurrency["JPY"].String())
+	require.Equal(t, "50", result.Totals.DistanceByCurrency["USD"].String())
+}
+
+func TestRecompute_unpricedFillsDoNotCreateCurrency(t *testing.T) {
+	car, err := domain.NewVehicleID("car")
+	require.NoError(t, err)
+	first := event(t, car, "a", "2026-01-01", 100, 0, 0, domain.FullFill{})
+	last := event(t, car, "c", "2026-01-03", 120, 5, 0, domain.FullFill{})
+	last.Total = domain.Money{}
+	result, err := Recompute([]Event{first, last}, Config{Mode: Odometer})
+	require.NoError(t, err)
+	require.Empty(t, result.Totals.Spend)
+	require.Empty(t, result.Totals.PricePerVolume)
+	require.Empty(t, result.Totals.CostPerDistance)
+	require.Empty(t, result.Totals.VolumeByCurrency)
+	require.Empty(t, result.Totals.DistanceByCurrency)
+	require.Equal(t, "4", result.Totals.Economy.String())
+	partial := event(t, car, "b", "2026-01-02", 110, 3, 6, domain.PartialFill{})
+	result, err = Recompute([]Event{first, partial, last}, Config{Mode: Odometer})
+	require.NoError(t, err)
+	require.Equal(t, "6", result.Totals.Spend["USD"].String())
+	require.Equal(t, "2", result.Totals.PricePerVolume["USD"].String())
+	require.Equal(t, "8", result.Totals.Volume.String())
+}
+
+func TestRecompute_ordersEqualTimestampsByFillID(t *testing.T) {
+	// Given
+	vehicle, err := domain.NewVehicleID(domain.RawID("car-1"))
+	require.NoError(t, err)
+	first := event(t, vehicle, "a", "2026-01-01", 100, 0, 0, domain.FullFill{})
+	second := event(t, vehicle, "b", "2026-01-01", 110, 10, 10, domain.FullFill{})
+
+	// When
+	result, err := Recompute([]Event{second, first}, Config{Mode: Odometer})
+
+	// Then
+	require.NoError(t, err)
+	require.Equal(t, second.ID, result.Intervals[1].EndingID)
+	require.Equal(t, "10", result.Intervals[1].Distance.String())
+}
+
+func TestRecompute_zeroVolumeGap(t *testing.T) {
+	// Given
+	vehicle, err := domain.NewVehicleID(domain.RawID("car-1"))
+	require.NoError(t, err)
+	zeroVolumeFirst := event(t, vehicle, "a", "2026-01-01", 100, 0, 0, domain.FullFill{})
+	zeroVolumeSecond := event(t, vehicle, "b", "2026-01-02", 110, 0, 0, domain.FullFill{})
+
+	// When
+	result, err := Recompute([]Event{zeroVolumeFirst, zeroVolumeSecond}, Config{Mode: Odometer})
+
+	// Then
+	require.NoError(t, err)
+	require.Equal(t, GapZeroVolume, result.Intervals[1].Gap.Reason)
+}
+
+func TestRecompute_missedChainsNeverYieldEconomyBeforeNewBaseline(t *testing.T) {
+	for partialCount := range 6 {
+		vehicle, err := domain.NewVehicleID(domain.RawID("property-car"))
+		require.NoError(t, err)
+		events := make([]Event, 0, partialCount+5)
+		events = append(events,
+			event(t, vehicle, "baseline", "2026-01-01", 100, 0, 0, domain.FullFill{}),
+			event(t, vehicle, "valid-before-miss", "2026-01-02", 110, 10, 10, domain.FullFill{}),
+			missedEvent(t, vehicle, "missed", "2026-01-03"),
+		)
+		for index := range partialCount {
+			events = append(events, event(t, vehicle, "partial-"+strconv.Itoa(index), "2026-01-04", 0, 1, 1, domain.PartialFill{}))
+		}
+		events = append(events,
+			event(t, vehicle, "new-baseline", "2026-01-05", 120, 10, 10, domain.FullFill{}),
+			event(t, vehicle, "new-valid", "2026-01-06", 130, 10, 10, domain.FullFill{}),
+		)
+
+		// When
+		result, err := Recompute(events, Config{Mode: Odometer})
+
+		// Then
+		require.NoError(t, err)
+		missedIndex := 2
+		baselineIndex := missedIndex + partialCount + 1
+		for index := missedIndex; index <= baselineIndex; index++ {
+			require.False(t, result.Intervals[index].Gap.Valid())
+			require.True(t, result.Intervals[index].Economy.IsZero())
+		}
+		require.True(t, result.Intervals[baselineIndex+1].Gap.Valid())
+		require.Equal(t, "1", result.Intervals[baselineIndex+1].Economy.String())
+		require.Equal(t, "20", result.Totals.Spend["USD"].String())
+	}
+}
+
+func TestRecompute_missingOdometerAndGallonConversions(t *testing.T) {
+	vehicle, err := domain.NewVehicleID("car")
+	require.NoError(t, err)
+	first := event(t, vehicle, "a", "2026-01-01", 100, 0, 0, domain.FullFill{})
+	last := event(t, vehicle, "b", "2026-01-02", 110, 0, 0, domain.FullFill{})
+	for unit, want := range map[domain.VolumeUnit]string{domain.Liters: "1", domain.GallonsUS: "3.785412", domain.GallonsImperial: "4.54609"} {
+		last.Volume, err = domain.NewVolume("1", unit)
+		require.NoError(t, err)
+		result, calcErr := Recompute([]Event{first, last}, Config{Mode: Odometer})
+		require.NoError(t, calcErr)
+		require.Equal(t, want, result.Totals.Volume.String())
+	}
+	for _, missing := range []domain.Distance{{}, distance(t, "0", domain.Kilometers)} {
+		last.Odometer = missing
+		result, calcErr := Recompute([]Event{first, last}, Config{Mode: Odometer})
+		require.NoError(t, calcErr)
+		require.Equal(t, GapMissingDistance, result.Intervals[1].Gap.Reason)
+	}
+}
+
+func TestRecompute_backdatedPartialBreaksTheOpenEpoch(t *testing.T) {
+	vehicle, err := domain.NewVehicleID("car")
+	require.NoError(t, err)
+	events := []Event{
+		event(t, vehicle, "a", "2026-01-01", 100, 10, 20, domain.FullFill{}),
+		event(t, vehicle, "b", "2026-01-02", 105, 2, 4, domain.PartialFill{}),
+		event(t, vehicle, "c", "2026-01-03", 5, 3, 9, domain.PartialFill{}),
+		event(t, vehicle, "d", "2026-01-04", 120, 5, 10, domain.FullFill{}),
+		event(t, vehicle, "e", "2026-01-05", 130, 4, 8, domain.FullFill{}),
+	}
+	events[2].Epoch = "replacement"
+
+	result, err := Recompute(events, Config{Mode: Odometer})
+	require.NoError(t, err)
+	require.Equal(t, GapEpochBoundary, result.Intervals[3].Gap.Reason)
+	require.Empty(t, result.Intervals[3].Purchases)
+	require.True(t, result.Intervals[4].Gap.Valid())
+	require.Equal(t, "8", result.Totals.Spend["USD"].String())
+	require.Equal(t, "4", result.Totals.VolumeByCurrency["USD"].String())
+	require.Equal(t, "10", result.Totals.DistanceByCurrency["USD"].String())
+}

@@ -2,6 +2,7 @@ package fuelentry
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,7 +51,7 @@ func TestNormalizeTags_rejects_invalid_values(t *testing.T) {
 
 func TestService_create_and_listByTag_with_tags(t *testing.T) {
 	ownerID, vehicleID := uuid.New(), uuid.New()
-	repo := &tagMemoryRepository{}
+	repo := &memoryRepository{}
 	service := NewService(repo, fixedFuelEntryClock)
 
 	// Invalid tag fails before reaching persistence.
@@ -82,7 +83,7 @@ func TestService_create_and_listByTag_with_tags(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"vacation"}, missed.Tags)
 
-	// ListByTag filters case-insensitively on fallback repositories.
+	// ListByTag filters case-insensitively before pagination.
 	page, err := service.ListByTag(context.Background(), ownerID, vehicleID, "highway", nil, 10)
 	require.NoError(t, err)
 	require.Len(t, page.Entries, 1)
@@ -93,15 +94,18 @@ func TestService_create_and_listByTag_with_tags(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidTag)
 }
 
-type tagMemoryRepository struct {
-	entries []store.Entry
+type memoryRepository struct {
+	entries                       []store.Entry
+	historyReads, duplicateChecks int
+	duplicate                     bool
 }
 
-func (r *tagMemoryRepository) DuplicateExists(context.Context, uuid.UUID, uuid.UUID, time.Time) (bool, error) {
-	return false, nil
+func (r *memoryRepository) DuplicateExists(context.Context, uuid.UUID, uuid.UUID, time.Time) (bool, error) {
+	r.duplicateChecks++
+	return r.duplicate, nil
 }
 
-func (r *tagMemoryRepository) CreateEntry(_ context.Context, input store.EntryInput) (store.Entry, error) {
+func (r *memoryRepository) CreateEntryTransactional(_ context.Context, input store.EntryInput) (store.Entry, error) {
 	entry := store.Entry{
 		ID: input.ID, UserID: input.UserID, VehicleID: input.VehicleID,
 		OccurredAt: input.OccurredAt, FillStatus: input.FillStatus, VehicleMode: input.VehicleMode,
@@ -114,7 +118,7 @@ func (r *tagMemoryRepository) CreateEntry(_ context.Context, input store.EntryIn
 	return entry, nil
 }
 
-func (r *tagMemoryRepository) GetEntry(_ context.Context, ownerID, entryID uuid.UUID) (store.Entry, error) {
+func (r *memoryRepository) GetEntry(_ context.Context, ownerID, entryID uuid.UUID) (store.Entry, error) {
 	for _, entry := range r.entries {
 		if entry.UserID == ownerID && entry.ID == entryID {
 			return entry, nil
@@ -123,24 +127,50 @@ func (r *tagMemoryRepository) GetEntry(_ context.Context, ownerID, entryID uuid.
 	return store.Entry{}, store.ErrNotFound
 }
 
-func (r *tagMemoryRepository) ListEntries(_ context.Context, ownerID, vehicleID uuid.UUID, _ *store.Cursor, _ int32) ([]store.Entry, error) {
+func (r *memoryRepository) ListEntriesByTag(_ context.Context, ownerID, vehicleID uuid.UUID, tag string, _ *store.Cursor, limit int32) ([]store.Entry, error) {
 	result := make([]store.Entry, 0, len(r.entries))
 	for _, entry := range r.entries {
-		if entry.UserID == ownerID && entry.VehicleID == vehicleID {
+		if entry.UserID == ownerID && entry.VehicleID == vehicleID && (tag == "" || slices.ContainsFunc(entry.Tags, func(item string) bool { return strings.EqualFold(item, tag) })) {
 			result = append(result, entry)
+			if len(result) == int(limit) {
+				break
+			}
 		}
 	}
 	return result, nil
 }
 
-func (r *tagMemoryRepository) UpdateEntryAndGet(context.Context, store.EntryInput, int64) (store.Entry, error) {
+func (r *memoryRepository) UpdateEntryTransactional(context.Context, store.EntryInput, int64) (store.Entry, error) {
 	return store.Entry{}, store.ErrNotFound
 }
 
-func (r *tagMemoryRepository) DeleteEntryAndGet(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, int64) (store.Entry, error) {
+func (r *memoryRepository) DeleteEntryTransactional(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, int64) (store.Entry, error) {
 	return store.Entry{}, store.ErrNotFound
 }
 
-func (r *tagMemoryRepository) ListStatsInputs(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time) ([]store.StatsInput, error) {
+func (r *memoryRepository) ListStatsInputs(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time) ([]store.StatsInput, error) {
+	r.historyReads++
 	return nil, nil
+}
+
+func (r *memoryRepository) GetVehicleEntryContext(context.Context, uuid.UUID, uuid.UUID) (store.EntryContext, error) {
+	return store.EntryContext{Mode: "odometer"}, nil
+}
+
+func (r *memoryRepository) GetEntryEpoch(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, error) {
+	return uuid.Nil, nil
+}
+
+func (r *memoryRepository) ListUserTags(context.Context, uuid.UUID) ([]store.Tag, error) {
+	return nil, nil
+}
+
+func (r *memoryRepository) ListVehicleTags(context.Context, uuid.UUID, uuid.UUID) ([]store.Tag, error) {
+	return nil, nil
+}
+
+func (r *memoryRepository) CreateEntryRolloverTransactional(
+	context.Context, store.EntryInput, string, time.Time,
+) (store.Entry, error) {
+	return store.Entry{}, store.ErrNotFound
 }

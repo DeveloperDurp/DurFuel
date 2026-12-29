@@ -40,7 +40,6 @@ type vehicleService interface {
 type entryService interface {
 	Create(context.Context, uuid.UUID, uuid.UUID, fuelentry.Input) (*fuelentry.Entry, error)
 	Get(context.Context, uuid.UUID, uuid.UUID) (*fuelentry.Entry, error)
-	List(context.Context, uuid.UUID, uuid.UUID, *store.Cursor, int32) (fuelentry.Page, error)
 	ListByTag(context.Context, uuid.UUID, uuid.UUID, string, *store.Cursor, int32) (fuelentry.Page, error)
 	UpdateByID(context.Context, uuid.UUID, uuid.UUID, fuelentry.Input, int64) (*fuelentry.Entry, error)
 	DeleteByID(context.Context, uuid.UUID, uuid.UUID, int64) (*fuelentry.Impact, error)

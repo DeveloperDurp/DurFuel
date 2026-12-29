@@ -9,7 +9,12 @@ values in `internal/domain` before applying them.
 - **First-full baseline:** the first full fill establishes the baseline only. It has no economy
   result because there is no preceding full interval.
 - **Partial accumulation:** partial fills remain accumulated in the open interval and are included
-  when the next full fill closes it.
+  when the next full fill closes it. Each vehicle has its own open interval, including when
+  events for multiple vehicles are interleaved.
+- **Purchase cost:** multiply each unit price by its purchased volume in the original unit before
+  converting volume to liters. For each currency, sum priced volume and spend across the interval.
+  Count the interval distance once for each currency present. An unpriced fill contributes to
+  economy only. A zero unit price still counts as a priced purchase.
 - **Missed reset:** if a full fill is recorded after a missed or unreliable interval, the next full
   fill becomes a new baseline rather than producing a misleading economy result.
 - **Trip-distance accumulation:** trip distances are summed only after each trip is validated in

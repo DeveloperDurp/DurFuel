@@ -88,9 +88,10 @@ func recordFor(entry store.ExportEntry) (csvio.Record, error) {
 	if err != nil {
 		return csvio.Record{}, err
 	}
+	_, offsetSeconds := entry.OccurredAt.Zone()
 	record := csvio.Record{
 		VehicleID: id, VehicleName: entry.VehicleName, Occurrence: occurrence,
-		LocalDate: csvio.LocalDateFromTime(entry.OccurredAt), OffsetMinutes: occurrence.OffsetSeconds() / 60,
+		LocalDate: csvio.LocalDateFromTime(entry.OccurredAt), OffsetMinutes: offsetSeconds / 60,
 		Currency: currency, Status: status, Notes: valueOrEmpty(entry.Notes), Tags: entry.Tags,
 	}
 	if err = setMeasurement(&record, entry); err != nil {

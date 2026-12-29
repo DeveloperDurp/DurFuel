@@ -33,8 +33,9 @@ func TestFuelEntryService_postgres_full_partial_full_history_and_crud(t *testing
 	last, err := service.Create(context.Background(), fixture.owner, createdVehicle.ID, fuelInput("2026-08-22T12:00:00Z", "110", "5", "full"))
 	require.NoError(t, err)
 
+	require.Equal(t, "30", last.Impact.Result.Totals.Spend["USD"].String())
 	// When the history is listed in cursor pages.
-	page, err := service.List(context.Background(), fixture.owner, createdVehicle.ID, nil, 2)
+	page, err := service.ListByTag(context.Background(), fixture.owner, createdVehicle.ID, "", nil, 2)
 
 	// Then entries are owner-scoped and ordered by occurrence, not insertion order.
 	require.NoError(t, err)
@@ -55,9 +56,9 @@ func TestFuelEntryService_postgres_full_partial_full_history_and_crud(t *testing
 	// When the first anchor is deleted with its current version.
 	impact, err := service.Delete(context.Background(), fixture.owner, createdVehicle.ID, first.ID, first.RowVersion)
 
-	// Then deletion returns an explicit recalculation warning and does not disclose another owner.
+	// Then deletion returns the recalculation time and does not disclose another owner.
 	require.NoError(t, err)
-	require.Equal(t, "history intervals were recomputed", impact.Warning)
+	require.Equal(t, fixedIntegrationClock(), impact.Until)
 	_, err = service.Get(context.Background(), fixture.other, last.ID)
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
@@ -128,7 +129,7 @@ func TestFuelEntryService_postgres_mutation_returns_recalculation_impact(t *test
 	// When the ending full entry is edited.
 	edited, err := service.Update(context.Background(), fixture.owner, createdVehicle.ID, second.ID, fuelInput("2026-08-21T12:00:00Z", "120", "10", "full"), second.RowVersion)
 
-	// Then callers receive preceding/following interval IDs and aggregate results.
+	// Then callers receive affected interval IDs and aggregate results.
 	require.NoError(t, err)
 	require.Contains(t, edited.Impact.AffectedIntervalIDs, second.ID)
 	require.NotEmpty(t, edited.Impact.Result.Intervals)
@@ -300,7 +301,7 @@ func TestFuelEntryService_postgres_missed_create_and_edit_on_odometer_vehicle(t 
 	require.Nil(t, updatedMissed.Currency)
 	require.Greater(t, updatedMissed.RowVersion, fullEntry.RowVersion)
 
-	page, err := service.List(context.Background(), fixture.owner, createdVehicle.ID, nil, 10)
+	page, err := service.ListByTag(context.Background(), fixture.owner, createdVehicle.ID, "", nil, 10)
 	require.NoError(t, err)
 	require.Len(t, page.Entries, 2)
 

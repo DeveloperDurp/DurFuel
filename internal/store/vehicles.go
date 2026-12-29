@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"gitlab.com/fueltracker/fueltracker/internal/domain"
 	"gitlab.com/fueltracker/fueltracker/internal/store/gen"
 )
 
@@ -159,19 +158,6 @@ func scanVehicleProfile(row rowScanner) (VehicleProfile, error) {
 		&profile.CreatedAt, &profile.UpdatedAt, &profile.RowVersion,
 	)
 	return profile, err
-}
-
-// Domain converts the stored vehicle identity and lifecycle to domain values.
-func (vehicle Vehicle) Domain() (domain.Vehicle, error) {
-	id, err := domain.NewVehicleID(domain.RawID(vehicle.ID.String()))
-	if err != nil {
-		return domain.Vehicle{}, err
-	}
-	status := domain.NewActiveVehicle()
-	if vehicle.ArchivedAt != nil {
-		status = domain.NewArchivedVehicle()
-	}
-	return domain.NewVehicle(id, domain.NewLiquidVehicle(), status)
 }
 
 // CreateVehicle persists an owned vehicle.

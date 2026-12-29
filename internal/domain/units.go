@@ -70,7 +70,7 @@ func NewVolumeUnit(raw RawUnit) (VolumeUnit, error) {
 	case "gal_imp":
 		return GallonsImperial, nil
 	default:
-		return 0, fieldError("volume_unit", ErrInvalidUnit, string(raw))
+		return 0, fieldError("volume_unit", ErrInvalidUnit)
 	}
 }
 
@@ -86,7 +86,7 @@ func (d Distance) ConvertTo(unit DistanceUnit) (Distance, error) {
 		return d, nil
 	}
 	if d.unit == Kilometers {
-		return Distance{value: d.value.Mul(decimalRatio(621371192, 1000000000)), unit: unit}, nil
+		return Distance{value: d.value.Mul(decimalRatio(1000000, 1609344)), unit: unit}, nil
 	}
 	return Distance{value: d.value.Mul(decimalRatio(1609344, 1000000)), unit: unit}, nil
 }
@@ -125,6 +125,12 @@ func (d Distance) Unit() DistanceUnit { return d.unit }
 // Unit returns the volume unit.
 func (v Volume) Unit() VolumeUnit { return v.unit }
 
+// Value returns the exact distance in its current unit.
+func (d Distance) Value() Decimal { return d.value }
+
+// Value returns the exact volume in its current unit.
+func (v Volume) Value() Decimal { return v.value }
+
 // NewDistanceUnit parses an explicit distance unit token.
 func NewDistanceUnit(raw RawUnit) (DistanceUnit, error) {
 	switch raw {
@@ -133,7 +139,7 @@ func NewDistanceUnit(raw RawUnit) (DistanceUnit, error) {
 	case "mi":
 		return Miles, nil
 	default:
-		return 0, fieldError("distance_unit", ErrInvalidUnit, string(raw))
+		return 0, fieldError("distance_unit", ErrInvalidUnit)
 	}
 }
 

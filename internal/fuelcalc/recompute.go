@@ -1,14 +1,14 @@
 package fuelcalc
 
 import (
-	"math/big"
+	"cmp"
 	"sort"
-	"strings"
 
 	"gitlab.com/fueltracker/fueltracker/internal/domain"
 )
 
-// Recompute derives every projection from an immutable copy of authoritative history.
+// Recompute derives projections from an immutable copy of authoritative history.
+// Invalid intervals are labeled as gaps. Keep the error return for statistics callers.
 func Recompute(events []Event, config Config) (Result, error) {
 	ordered := append([]Event(nil), events...)
 	sort.SliceStable(ordered, func(i, j int) bool {
@@ -18,23 +18,30 @@ func Recompute(events []Event, config Config) (Result, error) {
 		return ordered[i].OccurredOn.Before(ordered[j].OccurredOn)
 	})
 	result := Result{Intervals: make([]Interval, 0, len(ordered))}
-	calculator := historyCalculator{}
+	calculators := make(map[domain.VehicleID]*historyCalculator)
 	for _, event := range ordered {
-		result.Intervals = append(result.Intervals, calculator.process(event, config.Mode))
+		calculator := calculators[event.VehicleID]
+		if calculator == nil {
+			calculator = &historyCalculator{baseline: GapFirstBaseline}
+			if len(calculators) > 0 {
+				calculator.baseline = GapVehicleBoundary
+			}
+			calculators[event.VehicleID] = calculator
+		}
+		result.Intervals = append(result.Intervals, calculator.process(event, cmp.Or(event.Mode, config.Mode)))
 	}
 	result.Totals = totals(result.Intervals)
 	result.Rolling = rolling(result.Intervals, config.RollingWindow)
-	result.Periods = periods(result.Intervals, config.Period)
 	return result, nil
 }
 
 type historyCalculator struct { //nolint:govet // state fields are grouped by calculation role.
 	anchor              Event
-	accumulated         Decimal
-	accumulatedTrip     Decimal
+	accumulated         domain.Decimal
+	accumulatedTrip     domain.Decimal
+	purchases           map[string]Purchase
+	baseline            GapReason
 	tripDistanceMissing bool
-	validAnchor         bool
-	chainBroken         bool
 }
 
 func (calculator *historyCalculator) process(event Event, mode Mode) Interval {
@@ -42,92 +49,86 @@ func (calculator *historyCalculator) process(event Event, mode Mode) Interval {
 		EndingID: event.ID, VehicleID: event.VehicleID, EndedAt: event.OccurredOn,
 		Currency: event.Total.Currency(),
 	}
-	volume := decimalOf(event.Volume)
+
 	if event.Missed {
-		calculator.chainBroken = true
+		*calculator = historyCalculator{baseline: GapMissedMarker}
 		return intervalWithGap(interval, GapMissedMarker)
 	}
-	calculator.accumulated = calculator.accumulated.add(volume)
-	if mode == Trip {
-		tripDistance, err := tripDistanceOf(event.TripDistance)
-		calculator.tripDistanceMissing = calculator.tripDistanceMissing || err != nil
-		calculator.accumulatedTrip = calculator.accumulatedTrip.add(tripDistance)
+	if calculator.baseline == "" && event.Epoch != calculator.anchor.Epoch {
+		*calculator = historyCalculator{baseline: GapEpochBoundary}
 	}
-	if !isFull(event.Status) {
+	_, full := event.Status.(domain.FullFill)
+	if full {
+		defer calculator.reset(event)
+		if calculator.baseline != "" {
+			return intervalWithGap(interval, calculator.baseline)
+		}
+	} else if calculator.baseline != "" {
 		return intervalWithGap(interval, GapPartialTail)
 	}
-	if !calculator.validAnchor || calculator.chainBroken {
-		reason := GapFirstBaseline
-		if calculator.chainBroken {
-			reason = GapMissedMarker
+	volume, err := event.Volume.ConvertTo(domain.Liters)
+	if err != nil {
+		return intervalWithGap(interval, GapZeroVolume)
+	}
+	calculator.accumulated = calculator.accumulated.Add(volume.Value())
+	if code := event.Total.Currency().String(); code != "" {
+		if calculator.purchases == nil {
+			calculator.purchases = make(map[string]Purchase)
 		}
-		calculator.reset(event)
-		return intervalWithGap(interval, reason)
+		purchase := calculator.purchases[code]
+		purchase.Spend = purchase.Spend.Add(event.Total.Amount())
+		purchase.Volume = purchase.Volume.Add(volume.Value())
+		calculator.purchases[code] = purchase
 	}
-	if event.VehicleID.String() != calculator.anchor.VehicleID.String() {
-		calculator.reset(event)
-		return intervalWithGap(interval, GapVehicleBoundary)
+	if mode == Trip {
+		tripDistance, distanceErr := event.TripDistance.ConvertTo(domain.Kilometers)
+		if distanceErr != nil || event.TripDistance.Unit() == 0 {
+			calculator.tripDistanceMissing = true
+		}
+		calculator.accumulatedTrip = calculator.accumulatedTrip.Add(tripDistance.Value())
 	}
-	if event.Epoch != calculator.anchor.Epoch {
-		calculator.reset(event)
-		return intervalWithGap(interval, GapEpochBoundary)
+	if !full {
+		return intervalWithGap(interval, GapPartialTail)
 	}
-	gap := GapReason("")
 	if calculator.tripDistanceMissing {
-		gap = GapMissingDistance
+		return intervalWithGap(interval, GapMissingDistance)
 	}
-	distance := zero()
-	if gap == "" {
-		distance, gap = intervalDistance(calculator.anchor, event, mode, calculator.accumulatedTrip)
-	}
+	distance, gap := intervalDistance(calculator.anchor, event, mode, calculator.accumulatedTrip)
 	if gap != "" {
-		calculator.reset(event)
 		return intervalWithGap(interval, gap)
 	}
 	interval.StartedAt = calculator.anchor.OccurredOn
 	interval.Distance, interval.Volume = distance, calculator.accumulated
 	if calculator.accumulated.IsZero() {
-		calculator.reset(event)
 		return intervalWithGap(interval, GapZeroVolume)
 	}
-	interval.Spend = moneyAmount(event.Total)
+	interval.Purchases = calculator.purchases
+	interval.Spend = interval.Purchases[interval.Currency.String()].Spend
 	interval.Economy = ratio(distance, calculator.accumulated)
-	calculator.reset(event)
 	return interval
 }
 
 func (calculator *historyCalculator) reset(event Event) {
-	calculator.anchor = event
-	calculator.validAnchor = true
-	calculator.chainBroken = false
-	calculator.accumulated, calculator.accumulatedTrip = zero(), zero()
-	calculator.tripDistanceMissing = false
+	*calculator = historyCalculator{anchor: event}
 }
 
-func intervalDistance(previous, current Event, mode Mode, tripDistance Decimal) (Decimal, GapReason) {
+func intervalDistance(previous, current Event, mode Mode, tripDistance domain.Decimal) (domain.Decimal, GapReason) {
 	if mode == Trip {
 		return tripDistance, zeroDistance(tripDistance)
 	}
-	if previous.Odometer.Unit() == 0 {
-		return zero(), GapMissingDistance
+	before, beforeErr := previous.Odometer.ConvertTo(domain.Kilometers)
+	after, afterErr := current.Odometer.ConvertTo(domain.Kilometers)
+	if beforeErr != nil || afterErr != nil || before.Value().IsZero() || after.Value().IsZero() {
+		return domain.Decimal{}, GapMissingDistance
 	}
-	if current.Odometer.Unit() == 0 {
-		return zero(), GapMissingDistance
-	}
-	previousOdometer := canonicalDistance(previous.Odometer)
-	currentOdometer := canonicalDistance(current.Odometer)
-	before, after := previousOdometer, currentOdometer
-	if before.IsZero() || after.IsZero() {
-		return zero(), GapMissingDistance
-	}
-	distance := Decimal{rat: new(big.Rat).Sub(after.rat, before.rat)}
-	if distance.rat.Sign() < 0 {
-		return zero(), GapOdometerRollback
+	distance := after.Value().Sub(before.Value())
+	if distance.Sign() < 0 {
+		return domain.Decimal{}, GapOdometerRollback
 	}
 	return distance, zeroDistance(distance)
 }
 
-func zeroDistance(value Decimal) GapReason {
+func zeroDistance(value domain.Decimal) GapReason {
 	if value.IsZero() {
 		return GapZeroDistance
 	}
@@ -138,46 +139,3 @@ func intervalWithGap(interval Interval, reason GapReason) Interval {
 	interval.Gap = Gap{Reason: reason}
 	return interval
 }
-func isFull(status domain.FillStatus) bool { _, ok := status.(domain.FullFill); return ok }
-func decimalOf(value domain.Volume) Decimal {
-	amount := parse(value.String())
-	switch value.Unit() {
-	case domain.Liters:
-		return amount
-	case domain.GallonsUS:
-		return amount.mul(parse("3.785411784"))
-	case domain.GallonsImperial:
-		return amount.mul(parse("4.54609"))
-	default:
-		return zero()
-	}
-}
-
-func canonicalDistance(value domain.Distance) Decimal {
-	amount := parse(value.String())
-	switch value.Unit() {
-	case domain.Kilometers:
-		return amount
-	case domain.Miles:
-		return amount.mul(parse("1.609344"))
-	default:
-		return zero()
-	}
-}
-
-func tripDistanceOf(value domain.Distance) (Decimal, error) {
-	if value.Unit() == 0 {
-		return zero(), domain.ErrInvalidUnit
-	}
-	return canonicalDistance(value), nil
-}
-
-func parse(raw string) Decimal {
-	rat, ok := new(big.Rat).SetString(raw)
-	if !ok {
-		return zero()
-	}
-	return Decimal{rat: rat}
-}
-
-func moneyAmount(value domain.Money) Decimal { return parse(strings.Fields(value.String())[0]) }

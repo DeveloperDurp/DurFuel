@@ -17,15 +17,12 @@ var (
 	ErrInvalidTime = &FieldError{Code: "invalid_time"}
 	// ErrZeroDenominator identifies a division by zero.
 	ErrZeroDenominator = &FieldError{Code: "zero_denominator"}
-	// ErrUninitializedValue identifies a reachable but invalid zero value.
-	ErrUninitializedValue = &FieldError{Code: "uninitialized_value"}
 )
 
 // FieldError identifies a typed domain field failure.
 type FieldError struct {
 	Field string
 	Code  string
-	Value string
 }
 
 // Is matches field errors by stable error code.
@@ -41,6 +38,6 @@ func (e *FieldError) Error() string {
 	return fmt.Sprintf("%s: %s", e.Field, e.Code)
 }
 
-func fieldError(field string, base *FieldError, value string) error {
-	return &FieldError{Field: field, Code: base.Code, Value: value}
+func fieldError(field string, base *FieldError) error {
+	return &FieldError{Field: field, Code: base.Code}
 }

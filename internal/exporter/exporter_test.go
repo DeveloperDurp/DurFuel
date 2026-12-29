@@ -52,12 +52,14 @@ func TestStream_requires_a_store(t *testing.T) {
 func TestRecordFor_preserves_raw_text_and_vehicle_modes(t *testing.T) {
 	currency, notes, amount, unit := "USD", "'=note", "12", "mi"
 	entry := store.ExportEntry{
-		VehicleID: uuid.New(), VehicleName: "'98 Civic", Notes: &notes, OccurredAt: time.Now().UTC(),
-		Currency: &currency, FillStatus: "missed", VehicleMode: "trip", DistanceInput: &amount, DistanceUnit: &unit,
+		VehicleID: uuid.New(), VehicleName: "'98 Civic", Notes: &notes,
+		OccurredAt: time.Date(2026, 8, 23, 0, 15, 0, 0, time.FixedZone("NPT", 20700)),
+		Currency:   &currency, FillStatus: "missed", VehicleMode: "trip", DistanceInput: &amount, DistanceUnit: &unit,
 	}
 	record, err := recordFor(entry)
 	require.NoError(t, err)
 	require.Equal(t, entry.VehicleName, record.VehicleName)
+	require.Equal(t, 345, record.OffsetMinutes)
 	require.Equal(t, notes, record.Notes)
 	require.Equal(t, csvio.TrackingDistance, record.TrackingMode)
 	require.NotNil(t, record.Distance)

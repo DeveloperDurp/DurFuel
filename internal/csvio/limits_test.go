@@ -79,6 +79,7 @@ func TestCSV_Parse_rejects_malformed_decimal_date_and_currency(t *testing.T) {
 	}{
 		{"odometer", strings.Replace(roundTripCSV, ",12000,", ",bad,", 1), "odometer"},
 		{"odometer unit", strings.Replace(roundTripCSV, ",km,", ",bad,", 1), "odometer_unit"},
+		{"noncanonical odometer unit", strings.Replace(roundTripCSV, ",km,", ", KM ,", 1), "odometer_unit"},
 		{"quoted version", strings.Replace(roundTripCSV, "1,car-1", "'1,car-1", 1), "schema_version"},
 		{"quoted volume", strings.Replace(roundTripCSV, ",40,", ",'40,", 1), "volume"},
 		{"quoted offset", strings.Replace(roundTripCSV, ",-240,", ",'-240,", 1), "offset_minutes"},

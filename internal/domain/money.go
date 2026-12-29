@@ -1,6 +1,9 @@
 package domain
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 type (
 	// RawCurrency is untrusted ISO currency input.
@@ -22,19 +25,10 @@ var supportedISO4217Currencies = [...]string{
 // NewCurrency parses an ISO 4217 currency code.
 func NewCurrency(raw RawCurrency) (Currency, error) {
 	code := strings.TrimSpace(string(raw))
-	if len(code) != 3 || !isISOCurrency(code) {
-		return Currency{}, fieldError("currency", ErrInvalidCurrency, string(raw))
+	if !slices.Contains(supportedISO4217Currencies[:], code) {
+		return Currency{}, fieldError("currency", ErrInvalidCurrency)
 	}
 	return Currency{code: code}, nil
-}
-
-func isISOCurrency(code string) bool {
-	for _, supported := range supportedISO4217Currencies {
-		if code == supported {
-			return true
-		}
-	}
-	return false
 }
 
 // NewMoney parses an amount for a previously parsed currency.
@@ -54,3 +48,11 @@ func (m Money) String() string    { return m.amount.String() + " " + m.currency.
 
 // Currency returns the amount's currency.
 func (m Money) Currency() Currency { return m.currency }
+
+// Amount returns the exact amount in the original currency.
+func (m Money) Amount() Decimal { return m.amount }
+
+// Mul scales the amount without rounding or changing currency.
+func (m Money) Mul(quantity Decimal) Money {
+	return Money{amount: m.amount.Mul(quantity), currency: m.currency}
+}

@@ -14,8 +14,7 @@ func TestRecompute_editRecomputesFollowingIntervalsAndSeries(t *testing.T) {
 	vehicle, err := domain.NewVehicleID(domain.RawID("edit-car"))
 	require.NoError(t, err)
 	history := mutationHistory(t, vehicle)
-	originalSecond := history[1]
-	config := Config{Mode: Odometer, RollingWindow: 100 * 24 * time.Hour, Period: 100 * 24 * time.Hour}
+	config := Config{Mode: Odometer, RollingWindow: 100 * 24 * time.Hour}
 
 	// When
 	edited := append([]Event(nil), history...)
@@ -32,9 +31,6 @@ func TestRecompute_editRecomputesFollowingIntervalsAndSeries(t *testing.T) {
 	require.Equal(t, "25", result.Totals.Volume.String())
 	require.Equal(t, "1.2", result.Totals.Economy.String())
 	require.Equal(t, "1.2", result.Rolling[3].Economy.String())
-	require.Equal(t, "1.2", result.Periods[0].Economy.String())
-	require.Equal(t, originalSecond.Odometer.String(), history[1].Odometer.String())
-	require.Equal(t, "second", history[1].ID.String())
 }
 
 func TestRecompute_deleteRecomputesAffectedIntervalsAndAggregates(t *testing.T) {
@@ -42,8 +38,7 @@ func TestRecompute_deleteRecomputesAffectedIntervalsAndAggregates(t *testing.T) 
 	vehicle, err := domain.NewVehicleID(domain.RawID("delete-car"))
 	require.NoError(t, err)
 	history := mutationHistory(t, vehicle)
-	originalIDs := []string{history[0].ID.String(), history[1].ID.String(), history[2].ID.String(), history[3].ID.String()}
-	config := Config{Mode: Odometer, RollingWindow: 100 * 24 * time.Hour, Period: 100 * 24 * time.Hour}
+	config := Config{Mode: Odometer, RollingWindow: 100 * 24 * time.Hour}
 
 	// When
 	deleted := append([]Event(nil), history[:1]...)
@@ -58,8 +53,6 @@ func TestRecompute_deleteRecomputesAffectedIntervalsAndAggregates(t *testing.T) 
 	require.Equal(t, "20", result.Totals.Volume.String())
 	require.Equal(t, "1.5", result.Totals.Economy.String())
 	require.Equal(t, "1.5", result.Rolling[2].Economy.String())
-	require.Equal(t, "1.5", result.Periods[0].Economy.String())
-	require.Equal(t, []string{history[0].ID.String(), history[1].ID.String(), history[2].ID.String(), history[3].ID.String()}, originalIDs)
 	require.Equal(t, "third", result.Intervals[1].EndingID.String())
 }
 

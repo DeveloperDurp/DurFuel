@@ -12,30 +12,28 @@ import (
 )
 
 func TestParseEnums_accepts_every_supported_vehicle_value(t *testing.T) {
-	tests := []struct {
-		name  string
-		parse func(string) error
-		value string
-	}{
-		{"fuel type", func(value string) error { _, err := ParseFuelType(value); return err }, "liquid"},
-		{"currency", func(value string) error { _, err := ParseCurrency(value); return err }, "USD"},
-		{"distance unit km", func(value string) error { _, err := ParseDistanceUnit(value); return err }, "km"},
-		{"distance unit mi", func(value string) error { _, err := ParseDistanceUnit(value); return err }, "mi"},
-		{"volume unit liters", func(value string) error { _, err := ParseVolumeUnit(value); return err }, "l"},
-		{"volume unit us gallons", func(value string) error { _, err := ParseVolumeUnit(value); return err }, "gal_us"},
-		{"volume unit imperial gallons", func(value string) error { _, err := ParseVolumeUnit(value); return err }, "gal_imp"},
-		{"economy distance per volume", func(value string) error { _, err := ParseEconomyUnit(value); return err }, "distance_per_volume"},
-		{"economy volume per distance", func(value string) error { _, err := ParseEconomyUnit(value); return err }, "volume_per_distance"},
-		{"odometer mode", func(value string) error { _, err := ParseTrackingMode(value); return err }, "odometer"},
-		{"trip mode", func(value string) error { _, err := ParseTrackingMode(value); return err }, "trip"},
+	checkEnum(t, ParseFuelType, FuelTypeLiquid)
+	checkEnum(t, ParseCurrency, "AUD", "CAD", "CHF", "CNY", CurrencyEUR, CurrencyGBP, "HKD", "INR", "JPY", "KRW", "NOK", "NZD", "SEK", "SGD", CurrencyUSD, "ZAR")
+	checkEnum(t, ParseDistanceUnit, DistanceUnitKM, DistanceUnitMI)
+	checkEnum(t, ParseVolumeUnit, VolumeUnitL, VolumeUnitUSGallons, VolumeUnitImperialGallons)
+	checkEnum(t, ParseEconomyUnit, EconomyDistancePerVolume, EconomyVolumePerDistance)
+	checkEnum(t, ParseTrackingMode, TrackingModeOdometer, TrackingModeTrip)
+}
+
+func checkEnum[T ~string](t *testing.T, parse func(string) (T, error), values ...T) {
+	t.Helper()
+	for _, want := range values {
+		got, err := parse(string(want))
+		require.NoError(t, err)
+		require.Equal(t, want, got)
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) { require.NoError(t, test.parse(test.value)) })
+	for _, bad := range []string{"", "invalid", " " + string(values[0])} {
+		_, err := parse(bad)
+		require.Error(t, err)
 	}
 }
 
-func TestService_update_preferences_preserves_raw_history(t *testing.T) {
-	// Given a vehicle with stored entry values in their original units.
+func TestService_update_changes_display_preferences(t *testing.T) {
 	fake := newFakeRepository()
 	svc := NewService(fake, fixedClock)
 	created, err := svc.Create(context.Background(), ownerID, validInput())
@@ -47,7 +45,6 @@ func TestService_update_preferences_preserves_raw_history(t *testing.T) {
 	updated.EconomyUnit = "volume_per_distance"
 	changed, err := svc.Update(context.Background(), ownerID, created.ID, updated, created.Version)
 
-	// Then historical raw values remain untouched.
 	require.NoError(t, err)
 	require.Equal(t, DistanceUnitKM, changed.DistanceUnit)
 	require.Equal(t, VolumeUnitL, changed.VolumeUnit)
@@ -111,7 +108,9 @@ func TestService_retire_hides_active_defaults_and_reactivate_restores_them(t *te
 	require.NoError(t, err)
 	require.True(t, retired.Retired)
 	require.Empty(t, active)
-	require.NoError(t, err)
+	retiredRead, readErr := svc.Get(t.Context(), ownerID, created.ID)
+	require.NoError(t, readErr)
+	require.True(t, retiredRead.Retired)
 
 	// When it is reactivated with the returned version.
 	activeVehicle, err := svc.Reactivate(context.Background(), ownerID, created.ID, retired.Version)
@@ -192,7 +191,7 @@ func (f *fakeRepository) UpdateVehicleProfile(ctx context.Context, profile store
 	if current.RowVersion != expectedVersion {
 		return store.VehicleProfile{}, store.ErrConflict
 	}
-	profile.RowVersion++
+	profile.RowVersion = current.RowVersion + 1
 	f.vehicles[profile.ID] = profile
 	if epoch != nil {
 		f.epochs = append(f.epochs, *epoch)
@@ -249,4 +248,46 @@ func TestService_changeMode_enforces_version_and_updateWithMode_is_atomic(t *tes
 	require.Equal(t, TrackingMode("odometer"), updated.Mode)
 	require.Equal(t, concurrent.Version+1, updated.Version)
 	require.Equal(t, epochsBefore+1, len(repo.epochs))
+}
+
+func TestService_validatesTimezone(t *testing.T) {
+	input := validInput()
+	svc := NewService(newFakeRepository(), fixedClock)
+	for _, zone := range []string{"", " ", "Local", " Local "} {
+		input.Timezone = zone
+		_, err := svc.Create(t.Context(), ownerID, input)
+		require.Error(t, err, zone)
+	}
+	input.Timezone = " UTC "
+	created, err := svc.Create(t.Context(), ownerID, input)
+	require.NoError(t, err)
+	require.Equal(t, "UTC", created.Timezone)
+}
+
+func TestService_updateChecksInputAndVersionBeforeConfirmation(t *testing.T) {
+	svc := NewService(newFakeRepository(), fixedClock)
+	input := validInput()
+	created, err := svc.Create(t.Context(), ownerID, input)
+	require.NoError(t, err)
+	input.Mode = "unknown"
+	_, err = svc.Update(t.Context(), ownerID, created.ID, input, created.Version)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrConfirmationRequired)
+	input.Mode = "trip"
+	_, err = svc.Update(t.Context(), ownerID, created.ID, input, created.Version+1)
+	require.ErrorIs(t, err, store.ErrConflict)
+	_, err = svc.Update(t.Context(), ownerID, created.ID, input, created.Version)
+	require.ErrorIs(t, err, ErrConfirmationRequired)
+}
+
+func TestService_updateAdvancesVersionOnEveryWrite(t *testing.T) {
+	svc := NewService(newFakeRepository(), fixedClock)
+	current, err := svc.Create(t.Context(), ownerID, validInput())
+	require.NoError(t, err)
+	for range 2 {
+		next, updateErr := svc.Update(t.Context(), ownerID, current.ID, validInput(), current.Version)
+		require.NoError(t, updateErr)
+		require.Equal(t, current.Version+1, next.Version)
+		current = next
+	}
 }

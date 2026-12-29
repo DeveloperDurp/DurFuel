@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -284,7 +285,7 @@ func (r *webEntryRepository) DuplicateExists(context.Context, uuid.UUID, uuid.UU
 	return r.duplicate, nil
 }
 
-func (r *webEntryRepository) CreateEntry(_ context.Context, input store.EntryInput) (store.Entry, error) {
+func (r *webEntryRepository) CreateEntryTransactional(_ context.Context, input store.EntryInput) (store.Entry, error) {
 	r.created = true
 	entry := store.Entry{ID: input.ID, UserID: input.UserID, VehicleID: input.VehicleID, OccurredAt: input.OccurredAt, FillStatus: input.FillStatus, VehicleMode: input.VehicleMode, DistanceInput: input.DistanceInput, DistanceUnit: input.DistanceUnit, Volume: input.Volume, VolumeUnit: input.VolumeUnit, UnitPrice: input.UnitPrice, Currency: input.Currency, Notes: input.Notes, Tags: append([]string(nil), input.Tags...), RowVersion: 1}
 	r.entries = append(r.entries, entry)
@@ -300,17 +301,20 @@ func (r *webEntryRepository) GetEntry(_ context.Context, ownerID, entryID uuid.U
 	return store.Entry{}, store.ErrNotFound
 }
 
-func (r *webEntryRepository) ListEntries(_ context.Context, ownerID, vehicleID uuid.UUID, _ *store.Cursor, limit int32) ([]store.Entry, error) {
-	entries := make([]store.Entry, 0, limit)
+func (r *webEntryRepository) ListEntriesByTag(_ context.Context, ownerID, vehicleID uuid.UUID, tag string, _ *store.Cursor, limit int32) ([]store.Entry, error) {
+	result := make([]store.Entry, 0, len(r.entries))
 	for _, entry := range r.entries {
-		if entry.UserID == ownerID && entry.VehicleID == vehicleID {
-			entries = append(entries, entry)
+		if entry.UserID == ownerID && entry.VehicleID == vehicleID && (tag == "" || slices.ContainsFunc(entry.Tags, func(item string) bool { return strings.EqualFold(item, tag) })) {
+			result = append(result, entry)
+			if len(result) == int(limit) {
+				break
+			}
 		}
 	}
-	return entries, nil
+	return result, nil
 }
 
-func (r *webEntryRepository) UpdateEntryAndGet(_ context.Context, input store.EntryInput, version int64) (store.Entry, error) {
+func (r *webEntryRepository) UpdateEntryTransactional(_ context.Context, input store.EntryInput, version int64) (store.Entry, error) {
 	if r.updateErr != nil {
 		return store.Entry{}, r.updateErr
 	}
@@ -334,7 +338,7 @@ func (r *webEntryRepository) UpdateEntryAndGet(_ context.Context, input store.En
 	return store.Entry{}, store.ErrNotFound
 }
 
-func (r *webEntryRepository) DeleteEntryAndGet(_ context.Context, _ uuid.UUID, _ uuid.UUID, _ uuid.UUID, version int64) (store.Entry, error) {
+func (r *webEntryRepository) DeleteEntryTransactional(_ context.Context, _ uuid.UUID, _ uuid.UUID, _ uuid.UUID, version int64) (store.Entry, error) {
 	if version != 4 {
 		return store.Entry{}, store.ErrNotFound
 	}
@@ -346,3 +350,25 @@ func (r *webEntryRepository) ListStatsInputs(context.Context, uuid.UUID, uuid.UU
 }
 
 func text(value string) *string { return &value }
+
+func (r *webEntryRepository) GetVehicleEntryContext(context.Context, uuid.UUID, uuid.UUID) (store.EntryContext, error) {
+	return store.EntryContext{Mode: "odometer"}, nil
+}
+
+func (r *webEntryRepository) GetEntryEpoch(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, error) {
+	return uuid.Nil, nil
+}
+
+func (r *webEntryRepository) ListUserTags(context.Context, uuid.UUID) ([]store.Tag, error) {
+	return nil, nil
+}
+
+func (r *webEntryRepository) ListVehicleTags(context.Context, uuid.UUID, uuid.UUID) ([]store.Tag, error) {
+	return nil, nil
+}
+
+func (r *webEntryRepository) CreateEntryRolloverTransactional(
+	context.Context, store.EntryInput, string, time.Time,
+) (store.Entry, error) {
+	return store.Entry{}, store.ErrNotFound
+}

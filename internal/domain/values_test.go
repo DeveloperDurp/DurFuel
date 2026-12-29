@@ -99,73 +99,6 @@ func TestCurrency_domain_set_matches_database_check(t *testing.T) {
 	}
 }
 
-func TestRatioOfTotals_zero_values_return_typed_errors(t *testing.T) {
-	// Given
-	inputs := []struct {
-		distance Distance
-		volume   Volume
-	}{
-		{},
-		{distance: Distance{}, volume: Volume{value: Decimal{value: decimalRatio(1, 1).value}, unit: Liters}},
-	}
-	for _, input := range inputs {
-		// When
-		_, err := RatioOfTotals(input.distance, input.volume)
-		// Then
-		var fieldErr *FieldError
-		if !errors.As(err, &fieldErr) {
-			t.Fatalf("error = %v, want typed error", err)
-		}
-	}
-}
-
-func TestSmartConstructors_cover_ids_money_vehicle_and_variants(t *testing.T) {
-	// Given
-	constructors := []func() error{
-		func() error { _, err := NewVehicleID("vehicle-1"); return err },
-		func() error { _, err := NewFillID("fill-1"); return err },
-		func() error { _, err := NewTripID("trip-1"); return err },
-		func() error {
-			currency, err := NewCurrency("USD")
-			if err != nil {
-				return err
-			}
-			_, err = NewMoney("1.25", currency)
-			return err
-		},
-		func() error {
-			id, err := NewVehicleID("vehicle-1")
-			if err != nil {
-				return err
-			}
-			_, err = NewVehicle(id, NewLiquidVehicle(), NewActiveVehicle())
-			return err
-		},
-		func() error {
-			if NewDistancePerVolume() == nil || NewVolumePerDistance() == nil {
-				return ErrEmptyValue
-			}
-			return nil
-		},
-		func() error {
-			if NewFullFill() == nil || NewPartialFill() == nil {
-				return ErrEmptyValue
-			}
-			return nil
-		},
-	}
-	for index, construct := range constructors {
-		t.Run(string(rune('a'+index)), func(t *testing.T) {
-			// When
-			err := construct()
-			// Then
-			if err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
-}
-
 func TestConversions_reject_invalid_target_units(t *testing.T) {
 	// Given
 	distance, err := NewDistance("1", Kilometers)
@@ -251,28 +184,7 @@ func TestOccurrenceTime_requires_zone_and_offset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if occurrence.OffsetSeconds() != 3600 || occurrence.Zone() != "BST" {
-		t.Fatalf("occurrence = %s %d, want BST +3600", occurrence.Zone(), occurrence.OffsetSeconds())
-	}
-}
-
-func TestFuelEconomy_uses_ratio_of_totals(t *testing.T) {
-	// Given
-	distance, err := NewDistance("300", Kilometers)
-	if err != nil {
-		t.Fatal(err)
-	}
-	volume, err := NewVolume("20", Liters)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// When
-	economy, err := RatioOfTotals(distance, volume)
-	// Then
-	if err != nil {
-		t.Fatal(err)
-	}
-	if economy.String() != "15" {
-		t.Fatalf("economy = %s, want 15", economy)
+	if name, offset := occurrence.Time().Zone(); name != "BST" || offset != 3600 {
+		t.Fatalf("occurrence = %s %d, want BST +3600", name, offset)
 	}
 }

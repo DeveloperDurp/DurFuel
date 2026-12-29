@@ -54,10 +54,9 @@ type Entry struct {
 
 // Impact describes intervals and aggregates affected by a mutation.
 type Impact struct {
-	Warning                                                         string
-	From, Until                                                     time.Time
-	Result                                                          *fuelcalc.Result
-	AffectedIntervalIDs, PrecedingIntervalIDs, FollowingIntervalIDs []uuid.UUID
+	Until               time.Time
+	Result              *fuelcalc.Result
+	AffectedIntervalIDs []uuid.UUID
 }
 
 // Page is a cursor-paginated fuel-entry result.
@@ -69,10 +68,15 @@ type Page struct {
 // Repository defines the owner-scoped persistence seam used by Service.
 type Repository interface {
 	DuplicateExists(context.Context, uuid.UUID, uuid.UUID, time.Time) (bool, error)
-	CreateEntry(context.Context, store.EntryInput) (store.Entry, error)
+	CreateEntryTransactional(context.Context, store.EntryInput) (store.Entry, error)
 	GetEntry(context.Context, uuid.UUID, uuid.UUID) (store.Entry, error)
-	ListEntries(context.Context, uuid.UUID, uuid.UUID, *store.Cursor, int32) ([]store.Entry, error)
-	UpdateEntryAndGet(context.Context, store.EntryInput, int64) (store.Entry, error)
-	DeleteEntryAndGet(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, int64) (store.Entry, error)
+	ListEntriesByTag(context.Context, uuid.UUID, uuid.UUID, string, *store.Cursor, int32) ([]store.Entry, error)
+	ListUserTags(context.Context, uuid.UUID) ([]store.Tag, error)
+	ListVehicleTags(context.Context, uuid.UUID, uuid.UUID) ([]store.Tag, error)
+	GetVehicleEntryContext(context.Context, uuid.UUID, uuid.UUID) (store.EntryContext, error)
+	GetEntryEpoch(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, error)
+	CreateEntryRolloverTransactional(context.Context, store.EntryInput, string, time.Time) (store.Entry, error)
+	UpdateEntryTransactional(context.Context, store.EntryInput, int64) (store.Entry, error)
+	DeleteEntryTransactional(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, int64) (store.Entry, error)
 	ListStatsInputs(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time) ([]store.StatsInput, error)
 }

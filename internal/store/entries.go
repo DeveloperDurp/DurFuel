@@ -167,6 +167,7 @@ func (s *Store) DeleteEntry(ctx context.Context, ownerID, vehicleID, entryID uui
 
 // StatsInput contains authoritative fields needed by statistics calculations.
 type StatsInput struct {
+	VehicleID     uuid.UUID
 	OccurredAt    time.Time
 	DistanceInput *string
 	DistanceUnit  *string
@@ -198,7 +199,7 @@ func (s *Store) ListStatsInputs(
 			epochID = uuid.UUID(row.EpochID.Bytes)
 		}
 		result = append(result, StatsInput{
-			ID: row.ID, EpochID: epochID, OccurredAt: row.OccurredAt, FillStatus: row.FillStatus,
+			ID: row.ID, VehicleID: vehicleID, EpochID: epochID, OccurredAt: row.OccurredAt, FillStatus: row.FillStatus,
 			VehicleMode: row.VehicleMode, DistanceInput: stringPtr(valueText(row.DistanceInput)),
 			DistanceUnit: row.DistanceUnit, Volume: stringPtr(valueText(row.Volume)),
 			VolumeUnit: row.VolumeUnit, UnitPrice: stringPtr(valueText(row.UnitPrice)),
@@ -239,6 +240,7 @@ func (s *Store) ListActiveVehicleEntries(
 		if epochID.Valid {
 			item.EpochID = uuid.UUID(epochID.Bytes)
 		}
+		item.StatsInput.VehicleID = item.VehicleID
 		result = append(result, item)
 	}
 	if rowsErr := rows.Err(); rowsErr != nil {

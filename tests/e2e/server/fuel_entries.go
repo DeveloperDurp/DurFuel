@@ -43,7 +43,7 @@ func (f *fakeFuelEntries) DuplicateExists(_ context.Context, _ uuid.UUID, _ uuid
 	return f.duplicate, nil
 }
 
-func (f *fakeFuelEntries) CreateEntry(_ context.Context, input store.EntryInput) (store.Entry, error) {
+func (f *fakeFuelEntries) CreateEntryTransactional(_ context.Context, input store.EntryInput) (store.Entry, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	entry := entryFromInput(input, 1)
@@ -61,29 +61,7 @@ func (f *fakeFuelEntries) GetEntry(_ context.Context, ownerID, entryID uuid.UUID
 	return entry, nil
 }
 
-func (f *fakeFuelEntries) ListEntries(
-	_ context.Context, ownerID, vehicleID uuid.UUID, cursor *store.Cursor, limit int32,
-) ([]store.Entry, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	entries := make([]store.Entry, 0, len(f.entries))
-	for _, entry := range f.entries {
-		if entry.UserID != ownerID || entry.VehicleID != vehicleID {
-			continue
-		}
-		if cursor != nil && !entry.OccurredAt.Before(cursor.OccurredAt) {
-			continue
-		}
-		entries = append(entries, entry)
-	}
-	sort.Slice(entries, func(left, right int) bool { return entries[left].OccurredAt.After(entries[right].OccurredAt) })
-	if limit > 0 && len(entries) > int(limit) {
-		entries = entries[:int(limit)]
-	}
-	return entries, nil
-}
-
-func (f *fakeFuelEntries) UpdateEntryAndGet(
+func (f *fakeFuelEntries) UpdateEntryTransactional(
 	_ context.Context, input store.EntryInput, version int64,
 ) (store.Entry, error) {
 	f.mu.Lock()
@@ -97,7 +75,7 @@ func (f *fakeFuelEntries) UpdateEntryAndGet(
 	return updated, nil
 }
 
-func (f *fakeFuelEntries) DeleteEntryAndGet(
+func (f *fakeFuelEntries) DeleteEntryTransactional(
 	_ context.Context, ownerID, vehicleID, entryID uuid.UUID, version int64,
 ) (store.Entry, error) {
 	f.mu.Lock()
@@ -121,10 +99,10 @@ func (f *fakeFuelEntries) ListStatsInputs(
 			continue
 		}
 		inputs = append(inputs, store.StatsInput{
-			ID: entry.ID, EpochID: uuid.Nil, OccurredAt: entry.OccurredAt,
+			ID: entry.ID, VehicleID: entry.VehicleID, EpochID: uuid.Nil, OccurredAt: entry.OccurredAt,
 			FillStatus: entry.FillStatus, VehicleMode: entry.VehicleMode,
 			DistanceInput: entry.DistanceInput, DistanceUnit: entry.DistanceUnit,
-			Volume: entry.Volume, VolumeUnit: entry.VolumeUnit,
+			Volume: entry.Volume, VolumeUnit: entry.VolumeUnit, UnitPrice: entry.UnitPrice, Currency: entry.Currency,
 		})
 	}
 	return inputs, nil
@@ -142,7 +120,7 @@ func (f *fakeFuelEntries) ListActiveVehicleEntries(
 		}
 		result = append(result, store.DashboardEntry{
 			StatsInput: store.StatsInput{
-				ID: entry.ID, EpochID: f.epoch,
+				ID: entry.ID, VehicleID: entry.VehicleID, EpochID: f.epoch,
 				OccurredAt: entry.OccurredAt, FillStatus: entry.FillStatus,
 				VehicleMode: entry.VehicleMode, DistanceInput: entry.DistanceInput,
 				DistanceUnit: entry.DistanceUnit, Volume: entry.Volume,
@@ -323,4 +301,10 @@ func seedLongNicknameEntry(f *fakeFuelEntries, owner, vehicleID uuid.UUID) {
 		DistanceInput: str("15000"), DistanceUnit: str("mi"), Volume: str("10.00"), VolumeUnit: str("gal_us"),
 		UnitPrice: str("3.65"), Currency: str("USD"), RowVersion: 1,
 	}
+}
+
+func (f *fakeFuelEntries) CreateEntryRolloverTransactional(
+	context.Context, store.EntryInput, string, time.Time,
+) (store.Entry, error) {
+	return store.Entry{}, store.ErrNotFound
 }

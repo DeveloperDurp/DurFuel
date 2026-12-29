@@ -1,28 +1,30 @@
 package fuelcalc
 
 import (
-	"sort"
 	"time"
+
+	"gitlab.com/fueltracker/fueltracker/internal/domain"
 )
 
 func totals(intervals []Interval) Totals {
 	result := Totals{
-		DistanceByCurrency: map[string]Decimal{},
-		VolumeByCurrency:   map[string]Decimal{},
-		Spend:              map[string]Decimal{},
-		PricePerVolume:     map[string]Decimal{},
-		CostPerDistance:    map[string]Decimal{},
+		DistanceByCurrency: map[string]domain.Decimal{},
+		VolumeByCurrency:   map[string]domain.Decimal{},
+		Spend:              map[string]domain.Decimal{},
+		PricePerVolume:     map[string]domain.Decimal{},
+		CostPerDistance:    map[string]domain.Decimal{},
 	}
 	for _, interval := range intervals {
 		if !interval.Gap.Valid() {
 			continue
 		}
-		result.Distance = result.Distance.add(interval.Distance)
-		result.Volume = result.Volume.add(interval.Volume)
-		code := interval.Currency.String()
-		result.DistanceByCurrency[code] = result.DistanceByCurrency[code].add(interval.Distance)
-		result.VolumeByCurrency[code] = result.VolumeByCurrency[code].add(interval.Volume)
-		result.Spend[code] = result.Spend[code].add(interval.Spend)
+		result.Distance = result.Distance.Add(interval.Distance)
+		result.Volume = result.Volume.Add(interval.Volume)
+		for code, purchase := range interval.Purchases {
+			result.DistanceByCurrency[code] = result.DistanceByCurrency[code].Add(interval.Distance)
+			result.VolumeByCurrency[code] = result.VolumeByCurrency[code].Add(purchase.Volume)
+			result.Spend[code] = result.Spend[code].Add(purchase.Spend)
+		}
 	}
 	result.Economy = ratio(result.Distance, result.Volume)
 	for code, spend := range result.Spend {
@@ -36,19 +38,19 @@ func rolling(intervals []Interval, window time.Duration) []SeriesPoint {
 	if window <= 0 {
 		return nil
 	}
-	points := make([]SeriesPoint, 0)
+	points := make([]SeriesPoint, 0, len(intervals))
 	for _, ending := range intervals {
 		if !ending.Gap.Valid() {
 			points = append(points, SeriesPoint{At: ending.EndedAt, VehicleID: ending.VehicleID, Gap: ending.Gap})
 			continue
 		}
 		point := SeriesPoint{At: ending.EndedAt, VehicleID: ending.VehicleID}
+		windowStart := ending.EndedAt.Add(-window)
 		for _, candidate := range intervals {
-			windowStart := ending.EndedAt.Add(-window)
 			withinWindow := !candidate.EndedAt.Before(windowStart) && !candidate.EndedAt.After(ending.EndedAt)
-			if candidate.Gap.Valid() && candidate.VehicleID.String() == ending.VehicleID.String() && withinWindow {
-				point.Distance = point.Distance.add(candidate.Distance)
-				point.Volume = point.Volume.add(candidate.Volume)
+			if candidate.Gap.Valid() && candidate.VehicleID == ending.VehicleID && withinWindow {
+				point.Distance = point.Distance.Add(candidate.Distance)
+				point.Volume = point.Volume.Add(candidate.Volume)
 			}
 		}
 		point.Economy = ratio(point.Distance, point.Volume)
@@ -57,31 +59,10 @@ func rolling(intervals []Interval, window time.Duration) []SeriesPoint {
 	return points
 }
 
-func periods(intervals []Interval, period time.Duration) []PeriodBucket {
-	if period <= 0 {
-		return nil
+func ratio(numerator, denominator domain.Decimal) domain.Decimal {
+	value, err := numerator.Div(denominator)
+	if err != nil {
+		return domain.Decimal{}
 	}
-	byStart := map[time.Time]PeriodBucket{}
-	for _, interval := range intervals {
-		if !interval.Gap.Valid() {
-			continue
-		}
-		start := interval.EndedAt.UTC().Truncate(period)
-		bucket := byStart[start]
-		if bucket.Start.IsZero() {
-			bucket = PeriodBucket{Start: start, Spend: map[string]Decimal{}}
-		}
-		bucket.Distance = bucket.Distance.add(interval.Distance)
-		bucket.Volume = bucket.Volume.add(interval.Volume)
-		code := interval.Currency.String()
-		bucket.Spend[code] = bucket.Spend[code].add(interval.Spend)
-		bucket.Economy = ratio(bucket.Distance, bucket.Volume)
-		byStart[start] = bucket
-	}
-	result := make([]PeriodBucket, 0, len(byStart))
-	for _, bucket := range byStart {
-		result = append(result, bucket)
-	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Start.Before(result[j].Start) })
-	return result
+	return value
 }
