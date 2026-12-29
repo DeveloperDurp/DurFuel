@@ -32,7 +32,7 @@ func (s *Store) AccountRepositories() account.Repositories {
 func (a accountUserStore) CreateWithVerification(ctx context.Context, user account.User, token auth.TokenRecord) error {
 	return a.store.InTransaction(ctx, func(txContext context.Context, txStore *Store) error {
 		userID := uuid.MustParse(string(user.ID))
-		_, err := txStore.q.CreateUser(txContext, gen.CreateUserParams{
+		err := txStore.q.CreateUser(txContext, gen.CreateUserParams{
 			ID: userID, Email: user.Email.String(), PasswordHash: user.Password.String(),
 		})
 		if err != nil {

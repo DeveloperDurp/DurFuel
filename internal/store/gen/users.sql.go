@@ -13,101 +13,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const createToken = `-- name: CreateToken :one
-INSERT INTO personal_access_tokens (id, user_id, token_hash, name, expires_at) VALUES ($1, $2, $3, $4, $5) RETURNING id, user_id, token_hash, name, expires_at, revoked_at, created_at, last_used_at, row_version
-`
-
-type CreateTokenParams struct {
-	ID        uuid.UUID
-	UserID    uuid.UUID
-	TokenHash []byte
-	Name      string
-	ExpiresAt pgtype.Timestamptz
-}
-
-func (q *Queries) CreateToken(ctx context.Context, arg CreateTokenParams) (PersonalAccessToken, error) {
-	row := q.db.QueryRow(ctx, createToken,
-		arg.ID,
-		arg.UserID,
-		arg.TokenHash,
-		arg.Name,
-		arg.ExpiresAt,
-	)
-	var i PersonalAccessToken
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.TokenHash,
-		&i.Name,
-		&i.ExpiresAt,
-		&i.RevokedAt,
-		&i.CreatedAt,
-		&i.LastUsedAt,
-		&i.RowVersion,
-	)
-	return i, err
-}
-
-const createUser = `-- name: CreateUser :one
-INSERT INTO users (id, email, password_hash, display_name) VALUES ($1, $2, $3, $4) RETURNING id, email, password_hash, verified_at, display_name, created_at, updated_at, row_version
+const createUser = `-- name: CreateUser :exec
+INSERT INTO users (id, email, password_hash) VALUES ($1, $2, $3)
 `
 
 type CreateUserParams struct {
 	ID           uuid.UUID
 	Email        string
 	PasswordHash string
-	DisplayName  *string
 }
 
-func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
-	row := q.db.QueryRow(ctx, createUser,
-		arg.ID,
-		arg.Email,
-		arg.PasswordHash,
-		arg.DisplayName,
-	)
-	var i User
-	err := row.Scan(
-		&i.ID,
-		&i.Email,
-		&i.PasswordHash,
-		&i.VerifiedAt,
-		&i.DisplayName,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.RowVersion,
-	)
-	return i, err
-}
-
-const getToken = `-- name: GetToken :one
-SELECT id, user_id, token_hash, name, expires_at, revoked_at, created_at, last_used_at, row_version FROM personal_access_tokens WHERE id = $1 AND user_id = $2
-`
-
-type GetTokenParams struct {
-	ID     uuid.UUID
-	UserID uuid.UUID
-}
-
-func (q *Queries) GetToken(ctx context.Context, arg GetTokenParams) (PersonalAccessToken, error) {
-	row := q.db.QueryRow(ctx, getToken, arg.ID, arg.UserID)
-	var i PersonalAccessToken
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.TokenHash,
-		&i.Name,
-		&i.ExpiresAt,
-		&i.RevokedAt,
-		&i.CreatedAt,
-		&i.LastUsedAt,
-		&i.RowVersion,
-	)
-	return i, err
+func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
+	_, err := q.db.Exec(ctx, createUser, arg.ID, arg.Email, arg.PasswordHash)
+	return err
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, email, password_hash, verified_at, display_name, created_at, updated_at, row_version FROM users WHERE id = $1
+SELECT id, email, password_hash, display_name, created_at, updated_at, row_version, verified_at FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
@@ -117,17 +39,17 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.ID,
 		&i.Email,
 		&i.PasswordHash,
-		&i.VerifiedAt,
 		&i.DisplayName,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RowVersion,
+		&i.VerifiedAt,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, password_hash, verified_at, display_name, created_at, updated_at, row_version FROM users WHERE lower(email) = lower($1)
+SELECT id, email, password_hash, display_name, created_at, updated_at, row_version, verified_at FROM users WHERE lower(email) = lower($1)
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (User, error) {
@@ -137,37 +59,13 @@ func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (User, error
 		&i.ID,
 		&i.Email,
 		&i.PasswordHash,
-		&i.VerifiedAt,
 		&i.DisplayName,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RowVersion,
+		&i.VerifiedAt,
 	)
 	return i, err
-}
-
-const revokeToken = `-- name: RevokeToken :execrows
-UPDATE personal_access_tokens SET revoked_at = $3, row_version = row_version + 1 WHERE id = $1 AND user_id = $2 AND row_version = $4
-`
-
-type RevokeTokenParams struct {
-	ID         uuid.UUID
-	UserID     uuid.UUID
-	RevokedAt  pgtype.Timestamptz
-	RowVersion int64
-}
-
-func (q *Queries) RevokeToken(ctx context.Context, arg RevokeTokenParams) (int64, error) {
-	result, err := q.db.Exec(ctx, revokeToken,
-		arg.ID,
-		arg.UserID,
-		arg.RevokedAt,
-		arg.RowVersion,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }
 
 const setUserVerified = `-- name: SetUserVerified :execrows

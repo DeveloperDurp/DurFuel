@@ -1,7 +1,7 @@
 version: "2"
 sql:
   - engine: postgresql
-    schema: db/schema.sql
+    schema: db/migrations
     queries: db/queries
     gen:
       go:
@@ -9,7 +9,8 @@ sql:
         out: internal/store/gen
         sql_package: pgx/v5
         emit_json_tags: false
-        emit_interface: true
+        emit_interface: false
+        omit_unused_structs: true
         emit_empty_slices: true
         emit_pointers_for_null_types: true
         overrides:

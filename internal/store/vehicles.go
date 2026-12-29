@@ -11,6 +11,36 @@ import (
 	"gitlab.com/fueltracker/fueltracker/internal/store/gen"
 )
 
+// VehicleProfile is the owner-scoped vehicle configuration stored separately from fuel entries.
+type VehicleProfile struct {
+	UpdatedAt    time.Time
+	CreatedAt    time.Time
+	ArchivedAt   *time.Time
+	Model        *string
+	Make         *string
+	ModelYear    *int
+	DistanceUnit string
+	Nickname     string
+	FuelType     string
+	Currency     string
+	VolumeUnit   string
+	EconomyUnit  string
+	Timezone     string
+	Mode         string
+	RowVersion   int64
+	UserID       uuid.UUID
+	ID           uuid.UUID
+}
+
+// CalculationEpoch records a confirmed tracking-mode interval.
+type CalculationEpoch struct {
+	StartedAt time.Time
+	Mode      string
+	ID        uuid.UUID
+	VehicleID uuid.UUID
+	UserID    uuid.UUID
+}
+
 const vehicleProfileColumns = `id, user_id, nickname, make, model, model_year, fuel_type, currency,
 distance_unit, volume_unit, economy_unit, timezone, mode, archived_at, created_at, updated_at, row_version`
 
@@ -160,79 +190,15 @@ func scanVehicleProfile(row rowScanner) (VehicleProfile, error) {
 	return profile, err
 }
 
-// CreateVehicle persists an owned vehicle.
-func (s *Store) CreateVehicle(ctx context.Context, vehicle Vehicle) (Vehicle, error) {
-	row, err := s.q.CreateVehicle(ctx, gen.CreateVehicleParams{
-		ID: vehicle.ID, UserID: vehicle.UserID, Name: vehicle.Name,
-		Mode: vehicle.Mode,
-	})
-	if err != nil {
-		return Vehicle{}, mapError("create vehicle", err)
-	}
-	return vehicleFromCreateRow(row), nil
-}
-
 // GetVehicle returns a vehicle only for its owner.
 func (s *Store) GetVehicle(ctx context.Context, ownerID, vehicleID uuid.UUID) (Vehicle, error) {
 	row, err := s.q.GetVehicle(ctx, gen.GetVehicleParams{ID: vehicleID, UserID: ownerID})
 	if err != nil {
 		return Vehicle{}, mapError("get vehicle", err)
 	}
-	return vehicleFromGetRow(row), nil
-}
-
-// ListVehicles returns vehicles owned by ownerID.
-func (s *Store) ListVehicles(ctx context.Context, ownerID uuid.UUID, limit int32) ([]Vehicle, error) {
-	rows, err := s.q.ListVehicles(ctx, gen.ListVehiclesParams{UserID: ownerID, Limit: limit})
-	if err != nil {
-		return nil, mapError("list vehicles", err)
-	}
-	vehicles := make([]Vehicle, 0, len(rows))
-	for _, row := range rows {
-		vehicles = append(vehicles, vehicleFromListRow(row))
-	}
-	return vehicles, nil
-}
-
-// UpdateVehicle changes an owned vehicle when version matches.
-func (s *Store) UpdateVehicle(
-	ctx context.Context, ownerID, vehicleID uuid.UUID, name string,
-	archivedAt *time.Time, version int64,
-) error {
-	rows, err := s.q.UpdateVehicle(ctx, gen.UpdateVehicleParams{
-		ID: vehicleID, UserID: ownerID, Name: name,
-		ArchivedAt: nullableTime(archivedAt), RowVersion: version,
-	})
-	if err != nil {
-		return mapError("update vehicle", err)
-	}
-	if rows == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-func vehicleFromCreateRow(row gen.Vehicle) Vehicle {
 	return Vehicle{
 		ID: row.ID, UserID: row.UserID, Name: row.Name, Mode: row.Mode,
 		EpochStartedAt: row.TrackingEpochStartedAt, ArchivedAt: timeValue(row.ArchivedAt),
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, RowVersion: row.RowVersion,
-	}
-}
-
-func vehicleFromGetRow(row gen.Vehicle) Vehicle {
-	return Vehicle{
-		ID: row.ID, UserID: row.UserID, Name: row.Name, Mode: row.Mode,
-		EpochStartedAt: row.TrackingEpochStartedAt, ArchivedAt: timeValue(row.ArchivedAt),
-		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, RowVersion: row.RowVersion,
-	}
-}
-
-func vehicleFromListRow(row gen.Vehicle) Vehicle {
-	return Vehicle{
-		ID: row.ID, UserID: row.UserID, Name: row.Name, Mode: row.Mode,
-		EpochStartedAt: row.TrackingEpochStartedAt, ArchivedAt: timeValue(row.ArchivedAt),
-		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
-		RowVersion: row.RowVersion,
-	}
+	}, nil
 }

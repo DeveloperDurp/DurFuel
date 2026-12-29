@@ -71,6 +71,11 @@ func (s *Store) CompleteIdempotency(
 	return nil
 }
 
+// DeleteExpiredIdempotency removes responses past their retention time.
+func (s *Store) DeleteExpiredIdempotency(ctx context.Context, now time.Time) error {
+	return mapError("delete expired idempotency responses", s.q.DeleteExpiredIdempotency(ctx, now))
+}
+
 func decodeHeaders(raw []byte) http.Header {
 	if len(raw) == 0 {
 		return http.Header{}

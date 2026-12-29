@@ -1,10 +1,5 @@
 -- name: CreateSession :one
 INSERT INTO sessions (id, user_id, session_token_hash, expires_at) VALUES ($1, $2, $3, $4) RETURNING id, user_id, session_token_hash, expires_at, revoked_at, created_at, last_seen_at, row_version;
--- name: GetActiveSession :one
-SELECT id, user_id, session_token_hash, expires_at, revoked_at, created_at, last_seen_at, row_version FROM sessions WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > $3;
--- name: RevokeSession :execrows
-UPDATE sessions SET revoked_at = $3, row_version = row_version + 1 WHERE id = $1 AND user_id = $2 AND row_version = $4;
-
 -- name: GetAuthSession :one
 SELECT id, user_id, session_token_hash, expires_at, revoked_at, created_at, last_seen_at, row_version
 FROM sessions

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"gitlab.com/fueltracker/fueltracker/internal/clock"
@@ -56,10 +55,7 @@ func TestPostgresIdempotency_20ConcurrentCreatesPersistOneResource(t *testing.T)
 		}
 		if result.Result.Owner {
 			ownerCount++
-			_, err := fixture.pool.CreateVehicle(context.Background(), store.Vehicle{
-				ID: uuid.New(), UserID: fixture.owner, Name: "Concurrent", Mode: "odometer",
-			})
-			require.NoError(t, err)
+			fixture.createVehicle(t, "Concurrent")
 			require.NoError(t, service.Complete(context.Background(), request, security.IdempotencyResponse{
 				Status: http.StatusCreated, Body: []byte(`{"id":"persisted"}`),
 				Headers: http.Header{"Location": []string{"/api/v1/vehicles/persisted"}},
@@ -68,7 +64,7 @@ func TestPostgresIdempotency_20ConcurrentCreatesPersistOneResource(t *testing.T)
 	}
 	// Then
 	require.Equal(t, 1, ownerCount)
-	vehicles, err := fixture.pool.ListVehicles(context.Background(), fixture.owner, 50)
+	vehicles, err := fixture.pool.ListVehicleProfiles(t.Context(), fixture.owner, false)
 	require.NoError(t, err)
 	require.Len(t, vehicles, 1)
 	replay, err := service.Claim(context.Background(), request)
@@ -116,4 +112,7 @@ func TestPostgresSecurityAdapters_persistPATAndRate(t *testing.T) {
 	require.True(t, first.Allowed)
 	require.False(t, second.Allowed)
 	require.Equal(t, "0", second.Headers.Get("RateLimit-Remaining"))
+	at := time.Now().UTC().Add(time.Second)
+	require.ErrorIs(t, fixture.pool.RevokePATForOwner(ctx, fixture.other.String(), issued.Record.ID, at), store.ErrNotFound)
+	require.NoError(t, fixture.pool.RevokePATForOwner(ctx, fixture.owner.String(), issued.Record.ID, at))
 }

@@ -60,3 +60,15 @@ func newStoreFixture(t *testing.T) *storeFixture {
 	require.NoError(t, err)
 	return &storeFixture{pool: store.New(p), owner: owner, other: other, vehicle: vehicle, shutdown: shutdown}
 }
+
+func (f *storeFixture) createVehicle(t *testing.T, name string) store.VehicleProfile {
+	t.Helper()
+	profile, err := f.pool.CreateVehicleProfile(t.Context(), store.VehicleProfile{
+		ID: f.vehicle, UserID: f.owner, Nickname: name, Mode: "odometer", FuelType: "liquid",
+		Currency: "USD", DistanceUnit: "km", VolumeUnit: "l", EconomyUnit: "distance_per_volume", Timezone: "UTC",
+	}, store.CalculationEpoch{
+		ID: uuid.New(), VehicleID: f.vehicle, UserID: f.owner, Mode: "odometer", StartedAt: fixedIntegrationClock(),
+	})
+	require.NoError(t, err)
+	return profile
+}

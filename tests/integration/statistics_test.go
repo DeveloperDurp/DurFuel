@@ -43,6 +43,16 @@ func TestStatisticsService_postgres_report_is_bounded_and_refreshes_after_mutati
 		From: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 2, 4, 0, 0, 0, 0, time.UTC),
 		Location: time.UTC, Mode: statistics.ModeOdometer, DistanceUnit: "mi", VolumeUnit: "gal_us", EconomyUnit: "distance_per_volume",
 	}
+	inputs, err := fixture.pool.ListStatsInputs(t.Context(), request.OwnerID, request.VehicleID, request.From, request.Until)
+	require.NoError(t, err)
+	require.Len(t, inputs, 5)
+	require.Equal(t, stringValue("50.000000"), inputs[0].DistanceInput)
+	require.Equal(t, request.VehicleID, inputs[0].VehicleID)
+	require.Equal(t, epochID, inputs[0].EpochID)
+	require.Equal(t, stringValue("100.000000"), inputs[1].DistanceInput)
+	require.Nil(t, inputs[4].DistanceInput)
+	require.Nil(t, inputs[4].Volume)
+	require.Nil(t, inputs[4].UnitPrice)
 	report, err := service.Report(context.Background(), request)
 
 	// Then the capped predecessor window preserves the cross-period interval and excludes out-of-range rows.

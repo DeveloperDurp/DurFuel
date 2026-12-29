@@ -29,8 +29,7 @@ func TestImport_preview_confirm_is_atomic_owner_bound_and_expiring(t *testing.T)
 	clock := &fixedImportClock{now: now}
 	service, err := importer.New(f.pool, importer.Options{TTL: time.Hour, Clock: clock, CSV: csvio.DefaultOptions()})
 	require.NoError(t, err)
-	_, err = f.pool.CreateVehicle(context.Background(), store.Vehicle{ID: f.vehicle, UserID: f.owner, Name: "Truck", Mode: "odometer"})
-	require.NoError(t, err)
+	f.createVehicle(t, "Truck")
 
 	// When
 	preview, err := service.Preview(context.Background(), f.owner, "../unsafe/fuel.csv", strings.NewReader(importCSV(f.vehicle.String(), "10")))
@@ -74,8 +73,7 @@ func TestImport_preview_confirm_is_atomic_owner_bound_and_expiring(t *testing.T)
 func TestImport_invalid_row_rolls_back_every_entry(t *testing.T) {
 	// Given
 	f := newStoreFixture(t)
-	_, err := f.pool.CreateVehicle(context.Background(), store.Vehicle{ID: f.vehicle, UserID: f.owner, Name: "Truck", Mode: "odometer"})
-	require.NoError(t, err)
+	f.createVehicle(t, "Truck")
 	service, err := importer.New(f.pool, importer.Options{TTL: time.Hour, CSV: csvio.DefaultOptions()})
 	require.NoError(t, err)
 	input := importCSV(f.vehicle.String(), "10") + strings.Split(importCSV(f.vehicle.String(), "bad"), "\n")[1] + "\n"
@@ -95,8 +93,7 @@ func TestImport_invalid_row_rolls_back_every_entry(t *testing.T) {
 func TestImport_confirm_same_batch_version_allows_exactly_one_commit(t *testing.T) {
 	// Given
 	f := newStoreFixture(t)
-	_, err := f.pool.CreateVehicle(context.Background(), store.Vehicle{ID: f.vehicle, UserID: f.owner, Name: "Truck", Mode: "odometer"})
-	require.NoError(t, err)
+	f.createVehicle(t, "Truck")
 	service, err := importer.New(f.pool, importer.Options{TTL: time.Hour, CSV: csvio.DefaultOptions()})
 	require.NoError(t, err)
 	preview, err := service.Preview(context.Background(), f.owner, "fuel.csv", strings.NewReader(importCSV(f.vehicle.String(), "10")))
@@ -136,8 +133,7 @@ func TestImport_confirm_same_batch_version_allows_exactly_one_commit(t *testing.
 func TestImport_preview_confirm_handles_bounded_1000_row_fixture(t *testing.T) {
 	// Given
 	f := newStoreFixture(t)
-	_, err := f.pool.CreateVehicle(context.Background(), store.Vehicle{ID: f.vehicle, UserID: f.owner, Name: "Truck", Mode: "odometer"})
-	require.NoError(t, err)
+	f.createVehicle(t, "Truck")
 	service, err := importer.New(f.pool, importer.Options{TTL: time.Hour, CSV: csvio.DefaultOptions()})
 	require.NoError(t, err)
 	header, firstRow, found := strings.Cut(importCSV(f.vehicle.String(), "10"), "\n")
@@ -179,9 +175,8 @@ func TestExport_streams_reparseable_original_units_and_safe_filename(t *testing.
 	// Given
 	f := newStoreFixture(t)
 	now := time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
-	_, err := f.pool.CreateVehicle(context.Background(), store.Vehicle{ID: f.vehicle, UserID: f.owner, Name: "=Truck", Mode: "odometer"})
-	require.NoError(t, err)
-	_, err = f.pool.CreateEntry(context.Background(), store.EntryInput{ID: uuid.New(), UserID: f.owner, VehicleID: f.vehicle, OccurredAt: now, FillStatus: "full", VehicleMode: "odometer", DistanceInput: stringPtr("12000"), DistanceUnit: stringPtr("km"), Volume: stringPtr("40"), VolumeUnit: stringPtr("l"), UnitPrice: stringPtr("1.5"), Currency: stringPtr("USD")})
+	f.createVehicle(t, "=Truck")
+	_, err := f.pool.CreateEntry(context.Background(), store.EntryInput{ID: uuid.New(), UserID: f.owner, VehicleID: f.vehicle, OccurredAt: now, FillStatus: "full", VehicleMode: "odometer", DistanceInput: stringPtr("12000"), DistanceUnit: stringPtr("km"), Volume: stringPtr("40"), VolumeUnit: stringPtr("l"), UnitPrice: stringPtr("1.5"), Currency: stringPtr("USD")})
 	require.NoError(t, err)
 	service := exporter.New(f.pool)
 	var output strings.Builder

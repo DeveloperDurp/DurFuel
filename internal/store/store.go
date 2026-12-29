@@ -3,9 +3,12 @@ package store
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gitlab.com/fueltracker/fueltracker/internal/store/gen"
@@ -15,7 +18,7 @@ import (
 type Store struct {
 	pool *pgxpool.Pool
 	db   gen.DBTX
-	q    gen.Querier
+	q    *gen.Queries
 }
 
 // New creates a store backed by pool.
@@ -27,44 +30,24 @@ func New(pool *pgxpool.Pool) *Store {
 func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 
 // InTransaction runs fn atomically with a store bound to the transaction.
-func (s *Store) InTransaction(ctx context.Context, fn func(context.Context, *Store) error) error {
-	return WithTx(ctx, s.pool, fn)
-}
-
-// User is the store representation of an account.
-type User struct {
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-	DisplayName  *string
-	Email        string
-	PasswordHash string
-	RowVersion   int64
-	ID           uuid.UUID
-}
-
-// Token is the store representation of a personal access token.
-type Token struct {
-	CreatedAt  time.Time
-	ExpiresAt  *time.Time
-	RevokedAt  *time.Time
-	LastUsedAt *time.Time
-	Name       string
-	Hash       []byte
-	RowVersion int64
-	ID         uuid.UUID
-	UserID     uuid.UUID
-}
-
-// Session is the store representation of a server-side session.
-type Session struct {
-	ExpiresAt  time.Time
-	CreatedAt  time.Time
-	LastSeenAt time.Time
-	RevokedAt  *time.Time
-	Hash       []byte
-	RowVersion int64
-	ID         uuid.UUID
-	UserID     uuid.UUID
+func (s *Store) InTransaction(ctx context.Context, fn func(context.Context, *Store) error) (err error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() {
+		rollbackErr := tx.Rollback(ctx)
+		if rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
+			err = errors.Join(err, fmt.Errorf("rollback transaction: %w", rollbackErr))
+		}
+	}()
+	if bodyErr := fn(ctx, &Store{pool: s.pool, db: tx, q: gen.New(tx)}); bodyErr != nil {
+		return fmt.Errorf("transaction body: %w", bodyErr)
+	}
+	if commitErr := tx.Commit(ctx); commitErr != nil {
+		return fmt.Errorf("commit transaction: %w", commitErr)
+	}
+	return nil
 }
 
 // Vehicle is the store representation of an owned vehicle.

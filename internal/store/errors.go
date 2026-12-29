@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"fmt"
 
@@ -14,8 +13,6 @@ var (
 	ErrNotFound = errors.New("store: not found")
 	// ErrConflict indicates a uniqueness or optimistic-concurrency conflict.
 	ErrConflict = errors.New("store: conflict")
-	// ErrUnavailable indicates that the database cannot serve the operation.
-	ErrUnavailable = errors.New("store: unavailable")
 	// ErrInvalidCursor indicates malformed pagination input.
 	ErrInvalidCursor = errors.New("store: invalid cursor")
 )
@@ -30,9 +27,6 @@ func mapError(operation string, err error) error {
 	var constraint *pgconn.PgError
 	if errors.As(err, &constraint) && constraint.Code == "23505" {
 		return fmt.Errorf("%s: %w", operation, ErrConflict)
-	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("%s: %w", operation, err)
 	}
 	return fmt.Errorf("%s: %w", operation, err)
 }

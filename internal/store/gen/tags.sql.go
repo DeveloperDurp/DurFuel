@@ -7,7 +7,6 @@ package gen
 
 import (
 	"context"
-	"time"
 
 	"github.com/google/uuid"
 )
@@ -54,56 +53,6 @@ func (q *Queries) DetachEntryTags(ctx context.Context, arg DetachEntryTagsParams
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const listTagsByEntryIDs = `-- name: ListTagsByEntryIDs :many
-SELECT fet.fuel_entry_id, t.id, t.user_id, t.name, t.created_at, t.row_version
-FROM fuel_entry_tags AS fet
-JOIN fuel_entries AS fe ON fe.id = fet.fuel_entry_id AND fe.user_id = $1
-JOIN tags AS t ON t.id = fet.tag_id AND t.user_id = $1
-WHERE fet.fuel_entry_id = ANY($2::uuid[])
-ORDER BY lower(t.name) ASC, t.id ASC
-`
-
-type ListTagsByEntryIDsParams struct {
-	UserID  uuid.UUID
-	Column2 []uuid.UUID
-}
-
-type ListTagsByEntryIDsRow struct {
-	FuelEntryID uuid.UUID
-	ID          uuid.UUID
-	UserID      uuid.UUID
-	Name        string
-	CreatedAt   time.Time
-	RowVersion  int64
-}
-
-func (q *Queries) ListTagsByEntryIDs(ctx context.Context, arg ListTagsByEntryIDsParams) ([]ListTagsByEntryIDsRow, error) {
-	rows, err := q.db.Query(ctx, listTagsByEntryIDs, arg.UserID, arg.Column2)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListTagsByEntryIDsRow{}
-	for rows.Next() {
-		var i ListTagsByEntryIDsRow
-		if err := rows.Scan(
-			&i.FuelEntryID,
-			&i.ID,
-			&i.UserID,
-			&i.Name,
-			&i.CreatedAt,
-			&i.RowVersion,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listUserTags = `-- name: ListUserTags :many

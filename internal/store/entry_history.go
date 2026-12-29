@@ -7,15 +7,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const createEntryInEpochSQL = `
-INSERT INTO fuel_entries
-(id,user_id,vehicle_id,epoch_id,occurred_at,fill_status,vehicle_mode,
- distance_input,distance_unit,volume,volume_unit,unit_price,currency,notes)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-RETURNING id,user_id,vehicle_id,occurred_at,fill_status,vehicle_mode,
- distance_input::text,distance_unit,volume::text,volume_unit,
- unit_price::text,currency,notes,created_at,updated_at,row_version`
-
 const activeEntryContextSQL = `
 SELECT v.mode, COALESCE(e.id, '00000000-0000-0000-0000-000000000000'::uuid)
 FROM vehicles AS v
@@ -27,16 +18,14 @@ LEFT JOIN LATERAL (
 WHERE v.id=$1 AND v.user_id=$2`
 
 const updateEntryAndGetSQL = `
-UPDATE fuel_entries SET occurred_at=$4, fill_status=$5, vehicle_mode=$6,
+UPDATE fuel_entries AS fe SET occurred_at=$4, fill_status=$5, vehicle_mode=$6,
  distance_input=$7, distance_unit=$8, volume=$9, volume_unit=$10,
  unit_price=$11, currency=$12, notes=$13,
  epoch_id=COALESCE(NULLIF($14::uuid,
  '00000000-0000-0000-0000-000000000000'::uuid), epoch_id),
  row_version=row_version+1, updated_at=now()
 WHERE id=$1 AND user_id=$2 AND vehicle_id=$3 AND row_version=$15
-RETURNING id,user_id,vehicle_id,occurred_at,fill_status,vehicle_mode,
- distance_input::text,distance_unit,volume::text,volume_unit,
- unit_price::text,currency,notes,created_at,updated_at,row_version`
+RETURNING ` + entryColumnsSQL
 
 const lockEntryForDeleteSQL = `
 SELECT id FROM fuel_entries
@@ -44,32 +33,9 @@ WHERE id=$1 AND user_id=$2 AND vehicle_id=$3 AND row_version=$4
 FOR UPDATE`
 
 const deleteEntryAndGetSQL = `
-DELETE FROM fuel_entries
+DELETE FROM fuel_entries AS fe
 WHERE id=$1 AND user_id=$2 AND vehicle_id=$3 AND row_version=$4
-RETURNING id,user_id,vehicle_id,occurred_at,fill_status,vehicle_mode,
- distance_input::text,distance_unit,volume::text,volume_unit,
- unit_price::text,currency,notes,created_at,updated_at,row_version`
-
-func (s *Store) createEntryInEpoch(ctx context.Context, input EntryInput) (Entry, error) {
-	distance, err := numericValue(input.DistanceInput)
-	if err != nil {
-		return Entry{}, err
-	}
-	volume, err := numericValue(input.Volume)
-	if err != nil {
-		return Entry{}, err
-	}
-	price, err := numericValue(input.UnitPrice)
-	if err != nil {
-		return Entry{}, err
-	}
-	row := s.db.QueryRow(ctx, createEntryInEpochSQL,
-		input.ID, input.UserID, input.VehicleID, input.EpochID, input.OccurredAt,
-		input.FillStatus, input.VehicleMode, distance, input.DistanceUnit, volume,
-		input.VolumeUnit, price, input.Currency, input.Notes,
-	)
-	return scanEntry(row, "create entry")
-}
+RETURNING ` + entryColumnsSQL
 
 // GetVehicleEntryContext returns the active owner-scoped vehicle epoch.
 func (s *Store) GetVehicleEntryContext(ctx context.Context, ownerID, vehicleID uuid.UUID) (EntryContext, error) {
@@ -100,15 +66,7 @@ func (s *Store) DuplicateExists(ctx context.Context, ownerID, vehicleID uuid.UUI
 
 // UpdateEntryAndGet updates all entry fields and tags under a row-version precondition.
 func (s *Store) UpdateEntryAndGet(ctx context.Context, input EntryInput, version int64) (Entry, error) {
-	distance, err := numericValue(input.DistanceInput)
-	if err != nil {
-		return Entry{}, err
-	}
-	volume, err := numericValue(input.Volume)
-	if err != nil {
-		return Entry{}, err
-	}
-	price, err := numericValue(input.UnitPrice)
+	distance, volume, price, err := input.decimals()
 	if err != nil {
 		return Entry{}, err
 	}
@@ -120,9 +78,9 @@ func (s *Store) UpdateEntryAndGet(ctx context.Context, input EntryInput, version
 			price, input.Currency, input.Notes, input.EpochID, version,
 		)
 		var scanErr error
-		updated, scanErr = scanEntry(row, "update entry")
+		updated, scanErr = scanEntryRow(row, false)
 		if scanErr != nil {
-			return scanErr
+			return mapError("update entry", scanErr)
 		}
 		tags, tagErr := tx.ReplaceEntryTags(txCtx, input.UserID, updated.ID, input.Tags)
 		if tagErr != nil {
@@ -150,8 +108,8 @@ func (s *Store) DeleteEntryAndGet(
 			entryID, ownerID, vehicleID, version,
 		)
 		var scanErr error
-		deleted, scanErr = scanEntry(row, "delete entry")
-		return scanErr
+		deleted, scanErr = scanEntryRow(row, false)
+		return mapError("delete entry", scanErr)
 	})
 	return deleted, err
 }
@@ -164,34 +122,19 @@ func (s *Store) lockEntryForDelete(
 	return mapError("delete entry", err)
 }
 
-func scanEntry(row rowScanner, operation string) (Entry, error) {
+func scanEntryRow(row rowScanner, withTags bool) (Entry, error) {
 	var entry Entry
-	var distance, volume, price *string
-	err := row.Scan(
+	fields := []any{
 		&entry.ID, &entry.UserID, &entry.VehicleID, &entry.OccurredAt,
-		&entry.FillStatus, &entry.VehicleMode, &distance, &entry.DistanceUnit,
-		&volume, &entry.VolumeUnit, &price, &entry.Currency, &entry.Notes,
-		&entry.CreatedAt, &entry.UpdatedAt, &entry.RowVersion,
-	)
-	if err != nil {
-		return Entry{}, mapError(operation, err)
-	}
-	entry.DistanceInput, entry.Volume, entry.UnitPrice = distance, volume, price
-	return entry, nil
-}
-
-func scanEntryWithTags(row rowScanner, operation string) (Entry, error) {
-	var entry Entry
-	var distance, volume, price *string
-	err := row.Scan(
-		&entry.ID, &entry.UserID, &entry.VehicleID, &entry.OccurredAt,
-		&entry.FillStatus, &entry.VehicleMode, &distance, &entry.DistanceUnit,
-		&volume, &entry.VolumeUnit, &price, &entry.Currency, &entry.Notes,
+		&entry.FillStatus, &entry.VehicleMode, &entry.DistanceInput, &entry.DistanceUnit,
+		&entry.Volume, &entry.VolumeUnit, &entry.UnitPrice, &entry.Currency, &entry.Notes,
 		&entry.CreatedAt, &entry.UpdatedAt, &entry.RowVersion, &entry.Tags,
-	)
-	if err != nil {
-		return Entry{}, mapError(operation, err)
 	}
-	entry.DistanceInput, entry.Volume, entry.UnitPrice = distance, volume, price
+	if !withTags {
+		fields = fields[:len(fields)-1]
+	}
+	if err := row.Scan(fields...); err != nil {
+		return Entry{}, err
+	}
 	return entry, nil
 }

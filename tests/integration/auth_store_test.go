@@ -12,8 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"gitlab.com/fueltracker/fueltracker/internal/account"
 	"gitlab.com/fueltracker/fueltracker/internal/auth"
-	"gitlab.com/fueltracker/fueltracker/internal/store"
 )
 
 func TestAuthStore_persists_only_digests_and_consumes_tokens_once(t *testing.T) {
@@ -27,9 +27,12 @@ func TestAuthStore_persists_only_digests_and_consumes_tokens_once(t *testing.T) 
 	passwordText := "correct horse battery staple"
 	passwordHash, err := hasher.Hash(passwordText)
 	require.NoError(t, err)
-	_, err = f.pool.CreateUser(ctx, store.User{ID: uuid.New(), Email: email.String(), PasswordHash: passwordHash.String()})
-	require.NoError(t, err)
 	repositories := f.pool.AccountRepositories()
+	user := account.User{ID: auth.UserID(uuid.NewString()), Email: email, Password: passwordHash}
+	require.NoError(t, repositories.Users.CreateWithVerification(ctx, user, auth.TokenRecord{Digest: sha256.Sum256([]byte("initial")), Kind: auth.TokenEmailVerification, Subject: string(user.ID), ExpiresAt: now.Add(time.Hour)}))
+	byID, err := repositories.Users.GetByID(ctx, user.ID)
+	require.NoError(t, err)
+	require.Equal(t, email, byID.Email)
 	loaded, err := repositories.Users.GetByEmail(ctx, email)
 	require.NoError(t, err)
 	require.True(t, hasher.Verify(loaded.Password, passwordText))
@@ -49,8 +52,9 @@ func TestAuthStore_persists_only_digests_and_consumes_tokens_once(t *testing.T) 
 	require.NoError(t, f.pool.Pool().QueryRow(ctx, "SELECT password_hash FROM users WHERE email = $1", email.String()).Scan(&storedPassword))
 	sessionSecret := "session-secret"
 	sessionDigest := sha256.Sum256([]byte(sessionSecret))
-	_, err = f.pool.Pool().Exec(ctx, "INSERT INTO sessions (id,user_id,session_token_hash,expires_at) VALUES ($1,$2,$3,$4)", uuid.New(), f.owner, sessionDigest[:], now.Add(time.Hour))
-	require.NoError(t, err)
+	require.NoError(t, repositories.Sessions.Put(ctx, auth.SessionRecord{
+		Digest: sessionDigest, Principal: auth.Principal{UserID: auth.UserID(f.owner.String())}, ExpiresAt: now.Add(time.Hour),
+	}))
 	require.NoError(t, f.pool.Pool().QueryRow(ctx, "SELECT encode(session_token_hash,'hex') FROM sessions WHERE user_id = $1", f.owner).Scan(&storedSession))
 	require.NoError(t, f.pool.Pool().QueryRow(ctx, "SELECT encode(token_hash,'hex') FROM verification_tokens WHERE user_id = $1", f.owner).Scan(&storedToken))
 	require.NotEqual(t, passwordText, storedPassword)
@@ -77,9 +81,17 @@ func TestAuthStore_session_rotation_is_atomic_under_concurrency(t *testing.T) {
 	sessions := f.pool.AccountRepositories().Sessions
 	oldSecret := "old-session-secret"
 	oldDigest := sha256.Sum256([]byte(oldSecret))
-	created, err := f.pool.CreateSession(ctx, store.Session{ID: uuid.New(), UserID: f.owner, Hash: oldDigest[:], ExpiresAt: now.Add(time.Hour)})
+	owner := auth.UserID(f.owner.String())
+	require.NoError(t, sessions.Put(ctx, auth.SessionRecord{
+		Digest: oldDigest, Principal: auth.Principal{UserID: owner}, ExpiresAt: now.Add(time.Hour),
+	}))
+	now = time.Now().UTC().Add(time.Second)
+	active, err := sessions.Get(ctx, oldDigest, now)
 	require.NoError(t, err)
-	now = created.CreatedAt.Add(time.Second)
+	require.Equal(t, owner, active.Principal.UserID)
+	foreign, err := sessions.List(ctx, auth.UserID(f.other.String()), now)
+	require.NoError(t, err)
+	require.Empty(t, foreign)
 
 	// When
 	var group sync.WaitGroup

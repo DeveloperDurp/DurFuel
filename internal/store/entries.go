@@ -8,9 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-
-	"gitlab.com/fueltracker/fueltracker/internal/store/gen"
 )
 
 // CreateEntry persists an owner-scoped fuel entry and any attached tags.
@@ -18,11 +17,7 @@ func (s *Store) CreateEntry(ctx context.Context, input EntryInput) (Entry, error
 	var created Entry
 	err := s.runInTx(ctx, func(txCtx context.Context, tx *Store) error {
 		var createErr error
-		if input.EpochID != uuid.Nil {
-			created, createErr = tx.createEntryInEpoch(txCtx, input)
-		} else {
-			created, createErr = tx.createEntryRow(txCtx, input)
-		}
+		created, createErr = tx.createEntryRow(txCtx, input)
 		if createErr != nil {
 			return createErr
 		}
@@ -40,15 +35,7 @@ func (s *Store) CreateEntry(ctx context.Context, input EntryInput) (Entry, error
 }
 
 func (s *Store) createEntryRow(ctx context.Context, input EntryInput) (Entry, error) {
-	distance, err := numericValue(input.DistanceInput)
-	if err != nil {
-		return Entry{}, err
-	}
-	volume, err := numericValue(input.Volume)
-	if err != nil {
-		return Entry{}, err
-	}
-	price, err := numericValue(input.UnitPrice)
+	distance, volume, price, err := input.decimals()
 	if err != nil {
 		return Entry{}, err
 	}
@@ -58,111 +45,48 @@ func (s *Store) createEntryRow(ctx context.Context, input EntryInput) (Entry, er
 		input.VehicleMode, distance,
 		input.DistanceUnit, volume,
 		input.VolumeUnit, price,
-		input.Currency, input.Notes,
+		input.Currency, input.Notes, input.EpochID,
 	)
-	return scanEntry(row, "create entry")
+	entry, err := scanEntryRow(row, false)
+	return entry, mapError("create entry", err)
 }
 
 // GetEntry returns an entry only when it belongs to ownerID.
 func (s *Store) GetEntry(ctx context.Context, ownerID, entryID uuid.UUID) (Entry, error) {
 	row := s.db.QueryRow(ctx, getEntrySQL, entryID, ownerID)
-	return scanEntryWithTags(row, "get entry")
+	entry, err := scanEntryRow(row, true)
+	return entry, mapError("get entry", err)
 }
 
 // ListEntries returns owner-scoped entries in stable descending cursor order.
 func (s *Store) ListEntries(
 	ctx context.Context, ownerID, vehicleID uuid.UUID, cursor *Cursor, limit int32,
 ) ([]Entry, error) {
-	occurredAt, id := time.Time{}, uuid.Nil
-	if cursor != nil {
-		occurredAt, id = cursor.OccurredAt, cursor.ID
-	}
-	rows, err := s.db.Query(ctx, listEntriesSQL, ownerID, vehicleID, occurredAt, id, limit)
-	if err != nil {
-		return nil, mapError("list entries", err)
-	}
-	defer rows.Close()
-	entries := make([]Entry, 0)
-	for rows.Next() {
-		entry, scanErr := scanEntryWithTags(rows, "list entries")
-		if scanErr != nil {
-			return nil, scanErr
-		}
-		entries = append(entries, entry)
-	}
-	if rowsErr := rows.Err(); rowsErr != nil {
-		return nil, mapError("list entries", rowsErr)
-	}
-	return entries, nil
+	return s.ListEntriesByTag(ctx, ownerID, vehicleID, "", cursor, limit)
 }
 
 // ListEntriesByTag returns owner-scoped entries filtered case-insensitively by tag name.
 func (s *Store) ListEntriesByTag(
 	ctx context.Context, ownerID, vehicleID uuid.UUID, tag string, cursor *Cursor, limit int32,
 ) ([]Entry, error) {
-	trimmed := strings.TrimSpace(tag)
-	if trimmed == "" {
-		return s.ListEntries(ctx, ownerID, vehicleID, cursor, limit)
-	}
-	occurredAt, id := time.Time{}, uuid.Nil
+	var after Cursor
 	if cursor != nil {
-		occurredAt, id = cursor.OccurredAt, cursor.ID
+		after = *cursor
 	}
-	rows, err := s.db.Query(ctx, listEntriesByTagSQL, ownerID, vehicleID, occurredAt, id, trimmed, limit)
+	query, operation := listEntriesSQL, "list entries"
+	args := []any{ownerID, vehicleID, after.OccurredAt, after.ID, limit}
+	if trimmed := strings.TrimSpace(tag); trimmed != "" {
+		query, operation = listEntriesByTagSQL, "list entries by tag"
+		args = append(args, trimmed)
+	}
+	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
-		return nil, mapError("list entries by tag", err)
+		return nil, mapError(operation, err)
 	}
-	defer rows.Close()
-	entries := make([]Entry, 0)
-	for rows.Next() {
-		entry, scanErr := scanEntryWithTags(rows, "list entries by tag")
-		if scanErr != nil {
-			return nil, scanErr
-		}
-		entries = append(entries, entry)
-	}
-	if rowsErr := rows.Err(); rowsErr != nil {
-		return nil, mapError("list entries by tag", rowsErr)
-	}
-	return entries, nil
-}
-
-// UpdateEntry changes an owner-scoped entry when version matches.
-func (s *Store) UpdateEntry(ctx context.Context, input EntryInput, version int64) error {
-	rows, err := s.q.UpdateEntry(ctx, gen.UpdateEntryParams{
-		ID: input.ID, UserID: input.UserID, VehicleID: input.VehicleID,
-		OccurredAt: input.OccurredAt, Notes: input.Notes, RowVersion: version,
+	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
+		return scanEntryRow(row, true)
 	})
-	if err != nil {
-		return mapError("update entry", err)
-	}
-	if rows == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-// DeleteEntry removes an owner-scoped entry and detaches its tags when version matches.
-func (s *Store) DeleteEntry(ctx context.Context, ownerID, vehicleID, entryID uuid.UUID, version int64) error {
-	return s.runInTx(ctx, func(txCtx context.Context, tx *Store) error {
-		if lockErr := tx.lockEntryForDelete(txCtx, ownerID, vehicleID, entryID, version); lockErr != nil {
-			return lockErr
-		}
-		if detachErr := tx.DetachEntryTags(txCtx, ownerID, entryID); detachErr != nil {
-			return detachErr
-		}
-		rows, err := tx.q.DeleteEntry(txCtx, gen.DeleteEntryParams{
-			ID: entryID, UserID: ownerID, VehicleID: vehicleID,
-			RowVersion: version,
-		})
-		if err != nil {
-			return mapError("delete entry", err)
-		}
-		if rows == 0 {
-			return ErrNotFound
-		}
-		return nil
-	})
+	return entries, mapError(operation, err)
 }
 
 // StatsInput contains authoritative fields needed by statistics calculations.
@@ -185,28 +109,28 @@ type StatsInput struct {
 func (s *Store) ListStatsInputs(
 	ctx context.Context, ownerID, vehicleID uuid.UUID, from, until time.Time,
 ) ([]StatsInput, error) {
-	rows, err := s.q.ListStatsInputs(ctx, gen.ListStatsInputsParams{
-		UserID: ownerID, VehicleID: vehicleID, OccurredAt: from,
-		OccurredAt_2: until,
-	})
+	rows, err := s.db.Query(ctx, listStatsInputsSQL, ownerID, vehicleID, from, until)
 	if err != nil {
 		return nil, mapError("list stats inputs", err)
 	}
-	result := make([]StatsInput, 0, len(rows))
-	for _, row := range rows {
-		var epochID uuid.UUID
-		if row.EpochID.Valid {
-			epochID = uuid.UUID(row.EpochID.Bytes)
-		}
-		result = append(result, StatsInput{
-			ID: row.ID, VehicleID: vehicleID, EpochID: epochID, OccurredAt: row.OccurredAt, FillStatus: row.FillStatus,
-			VehicleMode: row.VehicleMode, DistanceInput: stringPtr(valueText(row.DistanceInput)),
-			DistanceUnit: row.DistanceUnit, Volume: stringPtr(valueText(row.Volume)),
-			VolumeUnit: row.VolumeUnit, UnitPrice: stringPtr(valueText(row.UnitPrice)),
-			Currency: row.Currency,
-		})
+	result, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (StatsInput, error) {
+		item := StatsInput{VehicleID: vehicleID}
+		scanErr := item.scan(row, nil)
+		return item, scanErr
+	})
+	return result, mapError("list stats inputs", err)
+}
+
+func (item *StatsInput) scan(row rowScanner, vehicleID *uuid.UUID) error {
+	fields := []any{
+		&item.ID, &item.EpochID, &item.OccurredAt, &item.FillStatus, &item.VehicleMode,
+		&item.DistanceInput, &item.DistanceUnit, &item.Volume, &item.VolumeUnit, &item.UnitPrice, &item.Currency,
+		vehicleID,
 	}
-	return result, nil
+	if vehicleID == nil {
+		fields = fields[:len(fields)-1]
+	}
+	return row.Scan(fields...)
 }
 
 // DashboardEntry pairs owner-scoped StatsInput with its VehicleID for batched dashboard queries.
@@ -223,30 +147,13 @@ func (s *Store) ListActiveVehicleEntries(
 	if err != nil {
 		return nil, mapError("list active vehicle entries", err)
 	}
-	defer rows.Close()
-	result := make([]DashboardEntry, 0)
-	for rows.Next() {
-		var (
-			item    DashboardEntry
-			epochID pgtype.UUID
-		)
-		if scanErr := rows.Scan(
-			&item.ID, &item.VehicleID, &epochID, &item.OccurredAt,
-			&item.FillStatus, &item.VehicleMode, &item.DistanceInput, &item.DistanceUnit,
-			&item.Volume, &item.VolumeUnit, &item.UnitPrice, &item.Currency,
-		); scanErr != nil {
-			return nil, mapError("list active vehicle entries", scanErr)
-		}
-		if epochID.Valid {
-			item.EpochID = uuid.UUID(epochID.Bytes)
-		}
+	result, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (DashboardEntry, error) {
+		var item DashboardEntry
+		scanErr := item.scan(row, &item.VehicleID)
 		item.StatsInput.VehicleID = item.VehicleID
-		result = append(result, item)
-	}
-	if rowsErr := rows.Err(); rowsErr != nil {
-		return nil, mapError("list active vehicle entries", rowsErr)
-	}
-	return result, nil
+		return item, scanErr
+	})
+	return result, mapError("list active vehicle entries", err)
 }
 
 // StreamExportEntries invokes sink once per ordered export row without materializing the result set.
@@ -260,20 +167,14 @@ func (s *Store) StreamExportEntries(ctx context.Context, query ExportQuery, sink
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var (
-			entry         ExportEntry
-			distanceInput *string
-			volume        *string
-			unitPrice     *string
-		)
+		var entry ExportEntry
 		if scanErr := rows.Scan(
 			&entry.ID, &entry.VehicleID, &entry.VehicleName, &entry.OccurredAt,
-			&entry.FillStatus, &entry.VehicleMode, &distanceInput, &entry.DistanceUnit,
-			&volume, &entry.VolumeUnit, &unitPrice, &entry.Currency, &entry.Notes, &entry.Tags,
+			&entry.FillStatus, &entry.VehicleMode, &entry.DistanceInput, &entry.DistanceUnit,
+			&entry.Volume, &entry.VolumeUnit, &entry.UnitPrice, &entry.Currency, &entry.Notes, &entry.Tags,
 		); scanErr != nil {
 			return fmt.Errorf("stream export entries: scan row: %w", scanErr)
 		}
-		entry.DistanceInput, entry.Volume, entry.UnitPrice = distanceInput, volume, unitPrice
 		if sinkErr := sink(entry); sinkErr != nil {
 			return fmt.Errorf("stream export entries: sink row: %w", sinkErr)
 		}
@@ -284,39 +185,60 @@ func (s *Store) StreamExportEntries(ctx context.Context, query ExportQuery, sink
 	return nil
 }
 
+func (input EntryInput) decimals() (distance, volume, price pgtype.Numeric, err error) {
+	if distance, err = numericValue(input.DistanceInput); err != nil {
+		return
+	}
+	if volume, err = numericValue(input.Volume); err != nil {
+		return
+	}
+	price, err = numericValue(input.UnitPrice)
+	return
+}
+
+const statsColumnsSQL = `e.id, e.epoch_id, e.occurred_at, e.fill_status, e.vehicle_mode,
+       e.distance_input::text, e.distance_unit, e.volume::text, e.volume_unit, e.unit_price::text, e.currency`
+
+const listStatsInputsSQL = `
+(SELECT ` + statsColumnsSQL + `
+ FROM fuel_entries AS e
+ WHERE e.user_id=$1 AND e.vehicle_id=$2 AND e.occurred_at < $3
+ ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1000)
+UNION ALL
+SELECT ` + statsColumnsSQL + `
+FROM fuel_entries AS e
+WHERE e.user_id=$1 AND e.vehicle_id=$2 AND e.occurred_at >= $3 AND e.occurred_at < $4
+ORDER BY occurred_at ASC, id ASC`
+
 const listActiveVehicleEntriesSQL = `
-SELECT e.id, e.vehicle_id, e.epoch_id, e.occurred_at,
-       e.fill_status, e.vehicle_mode, e.distance_input::text, e.distance_unit,
-       e.volume::text, e.volume_unit, e.unit_price::text, e.currency
+SELECT ` + statsColumnsSQL + `, e.vehicle_id
 FROM vehicles AS v
 JOIN fuel_entries AS e ON e.vehicle_id = v.id AND e.user_id = v.user_id
 WHERE v.user_id = $1 AND v.archived_at IS NULL
 ORDER BY e.vehicle_id ASC, e.occurred_at ASC, e.id ASC`
 
 const streamExportEntriesSQL = `
-SELECT e.id, e.vehicle_id, v.name AS vehicle_name, e.occurred_at,
-       e.fill_status, e.vehicle_mode, e.distance_input::text,
-       e.distance_unit, e.volume::text, e.volume_unit,
-       e.unit_price::text, COALESCE(e.currency, v.currency) AS currency, e.notes,
-       COALESCE(
-           (
-               SELECT array_agg(t.name ORDER BY lower(t.name) ASC, t.id ASC)
-               FROM fuel_entry_tags AS fet
-               JOIN tags AS t ON t.id = fet.tag_id AND t.user_id = e.user_id
-               WHERE fet.fuel_entry_id = e.id
-           ),
-           ARRAY[]::text[]
-       ) AS tags
-FROM fuel_entries AS e
-JOIN vehicles AS v ON v.id = e.vehicle_id AND v.user_id = e.user_id
-WHERE e.user_id = $1 AND e.vehicle_id = $2
-  AND e.occurred_at >= $3 AND e.occurred_at < $4
-ORDER BY e.occurred_at ASC, e.id ASC`
+SELECT fe.id, fe.vehicle_id, v.name AS vehicle_name, fe.occurred_at,
+       fe.fill_status, fe.vehicle_mode, fe.distance_input::text,
+       fe.distance_unit, fe.volume::text, fe.volume_unit,
+       fe.unit_price::text, COALESCE(fe.currency, v.currency) AS currency, fe.notes,
+       ` + entryTagsAggSQL + `
+FROM fuel_entries AS fe
+JOIN vehicles AS v ON v.id = fe.vehicle_id AND v.user_id = fe.user_id
+WHERE fe.user_id = $1 AND fe.vehicle_id = $2
+  AND fe.occurred_at >= $3 AND fe.occurred_at < $4
+ORDER BY fe.occurred_at ASC, fe.id ASC`
+
+const entryColumnsSQL = `fe.id,fe.user_id,fe.vehicle_id,fe.occurred_at,fe.fill_status,fe.vehicle_mode,
+       fe.distance_input::text,fe.distance_unit,fe.volume::text,fe.volume_unit,
+       fe.unit_price::text,fe.currency,fe.notes,fe.created_at,fe.updated_at,fe.row_version`
 
 const createEntrySQL = `
-INSERT INTO fuel_entries (id, user_id, vehicle_id, occurred_at, fill_status, vehicle_mode, distance_input, distance_unit, volume, volume_unit, unit_price, currency, notes)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-RETURNING id,user_id,vehicle_id,occurred_at,fill_status,vehicle_mode,distance_input::text,distance_unit,volume::text,volume_unit,unit_price::text,currency,notes,created_at,updated_at,row_version`
+INSERT INTO fuel_entries AS fe
+(id,user_id,vehicle_id,occurred_at,fill_status,vehicle_mode,distance_input,distance_unit,
+ volume,volume_unit,unit_price,currency,notes,epoch_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14::uuid,'00000000-0000-0000-0000-000000000000'::uuid))
+RETURNING ` + entryColumnsSQL
 
 const entryTagsAggSQL = `COALESCE(
     (
@@ -328,42 +250,22 @@ const entryTagsAggSQL = `COALESCE(
     ARRAY[]::text[]
 ) AS tags`
 
-const getEntrySQL = `
-SELECT fe.id,fe.user_id,fe.vehicle_id,fe.occurred_at,fe.fill_status,fe.vehicle_mode,
-       fe.distance_input::text,fe.distance_unit,fe.volume::text,fe.volume_unit,
-       fe.unit_price::text,fe.currency,fe.notes,fe.created_at,fe.updated_at,fe.row_version,
-       ` + entryTagsAggSQL + `
-FROM fuel_entries AS fe
-WHERE fe.id = $1 AND fe.user_id = $2`
+const selectEntriesSQL = `SELECT ` + entryColumnsSQL + `, ` + entryTagsAggSQL + ` FROM fuel_entries AS fe`
 
-const listEntriesSQL = `
-SELECT fe.id,fe.user_id,fe.vehicle_id,fe.occurred_at,fe.fill_status,fe.vehicle_mode,
-       fe.distance_input::text,fe.distance_unit,fe.volume::text,fe.volume_unit,
-       fe.unit_price::text,fe.currency,fe.notes,fe.created_at,fe.updated_at,fe.row_version,
-       ` + entryTagsAggSQL + `
-FROM fuel_entries AS fe
-WHERE fe.user_id = $1 AND fe.vehicle_id = $2
-  AND ($3::timestamptz = '0001-01-01 00:00:00+00'::timestamptz OR (fe.occurred_at,fe.id) < ($3,$4::uuid))
-ORDER BY fe.occurred_at DESC,fe.id DESC
-LIMIT $5`
+const getEntrySQL = selectEntriesSQL + ` WHERE fe.id = $1 AND fe.user_id = $2`
 
-const listEntriesByTagSQL = `
-SELECT fe.id,fe.user_id,fe.vehicle_id,fe.occurred_at,fe.fill_status,fe.vehicle_mode,
-       fe.distance_input::text,fe.distance_unit,fe.volume::text,fe.volume_unit,
-       fe.unit_price::text,fe.currency,fe.notes,fe.created_at,fe.updated_at,fe.row_version,
-       ` + entryTagsAggSQL + `
-FROM fuel_entries AS fe
+const entriesPageSQL = selectEntriesSQL + `
 WHERE fe.user_id = $1 AND fe.vehicle_id = $2
-  AND ($3::timestamptz = '0001-01-01 00:00:00+00'::timestamptz OR (fe.occurred_at,fe.id) < ($3,$4::uuid))
+  AND ($3::timestamptz = '0001-01-01 00:00:00+00'::timestamptz OR (fe.occurred_at,fe.id) < ($3,$4::uuid))`
+
+const entriesOrderSQL = ` ORDER BY fe.occurred_at DESC,fe.id DESC LIMIT $5`
+
+const listEntriesSQL = entriesPageSQL + entriesOrderSQL
+
+const listEntriesByTagSQL = entriesPageSQL + `
   AND EXISTS (
     SELECT 1
     FROM fuel_entry_tags AS fet
     JOIN tags AS t ON t.id = fet.tag_id AND t.user_id = fe.user_id
-    WHERE fet.fuel_entry_id = fe.id AND lower(t.name) = lower($5::text)
-  )
-ORDER BY fe.occurred_at DESC,fe.id DESC
-LIMIT $6`
-
-func stringPtr(value string) *string { return &value }
-
-func valueText(value interface{}) string { return fmt.Sprint(value) }
+    WHERE fet.fuel_entry_id = fe.id AND lower(t.name) = lower($6::text)
+  )` + entriesOrderSQL

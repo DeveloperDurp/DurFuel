@@ -8,15 +8,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// EntryMutation identifies a versioned owner-scoped mutation.
-type EntryMutation struct {
-	Action    string
-	OwnerID   uuid.UUID
-	VehicleID uuid.UUID
-	EntryID   uuid.UUID
-	Version   int64
-}
-
 // CreateEntryTransactional creates an entry and audit row atomically.
 func (s *Store) CreateEntryTransactional(ctx context.Context, input EntryInput) (Entry, error) {
 	var created Entry

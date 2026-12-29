@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"gitlab.com/fueltracker/fueltracker/internal/httpserver"
+	"gitlab.com/fueltracker/fueltracker/internal/security"
 	"gitlab.com/fueltracker/fueltracker/internal/store"
 )
 
@@ -21,49 +22,34 @@ func TestStore_adapters_cover_named_queries_and_ownership(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
-	user, err := f.pool.GetUser(ctx, f.owner)
-	require.NoError(t, err)
-	require.Equal(t, "one@example.com", user.Email)
-	_, err = f.pool.GetUserByEmail(ctx, user.Email)
-	require.NoError(t, err)
-	createdUser, err := f.pool.CreateUser(ctx, store.User{ID: uuid.New(), Email: "created@example.com", PasswordHash: "hash"})
-	require.NoError(t, err)
-	require.Equal(t, "created@example.com", createdUser.Email)
-	_, err = f.pool.GetVehicle(ctx, f.other, f.vehicle)
+	vehicle := f.createVehicle(t, "Truck")
+	_, err := f.pool.GetVehicle(ctx, f.other, f.vehicle)
 	require.ErrorIs(t, err, store.ErrNotFound)
-
-	token, err := f.pool.CreateToken(ctx, store.Token{ID: uuid.New(), UserID: f.owner, Hash: []byte("token-hash"), Name: "automation"})
-	require.NoError(t, err)
-	_, err = f.pool.GetToken(ctx, f.owner, token.ID)
-	require.NoError(t, err)
-	_, err = f.pool.GetToken(ctx, f.other, token.ID)
-	require.ErrorIs(t, err, store.ErrNotFound)
-	require.NoError(t, f.pool.RevokeToken(ctx, f.owner, token.ID, token.RowVersion, token.CreatedAt.Add(time.Second)))
-
-	session, err := f.pool.CreateSession(ctx, store.Session{ID: uuid.New(), UserID: f.owner, Hash: []byte("session-hash"), ExpiresAt: now.Add(time.Hour)})
-	require.NoError(t, err)
-	_, err = f.pool.GetActiveSession(ctx, f.owner, session.ID, now)
-	require.NoError(t, err)
-	_, err = f.pool.GetActiveSession(ctx, f.other, session.ID, now)
-	require.ErrorIs(t, err, store.ErrNotFound)
-	require.NoError(t, f.pool.RevokeSession(ctx, f.owner, session.ID, session.RowVersion, session.CreatedAt.Add(time.Second)))
-
-	vehicle, err := f.pool.CreateVehicle(ctx, store.Vehicle{ID: f.vehicle, UserID: f.owner, Name: "Truck", Mode: "odometer"})
-	require.NoError(t, err)
-	vehicles, err := f.pool.ListVehicles(ctx, f.owner, 10)
+	vehicles, err := f.pool.ListVehicleProfiles(ctx, f.owner, false)
 	require.NoError(t, err)
 	require.Len(t, vehicles, 1)
-	require.NoError(t, f.pool.UpdateVehicle(ctx, f.owner, vehicle.ID, "Updated Truck", nil, vehicle.RowVersion))
+	vehicle.Nickname = "Updated Truck"
+	_, err = f.pool.UpdateVehicleProfile(ctx, vehicle, vehicle.RowVersion, nil)
+	require.NoError(t, err)
 
 	entry := store.EntryInput{ID: uuid.New(), UserID: f.owner, VehicleID: f.vehicle, OccurredAt: now, FillStatus: "full", VehicleMode: "odometer", DistanceInput: stringValue("100"), DistanceUnit: stringValue("km"), Volume: stringValue("10"), VolumeUnit: stringValue("l"), UnitPrice: stringValue("1.50"), Currency: stringValue("USD"), Notes: stringValue("first")}
 	created, err := f.pool.CreateEntry(ctx, entry)
 	require.NoError(t, err)
 	_, err = f.pool.GetEntry(ctx, f.other, created.ID)
 	require.ErrorIs(t, err, store.ErrNotFound)
-	require.ErrorIs(t, f.pool.UpdateEntry(ctx, store.EntryInput{ID: created.ID, UserID: f.other, VehicleID: f.vehicle, OccurredAt: now, Notes: stringValue("foreign")}, created.RowVersion), store.ErrNotFound)
-	require.ErrorIs(t, f.pool.DeleteEntry(ctx, f.other, f.vehicle, created.ID, created.RowVersion), store.ErrNotFound)
-	require.NoError(t, f.pool.UpdateEntry(ctx, entryWithNotes(entry, "updated"), created.RowVersion))
-	require.NoError(t, f.pool.DeleteEntry(ctx, f.owner, f.vehicle, created.ID, created.RowVersion+1))
+	foreign := entry
+	foreign.UserID = f.other
+	_, err = f.pool.UpdateEntryAndGet(ctx, foreign, created.RowVersion)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	_, err = f.pool.DeleteEntryAndGet(ctx, f.other, f.vehicle, created.ID, created.RowVersion)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	entry.Notes = stringValue("updated")
+	updated, err := f.pool.UpdateEntryAndGet(ctx, entry, created.RowVersion)
+	require.NoError(t, err)
+	require.Equal(t, entry.Notes, updated.Notes)
+	require.Equal(t, created.RowVersion+1, updated.RowVersion)
+	_, err = f.pool.DeleteEntryAndGet(ctx, f.owner, f.vehicle, created.ID, updated.RowVersion)
+	require.NoError(t, err)
 
 	batch, err := f.pool.CreateImportBatch(ctx, store.ImportBatch{ID: uuid.New(), UserID: f.owner, Filename: "fuel.csv", Status: "pending", ExpiresAt: &now})
 	require.NoError(t, err)
@@ -72,25 +58,28 @@ func TestStore_adapters_cover_named_queries_and_ownership(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.pool.UpdateImportBatch(ctx, f.owner, batch.ID, "completed", &now, batch.RowVersion))
 
-	response, err := f.pool.PutIdempotency(ctx, store.IdempotencyResponse{ID: uuid.New(), UserID: f.owner, Key: "request-1", RequestHash: []byte("hash"), StatusCode: 201, Body: []byte(`{"id":"1"}`), ExpiresAt: now.Add(time.Hour)})
+	_, claimed, err := f.pool.ClaimIdempotency(ctx, f.owner.String(), "create", "request-1", [32]byte{}, now.Add(time.Hour))
 	require.NoError(t, err)
-	_, err = f.pool.GetIdempotency(ctx, f.owner, response.Key, now)
-	require.NoError(t, err)
+	require.True(t, claimed)
+	require.NoError(t, f.pool.CompleteIdempotency(ctx, f.owner.String(), "create", "request-1", security.IdempotencyResponse{
+		Status: http.StatusCreated, Body: []byte(`{"id":"1"}`),
+	}))
 	require.NoError(t, f.pool.DeleteExpiredIdempotency(ctx, now.Add(2*time.Hour)))
+	var count int
+	require.NoError(t, f.pool.Pool().QueryRow(ctx, "SELECT count(*) FROM idempotency_responses WHERE user_id=$1", f.owner).Scan(&count))
+	require.Zero(t, count)
 
 	audit, err := f.pool.CreateAudit(ctx, store.AuditEvent{ID: uuid.New(), UserID: &f.owner, Action: "create", EntityType: "vehicle", EntityID: &f.vehicle, OccurredAt: now, Metadata: []byte(`{"ok":true}`)})
 	require.NoError(t, err)
-	var id uuid.UUID
-	require.NoError(t, f.pool.Pool().QueryRow(ctx, "SELECT id FROM audit_events WHERE user_id=$1 AND id=$2", f.owner, audit.ID).Scan(&id))
-	require.Equal(t, audit.ID, id)
+	require.NoError(t, f.pool.Pool().QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE user_id=$1 AND id=$2", f.owner, audit.ID).Scan(&count))
+	require.Equal(t, 1, count)
 }
 
 func TestStore_entries_cursor_rollback_deadline_and_concurrency(t *testing.T) {
 	f := newStoreFixture(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	_, err := f.pool.CreateVehicle(ctx, store.Vehicle{ID: f.vehicle, UserID: f.owner, Name: "Truck", Mode: "odometer"})
-	require.NoError(t, err)
+	vehicle := f.createVehicle(t, "Truck")
 	first := createEntry(t, f.pool, f.owner, f.vehicle, now.Add(-time.Hour))
 	second := createEntry(t, f.pool, f.owner, f.vehicle, now)
 	page, err := f.pool.ListEntries(ctx, f.owner, f.vehicle, nil, 1)
@@ -103,13 +92,29 @@ func TestStore_entries_cursor_rollback_deadline_and_concurrency(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, stats, 2)
 
-	rollbackID := uuid.New()
-	require.Error(t, f.pool.InTransaction(ctx, func(txctx context.Context, tx *store.Store) error {
-		_, e := tx.CreateVehicle(txctx, store.Vehicle{ID: rollbackID, UserID: f.owner, Name: "rolled back", Mode: "odometer"})
-		return errors.Join(e, errors.New("force rollback"))
-	}))
-	_, err = f.pool.GetVehicle(ctx, f.owner, rollbackID)
-	require.ErrorIs(t, err, store.ErrNotFound)
+	require.Equal(t, uuid.Nil, stats[0].EpochID)
+	rollback := errors.New("force rollback")
+	err = f.pool.InTransaction(ctx, func(txctx context.Context, tx *store.Store) error {
+		vehicle.Nickname = "rolled back"
+		_, updateErr := tx.UpdateVehicleProfile(txctx, vehicle, vehicle.RowVersion, nil)
+		if updateErr != nil {
+			return updateErr
+		}
+		return rollback
+	})
+	require.ErrorIs(t, err, rollback)
+	unchanged, err := f.pool.GetVehicleProfile(ctx, f.owner, vehicle.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Truck", unchanged.Nickname)
+
+	cancelled, abort := context.WithCancel(ctx)
+	defer abort()
+	err = f.pool.InTransaction(cancelled, func(context.Context, *store.Store) error {
+		abort()
+		return rollback
+	})
+	require.ErrorIs(t, err, rollback)
+	require.ErrorIs(t, err, context.Canceled)
 
 	deadline, cancel := context.WithTimeout(ctx, time.Nanosecond)
 	defer cancel()
@@ -155,8 +160,4 @@ func createEntry(t *testing.T, s *store.Store, owner, vehicle uuid.UUID, occurre
 	return entry
 }
 
-func entryWithNotes(entry store.EntryInput, notes string) store.EntryInput {
-	entry.Notes = stringValue(notes)
-	return entry
-}
 func stringValue(value string) *string { return &value }

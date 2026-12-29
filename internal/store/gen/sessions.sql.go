@@ -45,32 +45,6 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 	return i, err
 }
 
-const getActiveSession = `-- name: GetActiveSession :one
-SELECT id, user_id, session_token_hash, expires_at, revoked_at, created_at, last_seen_at, row_version FROM sessions WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > $3
-`
-
-type GetActiveSessionParams struct {
-	ID        uuid.UUID
-	UserID    uuid.UUID
-	ExpiresAt time.Time
-}
-
-func (q *Queries) GetActiveSession(ctx context.Context, arg GetActiveSessionParams) (Session, error) {
-	row := q.db.QueryRow(ctx, getActiveSession, arg.ID, arg.UserID, arg.ExpiresAt)
-	var i Session
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.SessionTokenHash,
-		&i.ExpiresAt,
-		&i.RevokedAt,
-		&i.CreatedAt,
-		&i.LastSeenAt,
-		&i.RowVersion,
-	)
-	return i, err
-}
-
 const getAuthSession = `-- name: GetAuthSession :one
 SELECT id, user_id, session_token_hash, expires_at, revoked_at, created_at, last_seen_at, row_version
 FROM sessions
@@ -162,30 +136,6 @@ type RevokeAuthSessionParams struct {
 
 func (q *Queries) RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) (int64, error) {
 	result, err := q.db.Exec(ctx, revokeAuthSession, arg.SessionTokenHash, arg.RevokedAt)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const revokeSession = `-- name: RevokeSession :execrows
-UPDATE sessions SET revoked_at = $3, row_version = row_version + 1 WHERE id = $1 AND user_id = $2 AND row_version = $4
-`
-
-type RevokeSessionParams struct {
-	ID         uuid.UUID
-	UserID     uuid.UUID
-	RevokedAt  pgtype.Timestamptz
-	RowVersion int64
-}
-
-func (q *Queries) RevokeSession(ctx context.Context, arg RevokeSessionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, revokeSession,
-		arg.ID,
-		arg.UserID,
-		arg.RevokedAt,
-		arg.RowVersion,
-	)
 	if err != nil {
 		return 0, err
 	}
