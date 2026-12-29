@@ -127,6 +127,6 @@ func (s Server) report(ctx context.Context, from, until *gen.LocalDate) (statist
 	}
 	return s.statistics.Report(ctx, statistics.Request{
 		OwnerID: owner, VehicleID: items[0].ID, From: start, Until: end,
-		Mode: mode, Location: time.UTC,
+		Mode: mode, Location: time.UTC, DecimalPlaces: 4,
 	})
 }

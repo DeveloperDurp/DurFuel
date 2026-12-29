@@ -179,13 +179,10 @@ func TestFuelHistoryQuery_and_RoundReportForDisplay(t *testing.T) {
 		Chart: statistics.ChartSeries{
 			Points: []statistics.Point{{Label: "2026-08-24", Value: "10.075", Distance: "100.005", Fuel: "12.345"}},
 		},
-		Table: statistics.AccessibleTable{
-			Rows: []statistics.Point{{Label: "2026-08-24", Value: "10.075", Distance: "100.005", Fuel: "12.345"}},
-		},
 	}
 	rounded := ui.RoundReportForDisplay(report)
-	if rounded.Chart.Points[0].Value != "10.08" || rounded.Table.Rows[0].Value != "10.08" {
-		t.Fatalf("chart/table rounding mismatch: chart=%q table=%q", rounded.Chart.Points[0].Value, rounded.Table.Rows[0].Value)
+	if rounded.Chart.Points[0].Value != "10.08" {
+		t.Fatalf("chart rounding mismatch: chart=%q", rounded.Chart.Points[0].Value)
 	}
 	if rounded.Summary.Spend["USD"].AveragePrice != "3.56" {
 		t.Fatalf("spend rounding = %q, want 3.56", rounded.Summary.Spend["USD"].AveragePrice)
@@ -226,17 +223,17 @@ func TestDashboardPage_renders_vehicle_metrics_edge_states_and_recent_activity(t
 			LatestActivityAt: &filledAt,
 			Vehicles: map[uuid.UUID]statistics.VehicleSummary{
 				commuterID: {
-					VehicleID: commuterID, EntryCount: 3, ValidIntervalCount: 1,
+					EntryCount:   3,
 					LatestFillAt: &filledAt, LatestOdometer: "28420.000000", LatestOdometerUnit: "mi",
 					AverageEconomy: "27.826087", LastEconomy: "28.124", ChainStatus: "ok",
 				},
 				tripID: {
-					VehicleID: tripID, EntryCount: 1, LatestFillAt: &filledAt,
+					EntryCount: 1, LatestFillAt: &filledAt,
 					LatestTrip: "420.500", LatestTripUnit: "km",
 					ChainStatus: "baseline", ChainStatusLabel: "Baseline only",
 				},
 				emptyID: {
-					VehicleID: emptyID, ChainStatus: "empty", ChainStatusLabel: "No fill-ups yet",
+					ChainStatus: "empty", ChainStatusLabel: "No fill-ups yet",
 				},
 			},
 			RecentActivity: []statistics.RecentActivityItem{

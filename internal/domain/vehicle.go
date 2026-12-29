@@ -11,9 +11,3 @@ type (
 
 func (FullFill) fillStatus()    {}
 func (PartialFill) fillStatus() {}
-
-// NewFullFill constructs the full-fill status.
-func NewFullFill() FillStatus { return FullFill{} }
-
-// NewPartialFill constructs the partial-fill status.
-func NewPartialFill() FillStatus { return PartialFill{} }

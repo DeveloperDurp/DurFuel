@@ -39,6 +39,7 @@ type Request struct { //nolint:govet // request fields stay grouped by query, ti
 	DistanceUnit  string
 	VolumeUnit    string
 	EconomyUnit   string
+	DecimalPlaces uint8 // Zero defaults to six fractional digits.
 	RollingWindow time.Duration
 	Location      *time.Location
 }
@@ -48,8 +49,6 @@ type Summary struct { //nolint:govet // summary fields stay grouped for stable r
 	Spend          map[string]CurrencySummary `json:"spend"`
 	FuelUpCount    int                        `json:"fuel_up_count"`
 	AverageEconomy string                     `json:"average_economy"`
-	LastEconomy    string                     `json:"last_economy"`
-	BestEconomy    string                     `json:"best_economy"`
 	Distance       string                     `json:"distance"`
 	Fuel           string                     `json:"fuel"`
 }
@@ -76,11 +75,6 @@ type ChartSeries struct {
 	Points []Point `json:"points"`
 }
 
-// AccessibleTable contains the same points for non-visual consumers.
-type AccessibleTable struct {
-	Rows []Point `json:"rows"`
-}
-
 // MonthBucket aggregates valid intervals by ending-full local month.
 type MonthBucket struct {
 	Spend         map[string]string `json:"spend"`
@@ -93,11 +87,10 @@ type MonthBucket struct {
 
 // Report contains all summary and series projections for one request.
 type Report struct {
-	Summary  Summary         `json:"summary"`
-	Chart    ChartSeries     `json:"chart"`
-	Table    AccessibleTable `json:"table"`
-	Rolling  []Point         `json:"rolling"`
-	Months   []MonthBucket   `json:"months"`
-	Odometer []Point         `json:"odometer"`
-	Gaps     []string        `json:"gaps"`
+	Summary  Summary       `json:"summary"`
+	Chart    ChartSeries   `json:"chart"`
+	Rolling  []Point       `json:"rolling"`
+	Months   []MonthBucket `json:"months"`
+	Odometer []Point       `json:"odometer"`
+	Gaps     []string      `json:"gaps"`
 }

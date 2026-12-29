@@ -20,6 +20,9 @@ func Recompute(events []Event, config Config) (Result, error) {
 	result := Result{Intervals: make([]Interval, 0, len(ordered))}
 	calculators := make(map[domain.VehicleID]*historyCalculator)
 	for _, event := range ordered {
+		if !config.Until.IsZero() && !event.OccurredOn.Before(config.Until) {
+			break
+		}
 		calculator := calculators[event.VehicleID]
 		if calculator == nil {
 			calculator = &historyCalculator{baseline: GapFirstBaseline}
@@ -28,9 +31,13 @@ func Recompute(events []Event, config Config) (Result, error) {
 			}
 			calculators[event.VehicleID] = calculator
 		}
-		result.Intervals = append(result.Intervals, calculator.process(event, cmp.Or(event.Mode, config.Mode)))
+		// Predecessors establish the baseline, but only in-range endings contribute to aggregates.
+		interval := calculator.process(event, cmp.Or(event.Mode, config.Mode))
+		if config.From.IsZero() || !event.OccurredOn.Before(config.From) {
+			result.Intervals = append(result.Intervals, interval)
+		}
 	}
-	result.Totals = totals(result.Intervals)
+	result.Totals = Aggregate(result.Intervals)
 	result.Rolling = rolling(result.Intervals, config.RollingWindow)
 	return result, nil
 }
@@ -47,7 +54,6 @@ type historyCalculator struct { //nolint:govet // state fields are grouped by ca
 func (calculator *historyCalculator) process(event Event, mode Mode) Interval {
 	interval := Interval{
 		EndingID: event.ID, VehicleID: event.VehicleID, EndedAt: event.OccurredOn,
-		Currency: event.Total.Currency(),
 	}
 
 	if event.Missed {
@@ -103,7 +109,6 @@ func (calculator *historyCalculator) process(event Event, mode Mode) Interval {
 		return intervalWithGap(interval, GapZeroVolume)
 	}
 	interval.Purchases = calculator.purchases
-	interval.Spend = interval.Purchases[interval.Currency.String()].Spend
 	interval.Economy = ratio(distance, calculator.accumulated)
 	return interval
 }

@@ -1,6 +1,7 @@
 package statistics
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math/big"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"gitlab.com/fueltracker/fueltracker/internal/fuelcalc"
+	"gitlab.com/fueltracker/fueltracker/internal/fuelentry"
 	"gitlab.com/fueltracker/fueltracker/internal/store"
 	"gitlab.com/fueltracker/fueltracker/internal/vehicle"
 )
@@ -30,7 +32,6 @@ type VehicleSummary struct { //nolint:govet // fields are grouped by presentatio
 	LatestFillAt       *time.Time
 	AverageEconomyRat  *big.Rat
 	LastEconomyRat     *big.Rat
-	LatestFillStatus   string
 	LatestOdometer     string
 	LatestOdometerUnit string
 	LatestTrip         string
@@ -39,10 +40,7 @@ type VehicleSummary struct { //nolint:govet // fields are grouped by presentatio
 	LastEconomy        string
 	ChainStatus        string
 	ChainStatusLabel   string
-	GapReason          string
 	EntryCount         int
-	ValidIntervalCount int
-	VehicleID          uuid.UUID
 }
 
 // RecentActivityItem represents one recent fill-up across active vehicles.
@@ -161,7 +159,6 @@ func recentActivityAfter(left, right RecentActivityItem) bool {
 
 func summarizeVehicle(item vehicle.Vehicle, entries []store.DashboardEntry) (VehicleSummary, error) {
 	summary := VehicleSummary{
-		VehicleID:        item.ID,
 		EntryCount:       len(entries),
 		ChainStatus:      "empty",
 		ChainStatusLabel: "No fill-ups yet",
@@ -181,7 +178,6 @@ func summarizeVehicle(item vehicle.Vehicle, entries []store.DashboardEntry) (Veh
 	latest := ordered[len(ordered)-1]
 	latestAt := latest.OccurredAt
 	summary.LatestFillAt = &latestAt
-	summary.LatestFillStatus = latest.FillStatus
 
 	populateLatestDistance(&summary, item, ordered)
 
@@ -190,47 +186,36 @@ func summarizeVehicle(item vehicle.Vehicle, entries []store.DashboardEntry) (Veh
 		return VehicleSummary{}, err
 	}
 
-	req := Request{
-		DistanceUnit: vehicleDistanceUnit(item),
-		VolumeUnit:   vehicleVolumeUnit(item),
-		EconomyUnit:  vehicleEconomyUnit(item),
-	}
+	units := unitsFor(Request{
+		DistanceUnit: string(cmp.Or(item.DistanceUnit, vehicle.DistanceUnitMI)),
+		VolumeUnit:   string(cmp.Or(item.VolumeUnit, vehicle.VolumeUnitUSGallons)),
+		EconomyUnit:  string(cmp.Or(item.EconomyUnit, vehicle.EconomyDistancePerVolume)),
+	})
 
 	totalDistance := new(big.Rat)
 	totalVolume := new(big.Rat)
-	validCount := 0
 	var lastValidInterval fuelcalc.Interval
 	for _, interval := range intervals {
 		if interval.Gap.Valid() {
-			validCount++
 			totalDistance.Add(totalDistance, interval.Distance.Rat())
 			totalVolume.Add(totalVolume, interval.Volume.Rat())
 			lastValidInterval = interval
 		}
 	}
-	summary.ValidIntervalCount = validCount
-
-	if len(intervals) > 0 {
-		lastInterval := intervals[len(intervals)-1]
-		if !lastInterval.Gap.Valid() {
-			summary.GapReason = string(lastInterval.Gap.Reason)
-		}
-	}
-
-	if validCount > 0 && totalVolume.Sign() > 0 {
+	if totalVolume.Sign() > 0 {
 		overallCanonical := new(big.Rat).Quo(totalDistance, totalVolume)
-		avgRat := displayEconomyRat(overallCanonical, req)
-		lastRat := displayEconomyRat(lastValidInterval.Economy.Rat(), req)
+		avgRat := units.economy(overallCanonical)
+		lastRat := units.economy(lastValidInterval.Economy.Rat())
 		summary.AverageEconomyRat = avgRat
 		summary.LastEconomyRat = lastRat
-		summary.AverageEconomy = formatRat(avgRat)
-		summary.LastEconomy = formatRat(lastRat)
+		summary.AverageEconomy = units.format(avgRat)
+		summary.LastEconomy = units.format(lastRat)
 		summary.ChainStatus = "ok"
 		summary.ChainStatusLabel = "Active economy"
 		return summary, nil
 	}
 
-	summary.ChainStatus, summary.ChainStatusLabel = classifyIncompleteChain(summary.GapReason)
+	summary.ChainStatus, summary.ChainStatusLabel = classifyIncompleteChain(intervals[len(intervals)-1].Gap.Reason)
 	return summary, nil
 }
 
@@ -251,14 +236,17 @@ func recomputeVehicleEpochs(
 		groups[last].entries = append(groups[last].entries, entry)
 	}
 
+	calcMode := fuelcalc.Odometer
+	if item.Mode == vehicle.TrackingModeTrip {
+		calcMode = fuelcalc.Trip
+	}
 	allIntervals := make([]fuelcalc.Interval, 0, len(ordered))
 	for _, group := range groups {
-		mode, calcMode := resolveEpochMode(group.entries, item.Mode)
 		statsInputs := make([]store.StatsInput, 0, len(group.entries))
 		for _, entry := range group.entries {
 			statsInputs = append(statsInputs, entry.StatsInput)
 		}
-		events, err := eventsFromEntries(statsInputs, item.ID, mode)
+		events, err := fuelentry.EventsFromEntries(statsInputs)
 		if err != nil {
 			return nil, err
 		}
@@ -269,36 +257,13 @@ func recomputeVehicleEpochs(
 		allIntervals = append(allIntervals, recomputed.Intervals...)
 	}
 
-	sort.SliceStable(allIntervals, func(i, j int) bool {
-		if allIntervals[i].EndedAt.Equal(allIntervals[j].EndedAt) {
-			return allIntervals[i].EndingID.String() < allIntervals[j].EndingID.String()
-		}
-		return allIntervals[i].EndedAt.Before(allIntervals[j].EndedAt)
-	})
 	return allIntervals, nil
-}
-
-func resolveEpochMode(
-	entries []store.DashboardEntry, fallback vehicle.TrackingMode,
-) (CalculationMode, fuelcalc.Mode) {
-	for _, entry := range entries {
-		switch entry.VehicleMode {
-		case string(vehicle.TrackingModeTrip):
-			return ModeTrip, fuelcalc.Trip
-		case string(vehicle.TrackingModeOdometer):
-			return ModeOdometer, fuelcalc.Odometer
-		}
-	}
-	if fallback == vehicle.TrackingModeTrip {
-		return ModeTrip, fuelcalc.Trip
-	}
-	return ModeOdometer, fuelcalc.Odometer
 }
 
 func populateLatestDistance(
 	summary *VehicleSummary, item vehicle.Vehicle, ordered []store.DashboardEntry,
 ) {
-	targetUnit := vehicleDistanceUnit(item)
+	targetUnit := string(cmp.Or(item.DistanceUnit, vehicle.DistanceUnitMI))
 	for index := len(ordered) - 1; index >= 0; index-- {
 		entry := ordered[index]
 		if entry.DistanceInput == nil || strings.TrimSpace(*entry.DistanceInput) == "" {
@@ -325,66 +290,33 @@ func populateLatestDistance(
 
 func convertDistanceForDisplay(rawValue, fromUnit, toUnit string) string {
 	trimmed := strings.TrimSpace(rawValue)
-	if trimmed == "" {
-		return ""
-	}
 	rat, ok := new(big.Rat).SetString(trimmed)
 	if !ok {
 		return trimmed
 	}
-	if fromUnit == toUnit {
-		return formatRat(rat)
-	}
-	kmPerMile := parse("1.609344")
 	if fromUnit == "mi" && toUnit == "km" {
-		return formatRat(new(big.Rat).Mul(rat, kmPerMile))
+		rat.Mul(rat, kmPerMile)
+	} else if fromUnit == "km" && toUnit == "mi" {
+		rat.Quo(rat, kmPerMile)
 	}
-	if fromUnit == "km" && toUnit == "mi" {
-		return formatRat(new(big.Rat).Quo(rat, kmPerMile))
-	}
-	return formatRat(rat)
+	return displayUnits{}.format(rat)
 }
 
-func classifyIncompleteChain(gapReason string) (string, string) {
-	switch fuelcalc.GapReason(gapReason) {
+func classifyIncompleteChain(gapReason fuelcalc.GapReason) (string, string) {
+	switch gapReason {
 	case fuelcalc.GapFirstBaseline:
 		return "baseline", "Baseline only"
 	case fuelcalc.GapPartialTail:
 		return "incomplete", "Awaiting full fill"
 	case fuelcalc.GapMissedMarker:
 		return "incomplete", "Reset after missed fill"
-	case fuelcalc.GapEpochBoundary:
-		return "baseline", "New tracking epoch"
-	case fuelcalc.GapOdometerRollback,
+	case fuelcalc.GapEpochBoundary, fuelcalc.GapOdometerRollback,
 		fuelcalc.GapZeroDistance,
 		fuelcalc.GapZeroVolume,
 		fuelcalc.GapMissingDistance,
 		fuelcalc.GapVehicleBoundary:
-		return "incomplete", "Incomplete chain"
-	default:
-		return "incomplete", "Incomplete chain"
 	}
-}
-
-func vehicleDistanceUnit(item vehicle.Vehicle) string {
-	if item.DistanceUnit == "" {
-		return string(vehicle.DistanceUnitMI)
-	}
-	return string(item.DistanceUnit)
-}
-
-func vehicleVolumeUnit(item vehicle.Vehicle) string {
-	if item.VolumeUnit == "" {
-		return string(vehicle.VolumeUnitUSGallons)
-	}
-	return string(item.VolumeUnit)
-}
-
-func vehicleEconomyUnit(item vehicle.Vehicle) string {
-	if item.EconomyUnit == "" {
-		return string(vehicle.EconomyDistancePerVolume)
-	}
-	return string(item.EconomyUnit)
+	return "incomplete", "Incomplete chain"
 }
 
 func distanceUnitOrDefault(unit *string, fallback string) string {

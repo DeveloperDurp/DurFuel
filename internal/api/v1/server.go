@@ -3,6 +3,7 @@ package v1
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -284,7 +285,7 @@ func (s Server) GetStatistics(
 		return nil, err
 	}
 	return gen.GetStatistics200JSONResponse{StatisticsJSONResponse: gen.StatisticsJSONResponse{
-		TotalSpend: report.Summary.Spend["USD"].Spend, TotalVolume: report.Summary.Fuel,
+		TotalSpend: cmp.Or(report.Summary.Spend["USD"].Spend, "0"), TotalVolume: report.Summary.Fuel,
 		Currency: gen.USD, Unit: gen.Liter,
 	}}, nil
 }

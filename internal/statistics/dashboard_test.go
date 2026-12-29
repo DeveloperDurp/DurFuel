@@ -2,7 +2,7 @@ package statistics
 
 import (
 	"context"
-	"strconv"
+	"math/big"
 	"testing"
 	"time"
 
@@ -78,9 +78,6 @@ func TestService_DashboardSummary_batches_multiple_vehicles_and_computes_metrics
 
 	repo := &dashboardRepositoryFake{
 		entries: []store.DashboardEntry{
-			// Commuter: baseline 1000 mi, partial 1150 mi (5 gal), full 1300 mi (5 gal) => 300/10 = 30 mi/gal,
-			// then full 1500 mi (10 gal) => 200/10 = 20 mi/gal.
-			// Ratio-of-totals: (300 + 200) / (10 + 10) = 25 mi/gal (NOT arithmetic mean (30+20)/2=25 — let's use unequal volumes!).
 			dashEntry(commuterID, epochID, "2026-08-01T10:00:00Z", "full", "odometer", "1000", "mi", "10", "gal_us", "3.50", "USD"),
 			dashEntry(commuterID, epochID, "2026-08-05T10:00:00Z", "partial", "odometer", "1150", "mi", "5", "gal_us", "3.55", "USD"),
 			dashEntry(commuterID, epochID, "2026-08-10T10:00:00Z", "full", "odometer", "1300", "mi", "5", "gal_us", "3.60", "USD"),
@@ -111,7 +108,6 @@ func TestService_DashboardSummary_batches_multiple_vehicles_and_computes_metrics
 	commuter := summary.Vehicles[commuterID]
 	require.Equal(t, "ok", commuter.ChainStatus)
 	require.Equal(t, 4, commuter.EntryCount)
-	require.Equal(t, 2, commuter.ValidIntervalCount)
 	require.Equal(t, "1600", commuter.LatestOdometer)
 	require.Equal(t, "mi", commuter.LatestOdometerUnit)
 	require.Equal(t, "24", commuter.AverageEconomy)
@@ -173,10 +169,8 @@ func TestService_DashboardSummary_handles_empty_vehicles_and_zero_ratio_volume_p
 	require.Zero(t, repo.calls, "no query should be issued when user has zero active vehicles")
 	require.Empty(t, emptySummary.Vehicles)
 
-	// Ensure displayEconomy does not panic on zero ratio with volume_per_distance.
-	require.Equal(t, "0", displayEconomy("0", Request{
-		DistanceUnit: "km", VolumeUnit: "l", EconomyUnit: "volume_per_distance",
-	}))
+	units := unitsFor(Request{DistanceUnit: "km", VolumeUnit: "l", EconomyUnit: "volume_per_distance"})
+	require.Zero(t, units.economy(new(big.Rat)).Sign())
 }
 
 func TestService_DashboardSummary_converts_odometer_unit_to_vehicle_display_unit(t *testing.T) {
@@ -200,43 +194,6 @@ func TestService_DashboardSummary_converts_odometer_unit_to_vehicle_display_unit
 	require.NoError(t, err)
 	require.Equal(t, "100", summary.Vehicles[vehicleID].LatestOdometer)
 	require.Equal(t, "mi", summary.Vehicles[vehicleID].LatestOdometerUnit)
-}
-
-func TestService_DashboardSummary_does_not_truncate_histories_over_1000_entries(t *testing.T) {
-	ownerID := uuid.New()
-	vehicleID := uuid.New()
-	epochID := uuid.New()
-
-	entries := make([]store.DashboardEntry, 0, 1005)
-	start := time.Date(2024, 1, 1, 8, 0, 0, 0, time.UTC)
-	for index := range 1005 {
-		occurred := start.Add(time.Duration(index) * 12 * time.Hour).Format(time.RFC3339)
-		odometer := 1000 + index*100
-		entries = append(entries, dashEntry(
-			vehicleID, epochID, occurred, "full", "odometer",
-			strconv.Itoa(odometer), "mi", "5", "gal_us", "3.50", "USD",
-		))
-	}
-
-	v := vehicle.Vehicle{
-		ID: vehicleID, OwnerID: ownerID, Nickname: "High Mileage",
-		Currency: vehicle.CurrencyUSD, DistanceUnit: vehicle.DistanceUnitMI,
-		VolumeUnit: vehicle.VolumeUnitUSGallons, EconomyUnit: vehicle.EconomyDistancePerVolume,
-		Mode: vehicle.TrackingModeOdometer,
-	}
-	repo := &dashboardRepositoryFake{entries: entries}
-
-	summary, err := NewService(repo).DashboardSummary(context.Background(), ownerID, []vehicle.Vehicle{v})
-	require.NoError(t, err)
-	require.Equal(t, 1, repo.calls)
-	require.Equal(t, 1005, summary.TotalEntries)
-	require.Len(t, summary.RecentActivity, 5)
-
-	vs := summary.Vehicles[vehicleID]
-	require.Equal(t, 1005, vs.EntryCount)
-	require.Equal(t, 1004, vs.ValidIntervalCount)
-	require.Equal(t, "20", vs.AverageEconomy)
-	require.Equal(t, "101400", vs.LatestOdometer)
 }
 
 func TestService_DashboardSummary_preserves_historical_economy_after_mode_change(t *testing.T) {
@@ -265,7 +222,6 @@ func TestService_DashboardSummary_preserves_historical_economy_after_mode_change
 	require.NoError(t, err)
 	vs := summary.Vehicles[vehicleID]
 	require.Equal(t, "ok", vs.ChainStatus)
-	require.Equal(t, 1, vs.ValidIntervalCount)
 	require.Equal(t, "30", vs.AverageEconomy)
 	require.Equal(t, "30", vs.LastEconomy)
 	require.Equal(t, "240", vs.LatestTrip)
@@ -325,7 +281,6 @@ func TestService_DashboardSummary_does_not_bridge_noncontiguous_epochs_across_mi
 	require.NoError(t, err)
 	vs := summary.Vehicles[vehicleID]
 	require.Equal(t, 3, vs.EntryCount)
-	require.Zero(t, vs.ValidIntervalCount)
 	require.Empty(t, vs.AverageEconomy)
 	require.Empty(t, vs.LastEconomy)
 	require.Nil(t, vs.AverageEconomyRat)

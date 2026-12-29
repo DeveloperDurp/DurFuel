@@ -357,8 +357,6 @@ func FormatTagInput(tags []string) string {
 func RoundReportForDisplay(report statistics.Report) statistics.Report {
 	out := report
 	out.Summary.AverageEconomy = formatChartDecimal(report.Summary.AverageEconomy)
-	out.Summary.LastEconomy = formatChartDecimal(report.Summary.LastEconomy)
-	out.Summary.BestEconomy = formatChartDecimal(report.Summary.BestEconomy)
 	out.Summary.Distance = formatChartDecimal(report.Summary.Distance)
 	out.Summary.Fuel = formatChartDecimal(report.Summary.Fuel)
 	if len(report.Summary.Spend) > 0 {
@@ -373,7 +371,6 @@ func RoundReportForDisplay(report statistics.Report) statistics.Report {
 		out.Summary.Spend = spend
 	}
 	out.Chart.Points = roundPoints(report.Chart.Points)
-	out.Table.Rows = roundPoints(report.Table.Rows)
 	out.Rolling = roundPoints(report.Rolling)
 	out.Odometer = roundPoints(report.Odometer)
 	if len(report.Months) > 0 {

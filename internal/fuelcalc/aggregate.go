@@ -6,7 +6,8 @@ import (
 	"gitlab.com/fueltracker/fueltracker/internal/domain"
 )
 
-func totals(intervals []Interval) Totals {
+// Aggregate computes exact totals over valid intervals, separating priced fills by currency.
+func Aggregate(intervals []Interval) Totals {
 	result := Totals{
 		DistanceByCurrency: map[string]domain.Decimal{},
 		VolumeByCurrency:   map[string]domain.Decimal{},

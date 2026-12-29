@@ -69,3 +69,29 @@ func statsInputForWeb(
 		UnitPrice: text(price), Currency: text(currency), EpochID: uuid.MustParse("00000000-0000-0000-0000-000000000016"),
 	}
 }
+
+func TestStatisticsTripFromDashboard(t *testing.T) {
+	end := time.Now().UTC().Truncate(24 * time.Hour)
+	entries := []store.StatsInput{
+		statsInputForWeb(t, end.AddDate(0, 0, -2).Format(time.RFC3339), "100", "10", "full", "2", "USD"),
+		statsInputForWeb(t, end.AddDate(0, 0, -1).Format(time.RFC3339), "320", "20", "full", "2", "USD"),
+	}
+	for i := range entries {
+		entries[i].VehicleMode = "trip"
+	}
+	routes := NewStatisticsRoutes(StatisticsConfig{Service: statistics.NewService(&reportRepository{entries: entries})})
+	path := "/vehicles/" + uuid.NewString() + "/statistics"
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: auth.UserID(uuid.NewString())})
+	for _, query := range []string{"", "?from=" + entries[1].OccurredAt.Format(time.DateOnly) + "&until=" + end.Format(time.DateOnly)} {
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, path+query, nil)
+		if query != "" {
+			req.Header.Set("HX-Request", "true")
+		}
+		rec := httptest.NewRecorder()
+		routes.ServeHTTP(rec, req)
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(body, ">320<") || !strings.Contains(body, ">16<") {
+			t.Errorf("GET %s returned %d, want 320 km and 16 km/L", req.URL, rec.Code)
+		}
+	}
+}

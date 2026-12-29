@@ -31,10 +31,11 @@ type Event struct { //nolint:govet // event layout mirrors the authoritative dom
 	Total        domain.Money
 }
 
-// Config supplies a fallback mode for events without one and an optional rolling window.
+// Config selects the fallback distance mode, rolling window and optional half-open output range.
 type Config struct {
-	Mode          Mode
+	From, Until   time.Time
 	RollingWindow time.Duration
+	Mode          Mode
 }
 
 // GapReason labels why an interval cannot produce economy.
@@ -74,8 +75,6 @@ type Interval struct {
 	EndedAt   time.Time
 	Distance  domain.Decimal
 	Volume    domain.Decimal
-	Spend     domain.Decimal
-	Currency  domain.Currency
 	Economy   domain.Decimal
 	Gap       Gap
 }

@@ -1,90 +1,52 @@
 package statistics
 
 import (
+	"cmp"
 	"math/big"
 	"strings"
 )
 
-func display(value, unit string, distance bool) string {
-	rat := parse(value)
-	if distance && unit == "km" || !distance && unit == "l" {
-		return formatRat(rat)
-	}
-	if distance {
-		return formatRat(new(big.Rat).Mul(rat, parse("0.621371192")))
-	}
-	if unit == "gal_imp" {
-		return formatRat(new(big.Rat).Quo(rat, parse("4.54609")))
-	}
-	return formatRat(new(big.Rat).Quo(rat, parse("3.785411784")))
+var kmPerMile = big.NewRat(1609344, 1000000)
+
+// Factors express one display unit in canonical kilometres or litres.
+type displayUnits struct {
+	km, litres *big.Rat
+	inverse    bool
+	places     uint8
 }
 
-func displayEconomy(value string, request Request) string {
-	return formatRat(displayEconomyRat(parse(value), request))
+func unitsFor(request Request) displayUnits {
+	u := displayUnits{
+		km: big.NewRat(1, 1), litres: big.NewRat(1, 1),
+		places:  request.DecimalPlaces,
+		inverse: request.EconomyUnit == "volume_per_distance",
+	}
+	if request.DistanceUnit == "mi" {
+		u.km = kmPerMile
+	}
+	switch request.VolumeUnit {
+	case "gal_us":
+		u.litres = big.NewRat(3785411784, 1000000000)
+	case "gal_imp":
+		u.litres = big.NewRat(454609, 100000)
+	}
+	return u
 }
 
-func displayEconomyRat(ratio *big.Rat, request Request) *big.Rat {
-	if ratio == nil || ratio.Sign() == 0 {
-		return new(big.Rat)
-	}
-	distanceFactor, volumeFactor := parse("1.609344"), parse("3.785411784")
-	if request.DistanceUnit == "km" {
-		distanceFactor = parse("1")
-	}
-	if request.VolumeUnit == "l" {
-		volumeFactor = parse("1")
-	}
-	if request.VolumeUnit == "gal_imp" {
-		volumeFactor = parse("4.54609")
-	}
-	if request.EconomyUnit == "volume_per_distance" {
-		return new(big.Rat).Quo(new(big.Rat).Quo(distanceFactor, volumeFactor), ratio)
-	}
-	return new(big.Rat).Mul(ratio, new(big.Rat).Quo(volumeFactor, distanceFactor))
-}
-
-func compare(value, best string, request Request) int {
-	return parse(displayEconomy(value, request)).Cmp(parse(best))
-}
-
-func displayPrice(value, unit string) string {
-	factor := parse("1")
-	if unit == "gal_us" {
-		factor = parse("3.785411784")
-	}
-	if unit == "gal_imp" {
-		factor = parse("4.54609")
-	}
-	return formatRat(new(big.Rat).Mul(parse(value), factor))
-}
-
-func displayCost(value, unit string) string {
-	if unit == "mi" {
-		return formatRat(new(big.Rat).Mul(parse(value), parse("1.609344")))
+func (u displayUnits) economy(kmPerLitre *big.Rat) *big.Rat {
+	value := new(big.Rat).Mul(kmPerLitre, u.litres)
+	value.Quo(value, u.km)
+	if u.inverse && value.Sign() != 0 {
+		value.Inv(value)
 	}
 	return value
 }
 
-func parse(value string) *big.Rat {
-	rat, ok := new(big.Rat).SetString(value)
-	if !ok {
-		return new(big.Rat)
-	}
-	return rat
+func (u displayUnits) display(value, factor *big.Rat) string {
+	return u.format(new(big.Rat).Quo(value, factor))
 }
 
-func add(left, right string) string {
-	return formatRat(new(big.Rat).Add(parse(left), parse(right)))
-}
-
-func divide(left, right string) string {
-	denominator := parse(right)
-	if denominator.Sign() == 0 {
-		return "0"
-	}
-	return formatRat(new(big.Rat).Quo(parse(left), denominator))
-}
-
-func formatRat(value *big.Rat) string {
-	return strings.TrimRight(strings.TrimRight(value.FloatString(6), "0"), ".")
+func (u displayUnits) format(value *big.Rat) string {
+	text := value.FloatString(int(cmp.Or(u.places, 6)))
+	return strings.TrimRight(strings.TrimRight(text, "0"), ".")
 }

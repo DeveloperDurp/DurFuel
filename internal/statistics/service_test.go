@@ -28,7 +28,7 @@ func TestService_report_uses_ratio_of_totals_and_separates_currency(t *testing.T
 	repository := &statisticsRepository{entries: []store.StatsInput{
 		statsInput(t, "2026-01-01T12:00:00Z", "100", "10", "full", "3", "USD"),
 		statsInput(t, "2026-01-10T12:00:00Z", "110", "10", "full", "4", "USD"),
-		statsInput(t, "2026-01-20T12:00:00Z", "130", "10", "full", "5", "EUR"),
+		statsInput(t, "2026-01-20T12:00:00Z", "140", "15", "full", "5", "EUR"),
 	}}
 
 	// When the report is requested for the complete history.
@@ -41,15 +41,80 @@ func TestService_report_uses_ratio_of_totals_and_separates_currency(t *testing.T
 
 	// Then aggregate economy is a ratio of totals and money never crosses currencies.
 	require.NoError(t, err)
-	require.Equal(t, "1.500001", report.Summary.AverageEconomy)
+	require.Equal(t, "1.6", report.Summary.AverageEconomy)
 	require.Equal(t, 2, report.Summary.FuelUpCount)
-	require.Equal(t, "4", report.Summary.Spend["USD"].Spend)
-	require.Equal(t, "5", report.Summary.Spend["EUR"].Spend)
-	require.Equal(t, "0.400001", report.Summary.Spend["USD"].AveragePrice)
-	require.Equal(t, "0.399999", report.Summary.Spend["USD"].CostPerDistance)
+	require.Equal(t, "40", report.Summary.Spend["USD"].Spend)
+	require.Equal(t, "75", report.Summary.Spend["EUR"].Spend)
+	require.Equal(t, "4", report.Summary.Spend["USD"].AveragePrice)
+	require.Equal(t, "4", report.Summary.Spend["USD"].CostPerDistance)
 	require.Len(t, report.Chart.Points, 3)
-	require.Equal(t, report.Chart.Points[0].Label, report.Table.Rows[0].Label)
-	require.Equal(t, report.Chart.Points[0].Value, report.Table.Rows[0].Value)
+	require.Len(t, report.Months, 1)
+	require.Equal(t, "1.6", report.Months[0].Economy)
+	require.Equal(t, map[string]string{"USD": "40", "EUR": "75"}, report.Months[0].Spend)
+	require.Len(t, report.Rolling, 3)
+	require.Equal(t, "1.6", report.Rolling[2].Value)
+}
+
+func TestReportBoundsKeepAnchorWithoutCountingHistory(t *testing.T) {
+	repo := &statisticsRepository{entries: []store.StatsInput{
+		statsInput(t, "2026-01-01T00:00:00Z", "100", "10", "full", "1", "EUR"),
+		statsInput(t, "2026-01-31T00:00:00Z", "200", "5", "full", "2", "EUR"),
+		statsInput(t, "2026-02-01T00:00:00Z", "407", "8", "full", "3.25", "USD"),
+		statsInput(t, "2026-03-01T00:00:00Z", "450", "10", "full", "1", "EUR"),
+	}}
+	report, err := NewService(repo).Report(t.Context(), Request{
+		VehicleID: uuid.New(), From: date("2026-02-01"), Until: date("2026-03-01"),
+		RollingWindow: 30 * 24 * time.Hour, DistanceUnit: "mi", VolumeUnit: "gal_us",
+		Location: mustLocation("America/New_York"),
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, report.Summary.FuelUpCount)
+	require.Equal(t, "207", report.Summary.Distance)
+	require.Equal(t, "25.875", report.Summary.AverageEconomy)
+	require.NotContains(t, report.Summary.Spend, "EUR")
+	require.Empty(t, report.Gaps)
+	require.Len(t, report.Months, 1)
+	require.Equal(t, "2026-01", report.Months[0].Label)
+	for _, series := range [][]Point{report.Chart.Points, report.Rolling, report.Odometer} {
+		require.Len(t, series, 1)
+		require.Equal(t, "2026-01-31", series[0].Label)
+	}
+	require.Equal(t, "25.875", report.Rolling[0].Value)
+	require.Equal(t, "407", report.Odometer[0].Value)
+}
+
+func TestReportMetricAndImperialUnits(t *testing.T) {
+	rows := []store.StatsInput{
+		statsInput(t, "2026-01-01T00:00:00Z", "16093.44", "10", "full", "3", "USD"),
+		statsInput(t, "2026-01-02T00:00:00Z", "10100", "10", "full", "3", "USD"),
+	}
+	rows[0].DistanceUnit = stringPtr("km")
+	service := NewService(&statisticsRepository{entries: rows})
+	req := Request{VehicleID: uuid.New(), From: date("2026-01-01"), Until: date("2026-02-01"), EconomyUnit: "volume_per_distance"}
+	report, err := service.Report(t.Context(), req)
+	require.NoError(t, err)
+	require.Len(t, report.Odometer, 2)
+	require.Len(t, report.Months, 1)
+	require.Equal(t, "16254.3744", report.Odometer[1].Value)
+	require.Equal(t, "160.9344", report.Summary.Distance)
+	require.Equal(t, "37.854118", report.Summary.Fuel)
+	require.Equal(t, "0.235215", report.Months[0].Economy)
+	req.DistanceUnit, req.VolumeUnit = "mi", "gal_imp"
+	report, err = service.Report(t.Context(), req)
+	require.NoError(t, err)
+	require.Equal(t, "10000", report.Odometer[0].Value)
+	require.Equal(t, "100", report.Summary.Distance)
+	require.Equal(t, "0.083267", report.Months[0].Economy)
+}
+
+func TestReportEmptyOptionalFields(t *testing.T) {
+	row := statsInput(t, "2026-01-01T00:00:00Z", "", "", "missed", "", "")
+	report, err := NewService(&statisticsRepository{entries: []store.StatsInput{row}}).Report(t.Context(), Request{
+		VehicleID: uuid.New(), From: date("2026-01-01"), Until: date("2026-02-01"),
+	})
+	require.NoError(t, err)
+	require.Empty(t, report.Odometer)
+	require.Equal(t, []string{"missed_marker"}, report.Gaps)
 }
 
 func TestService_report_labels_gaps_and_cross_period_intervals(t *testing.T) {
@@ -57,6 +122,7 @@ func TestService_report_labels_gaps_and_cross_period_intervals(t *testing.T) {
 	repository := &statisticsRepository{entries: []store.StatsInput{
 		statsInput(t, "2026-01-31T23:30:00-05:00", "100", "10", "full", "3", "USD"),
 		statsInput(t, "2026-02-01T00:30:00-05:00", "110", "10", "full", "3", "USD"),
+		statsInput(t, "2026-02-01T12:00:00-05:00", "120", "10", "full", "3", "USD"),
 		statsInput(t, "2026-02-02T00:30:00-05:00", "0", "0", "missed", "0", "USD"),
 	}}
 
@@ -73,7 +139,7 @@ func TestService_report_labels_gaps_and_cross_period_intervals(t *testing.T) {
 	require.Equal(t, "2026-02", report.Months[0].Label)
 	require.True(t, report.Months[0].CrossesPeriod)
 	require.Contains(t, report.Gaps, "missed_marker")
-	require.Equal(t, "missed_marker", report.Chart.Points[2].Gap)
+	require.Equal(t, "missed_marker", report.Chart.Points[3].Gap)
 }
 
 func TestService_report_rejects_unbounded_or_empty_range(t *testing.T) {
@@ -102,7 +168,6 @@ func TestService_report_returns_empty_history_without_series(t *testing.T) {
 	require.Equal(t, "0", report.Summary.AverageEconomy)
 	require.Zero(t, report.Summary.FuelUpCount)
 	require.Empty(t, report.Chart.Points)
-	require.Empty(t, report.Table.Rows)
 }
 
 func TestService_report_marks_one_entry_as_baseline(t *testing.T) {
@@ -173,3 +238,25 @@ func mustLocation(value string) *time.Location {
 }
 
 func stringPtr(value string) *string { return &value }
+
+func TestReportUsesStoredModeAcrossEpochs(t *testing.T) {
+	rows := []store.StatsInput{
+		statsInput(t, "2026-01-01T00:00:00Z", "100", "10", "full", "1", "USD"),
+		statsInput(t, "2026-01-02T00:00:00Z", "160", "10", "full", "1", "USD"),
+		statsInput(t, "2026-01-03T00:00:00Z", "30", "10", "full", "1", "USD"),
+		statsInput(t, "2026-01-04T00:00:00Z", "70", "5", "partial", "1", "USD"),
+		statsInput(t, "2026-01-05T00:00:00Z", "90", "5", "full", "1", "USD"),
+	}
+	trip := uuid.New()
+	for i := 2; i < len(rows); i++ {
+		rows[i].VehicleMode, rows[i].EpochID = "trip", trip
+	}
+	report, err := NewService(&statisticsRepository{entries: rows}).Report(t.Context(), Request{
+		From: date("2026-01-01"), Until: date("2026-02-01"), DistanceUnit: "mi", VolumeUnit: "gal_us",
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, report.Summary.FuelUpCount)
+	require.Equal(t, "220", report.Summary.Distance)
+	require.Equal(t, "11", report.Summary.AverageEconomy)
+	require.Len(t, report.Odometer, 2)
+}

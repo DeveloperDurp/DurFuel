@@ -268,9 +268,7 @@ func TestWebDashboardRendersMetricsAndRecentActivity(t *testing.T) {
 			LatestActivityAt: &filledAt,
 			Vehicles: map[uuid.UUID]statistics.VehicleSummary{
 				vehicleID: {
-					VehicleID:          vehicleID,
 					EntryCount:         3,
-					ValidIntervalCount: 1,
 					LatestFillAt:       &filledAt,
 					LatestOdometer:     "28420",
 					LatestOdometerUnit: "mi",
@@ -279,7 +277,6 @@ func TestWebDashboardRendersMetricsAndRecentActivity(t *testing.T) {
 					ChainStatus:        "ok",
 				},
 				emptyVehicleID: {
-					VehicleID:        emptyVehicleID,
 					ChainStatus:      "empty",
 					ChainStatusLabel: "No fill-ups yet",
 				},

@@ -22,6 +22,8 @@ func TestStatisticsService_postgres_report_is_bounded_and_refreshes_after_mutati
 	entryService := fuelentry.NewService(fixture.pool, fixedIntegrationClock)
 
 	// Given a baseline before the requested range, a partial fill, a closing full fill, and a missed marker.
+	_, err = entryService.Create(t.Context(), fixture.owner, createdVehicle.ID, fuelInput("2026-01-30T00:00:00Z", "50", "12", "full"))
+	require.NoError(t, err)
 	first, err := entryService.Create(context.Background(), fixture.owner, createdVehicle.ID, fuelInput("2026-01-31T23:30:00Z", "100", "10", "full"))
 	require.NoError(t, err)
 	_, err = entryService.Create(context.Background(), fixture.owner, createdVehicle.ID, fuelInput("2026-02-01T12:00:00Z", "105", "5", "partial"))
@@ -47,6 +49,10 @@ func TestStatisticsService_postgres_report_is_bounded_and_refreshes_after_mutati
 	require.NoError(t, err)
 	require.Equal(t, 1, report.Summary.FuelUpCount)
 	require.Equal(t, "10", report.Summary.Distance)
+	require.Equal(t, "30", report.Summary.Spend["USD"].Spend)
+	require.Len(t, report.Chart.Points, 3)
+	require.Len(t, report.Odometer, 2)
+	require.NotContains(t, report.Gaps, "first_baseline")
 	require.Len(t, report.Months, 1)
 	require.True(t, report.Months[0].CrossesPeriod)
 	require.Contains(t, report.Gaps, "missed_marker")
@@ -96,6 +102,16 @@ func TestStatisticsStore_postgres_caps_predecessor_history_at_1000_rows(t *testi
 	require.NoError(t, err)
 	require.Len(t, entries, 1001)
 	require.Equal(t, "2020-01-01T01:00:00Z", entries[0].OccurredAt.UTC().Format(time.RFC3339))
+
+	// The dashboard needs the entire history, unlike bounded reports.
+	summary, err := statistics.NewService(fixture.pool).DashboardSummary(t.Context(), fixture.owner, []vehicle.Vehicle{createdVehicle})
+	require.NoError(t, err)
+	require.Equal(t, 1002, summary.TotalEntries)
+	require.Len(t, summary.RecentActivity, 5)
+	item := summary.Vehicles[createdVehicle.ID]
+	require.Equal(t, 1002, item.EntryCount)
+	require.Equal(t, "1200", item.LatestOdometer)
+	require.Equal(t, "0.10989", item.AverageEconomy)
 }
 
 func TestStatisticsService_postgres_refreshes_through_fuelentry_update_and_delete(t *testing.T) {
