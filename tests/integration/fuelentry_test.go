@@ -131,9 +131,18 @@ func TestFuelEntryService_postgres_mutation_returns_recalculation_impact(t *test
 
 	// Then callers receive affected interval IDs and aggregate results.
 	require.NoError(t, err)
-	require.Contains(t, edited.Impact.AffectedIntervalIDs, second.ID)
-	require.NotEmpty(t, edited.Impact.Result.Intervals)
-	require.Equal(t, first.ID.String(), edited.Impact.Result.Intervals[0].EndingID.String())
+	require.Equal(t, []uuid.UUID{first.ID, second.ID}, edited.Impact.AffectedIntervalIDs)
+	result := edited.Impact.Result
+	require.NotNil(t, result)
+	require.Len(t, result.Intervals, 2)
+	require.Equal(t, first.ID.String(), result.Intervals[0].EndingID.String())
+	require.Equal(t, second.ID.String(), result.Intervals[1].EndingID.String())
+	// 20 miles and 10 US gallons, expressed in canonical kilometres and litres.
+	require.Equal(t, "32.18688", result.Intervals[1].Distance.String())
+	require.Equal(t, "0.850287", result.Intervals[1].Economy.String())
+	require.Equal(t, "32.18688", result.Totals.Distance.String())
+	require.Equal(t, "37.854118", result.Totals.Volume.String())
+	require.Equal(t, "0.850287", result.Totals.Economy.String())
 }
 
 func TestFuelEntryService_postgres_transaction_rollback_removes_entry_and_audit(t *testing.T) {
@@ -145,7 +154,7 @@ func TestFuelEntryService_postgres_transaction_rollback_removes_entry_and_audit(
 
 	// Given a transaction that writes an entry and then returns an application error.
 	err = fixture.pool.InTransaction(context.Background(), func(ctx context.Context, tx *store.Store) error {
-		_, createErr := tx.CreateEntry(ctx, store.EntryInput{ID: entryID, UserID: fixture.owner, VehicleID: createdVehicle.ID, OccurredAt: time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC), FillStatus: "full", VehicleMode: "odometer", DistanceInput: stringPtr("100"), DistanceUnit: stringPtr("mi"), Volume: stringPtr("10"), VolumeUnit: stringPtr("gal_us"), UnitPrice: stringPtr("3"), Currency: stringPtr("USD")})
+		_, createErr := tx.CreateEntry(ctx, store.EntryInput{ID: entryID, UserID: fixture.owner, VehicleID: createdVehicle.ID, OccurredAt: time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC), FillStatus: "full", VehicleMode: "odometer", DistanceInput: new("100"), DistanceUnit: new("mi"), Volume: new("10"), VolumeUnit: new("gal_us"), UnitPrice: new("3"), Currency: new("USD")})
 		if createErr != nil {
 			return createErr
 		}
@@ -235,10 +244,6 @@ func TestFuelEntryService_postgres_concurrent_mutations_have_one_winner_and_no_d
 	go func() {
 		defer group.Done()
 		_, deleteErr := service.Delete(context.Background(), fixture.owner, createdVehicle.ID, victim.ID, victim.RowVersion)
-		if errors.Is(deleteErr, store.ErrNotFound) {
-			mutationErrors <- deleteErr
-			return
-		}
 		mutationErrors <- deleteErr
 	}()
 	group.Wait()

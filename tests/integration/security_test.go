@@ -42,9 +42,10 @@ func TestPostgresIdempotency_20ConcurrentCreatesPersistOneResource(t *testing.T)
 	}
 	group.Wait()
 	close(results)
-	ownerCount := 0
+	ownerCount, inFlightCount := 0, 0
 	for result := range results {
 		if result.Err != nil {
+			inFlightCount++
 			problem, ok := security.ProblemFor(result.Err)
 			require.ErrorIs(t, result.Err, security.ErrIdempotencyInFlight)
 			require.True(t, ok)
@@ -53,17 +54,17 @@ func TestPostgresIdempotency_20ConcurrentCreatesPersistOneResource(t *testing.T)
 			require.Equal(t, security.ProblemCodeIdempotencyInFlight, problem.Code)
 			continue
 		}
-		if result.Result.Owner {
-			ownerCount++
-			fixture.createVehicle(t, "Concurrent")
-			require.NoError(t, service.Complete(context.Background(), result.Result, security.IdempotencyResponse{
-				Status: http.StatusCreated, Body: []byte(`{"id":"persisted"}`),
-				Headers: http.Header{"Location": []string{"/api/v1/vehicles/persisted"}},
-			}))
-		}
+		require.True(t, result.Result.Owner)
+		ownerCount++
+		fixture.createVehicle(t, "Concurrent")
+		require.NoError(t, service.Complete(context.Background(), result.Result, security.IdempotencyResponse{
+			Status: http.StatusCreated, Body: []byte(`{"id":"persisted"}`),
+			Headers: http.Header{"Location": []string{"/api/v1/vehicles/persisted"}},
+		}))
 	}
 	// Then
 	require.Equal(t, 1, ownerCount)
+	require.Equal(t, workers-1, inFlightCount)
 	vehicles, err := fixture.pool.ListVehicleProfiles(t.Context(), fixture.owner, false)
 	require.NoError(t, err)
 	require.Len(t, vehicles, 1)

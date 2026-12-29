@@ -1,5 +1,13 @@
-import AxeBuilder from "@axe-core/playwright"
-import { expect, resetFixture, seedFuel, test } from "./fixtures"
+import {
+  expect,
+  expectNoOverflow,
+  expectNoSeriousA11yViolations,
+  installCspMonitor,
+  readThemeState,
+  resetFixture,
+  seedFuel,
+  test,
+} from "./fixtures"
 
 const viewports = [375, 768, 1280] as const
 
@@ -10,11 +18,7 @@ test.describe("Dark theme and CSP-safe switcher", () => {
     page,
   }) => {
     test.setTimeout(90_000)
-    await page.addInitScript(() => {
-      document.addEventListener("securitypolicyviolation", (event) => {
-        document.documentElement.setAttribute("data-csp-violation", event.violatedDirective)
-      })
-    })
+    await installCspMonitor(page)
 
     const vehicleID = await seedFuel(page)
     for (const [date, dist, volume] of [
@@ -54,23 +58,15 @@ test.describe("Dark theme and CSP-safe switcher", () => {
     // Switch manually to Dark mode and verify persistence across reload.
     await darkBtn.click()
     await expect(darkBtn).toHaveAttribute("aria-pressed", "true")
-    expect(
-      await page.evaluate(() => ({
-        attr: document.documentElement.getAttribute("data-theme"),
-        stored: window.localStorage.getItem("fueltracker-theme"),
-        canvas: getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim(),
-        csp: document.documentElement.getAttribute("data-csp-violation"),
-      })),
-    ).toEqual({ attr: "dark", stored: "dark", canvas: "#111714", csp: null })
+    expect(await readThemeState(page)).toMatchObject({
+      attr: "dark",
+      stored: "dark",
+      canvas: "#111714",
+      csp: null,
+    })
 
     await page.reload()
-    expect(
-      await page.evaluate(() => ({
-        attr: document.documentElement.getAttribute("data-theme"),
-        canvas: getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim(),
-        csp: document.documentElement.getAttribute("data-csp-violation"),
-      })),
-    ).toEqual({ attr: "dark", canvas: "#111714", csp: null })
+    expect(await readThemeState(page)).toMatchObject({ attr: "dark", canvas: "#111714", csp: null })
 
     // Verify dashboard, fuel history, and statistics in dark mode across 375, 768, 1280px.
     for (const route of [
@@ -81,16 +77,8 @@ test.describe("Dark theme and CSP-safe switcher", () => {
       await page.goto(route)
       for (const width of viewports) {
         await page.setViewportSize({ width, height: 900 })
-        const overflow = await page.evaluate(
-          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        )
-        expect(overflow).toBeLessThanOrEqual(1)
-        const report = await new AxeBuilder({ page }).analyze()
-        expect(
-          report.violations.filter((violation) =>
-            ["serious", "critical"].includes(violation.impact ?? ""),
-          ),
-        ).toEqual([])
+        await expectNoOverflow(page)
+        await expectNoSeriousA11yViolations(page)
       }
     }
 
@@ -123,13 +111,11 @@ test.describe("Dark theme and CSP-safe switcher", () => {
     )
     await lightBtn.click()
     await expect(lightBtn).toHaveAttribute("aria-pressed", "true")
-    expect(
-      await page.evaluate(() => ({
-        attr: document.documentElement.getAttribute("data-theme"),
-        canvas: getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim(),
-        chart1: getComputedStyle(document.documentElement).getPropertyValue("--chart-1").trim(),
-      })),
-    ).toEqual({ attr: "light", canvas: "#f8f6f2", chart1: "#136332" })
+    expect(await readThemeState(page)).toMatchObject({
+      attr: "light",
+      canvas: "#f8f6f2",
+      chart1: "#136332",
+    })
     if (!isForcedColors) {
       await expect.poll(() => countCanvasColor(19, 99, 50)).toBeGreaterThan(20)
       await expect.poll(() => countCanvasColor(79, 209, 128)).toBe(0)
@@ -145,12 +131,7 @@ test.describe("Dark theme and CSP-safe switcher", () => {
 
     // Print media must restore light tokens and repaint charts for explicit Dark.
     await page.emulateMedia({ media: "print" })
-    expect(
-      await page.evaluate(() => ({
-        canvas: getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim(),
-        chart1: getComputedStyle(document.documentElement).getPropertyValue("--chart-1").trim(),
-      })),
-    ).toEqual({ canvas: "#f8f6f2", chart1: "#136332" })
+    expect(await readThemeState(page)).toMatchObject({ canvas: "#f8f6f2", chart1: "#136332" })
     if (!isForcedColors) {
       await expect.poll(() => countCanvasColor(19, 99, 50)).toBeGreaterThan(20)
       await expect.poll(() => countCanvasColor(79, 209, 128)).toBe(0)
@@ -161,15 +142,7 @@ test.describe("Dark theme and CSP-safe switcher", () => {
     await page.emulateMedia({ colorScheme: "dark" })
     await systemBtn.click()
     await expect(systemBtn).toHaveAttribute("aria-pressed", "true")
-    expect(
-      await page.evaluate(() => ({
-        attr: document.documentElement.getAttribute("data-theme"),
-        stored: window.localStorage.getItem("fueltracker-theme"),
-        canvas: getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim(),
-        chart1: getComputedStyle(document.documentElement).getPropertyValue("--chart-1").trim(),
-        csp: document.documentElement.getAttribute("data-csp-violation"),
-      })),
-    ).toEqual({
+    expect(await readThemeState(page)).toMatchObject({
       attr: null,
       stored: null,
       canvas: "#111714",
@@ -177,12 +150,7 @@ test.describe("Dark theme and CSP-safe switcher", () => {
       csp: null,
     })
     await page.emulateMedia({ media: "print", colorScheme: "dark" })
-    expect(
-      await page.evaluate(() => ({
-        canvas: getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim(),
-        chart1: getComputedStyle(document.documentElement).getPropertyValue("--chart-1").trim(),
-      })),
-    ).toEqual({ canvas: "#f8f6f2", chart1: "#136332" })
+    expect(await readThemeState(page)).toMatchObject({ canvas: "#f8f6f2", chart1: "#136332" })
     if (!isForcedColors) {
       await expect.poll(() => countCanvasColor(19, 99, 50)).toBeGreaterThan(20)
       await expect.poll(() => countCanvasColor(79, 209, 128)).toBe(0)

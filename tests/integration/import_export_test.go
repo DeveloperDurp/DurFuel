@@ -18,15 +18,11 @@ import (
 	"gitlab.com/fueltracker/fueltracker/internal/store"
 )
 
-type fixedImportClock struct{ now time.Time }
-
-func (c *fixedImportClock) Now() time.Time { return c.now }
-
 func TestImport_preview_confirm_is_atomic_owner_bound_and_expiring(t *testing.T) {
 	// Given
 	f := newStoreFixture(t)
 	now := time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
-	clock := &fixedImportClock{now: now}
+	clock := &integrationClock{now: now}
 	service, err := importer.New(f.pool, importer.Options{TTL: time.Hour, Clock: clock, CSV: csvio.DefaultOptions()})
 	require.NoError(t, err)
 	f.createVehicle(t, "Truck")
@@ -177,7 +173,7 @@ func TestExport_streams_reparseable_original_units_and_safe_filename(t *testing.
 	f := newStoreFixture(t)
 	now := time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
 	f.createVehicle(t, "=Truck")
-	_, err := f.pool.CreateEntry(context.Background(), store.EntryInput{ID: uuid.New(), UserID: f.owner, VehicleID: f.vehicle, OccurredAt: now, FillStatus: "full", VehicleMode: "odometer", DistanceInput: stringPtr("12000"), DistanceUnit: stringPtr("km"), Volume: stringPtr("40"), VolumeUnit: stringPtr("l"), UnitPrice: stringPtr("1.5"), Currency: stringPtr("USD")})
+	_, err := f.pool.CreateEntry(context.Background(), store.EntryInput{ID: uuid.New(), UserID: f.owner, VehicleID: f.vehicle, OccurredAt: now, FillStatus: "full", VehicleMode: "odometer", DistanceInput: new("12000"), DistanceUnit: new("km"), Volume: new("40"), VolumeUnit: new("l"), UnitPrice: new("1.5"), Currency: new("USD")})
 	require.NoError(t, err)
 	service := exporter.New(f.pool)
 	var output strings.Builder
@@ -187,12 +183,13 @@ func TestExport_streams_reparseable_original_units_and_safe_filename(t *testing.
 
 	// Then
 	require.NoError(t, err)
-	require.Contains(t, exporter.Filename(f.vehicle, "2026/08/23", "2026/08/24"), "fuel-")
+	require.Equal(t, "fuel-"+f.vehicle.String()+"-2026-08-23-to-2026-08-24.csv", exporter.Filename(f.vehicle, "2026/08/23", "2026/08/24"))
 	var records int
 	_, err = csvio.Parse(context.Background(), strings.NewReader(output.String()), csvio.DefaultOptions(), func(record csvio.Record) error {
 		records++
 		require.Equal(t, "=Truck", record.VehicleName)
-		require.Equal(t, "km", distanceUnit(record))
+		require.NotNil(t, record.Odometer)
+		require.Equal(t, domain.Kilometers, record.Odometer.Unit())
 		return nil
 	})
 	require.NoError(t, err)
@@ -202,14 +199,4 @@ func TestExport_streams_reparseable_original_units_and_safe_filename(t *testing.
 
 func importCSV(vehicle, volume string) string {
 	return "schema_version,vehicle_id,vehicle_name,occurrence_time,local_date,offset_minutes,tracking_mode,distance,distance_unit,odometer,odometer_unit,volume,volume_unit,total_price,unit_price,currency,fill_status,fuel_type,station,city_percentage,tags,notes\n" + "1," + vehicle + ",Truck,2026-08-23T12:00:00Z,2026-08-23,0,odometer,,,12000,km," + volume + ",l,,1.5,USD,full,petrol,Station,,,\n"
-}
-
-func distanceUnit(record csvio.Record) string {
-	if record.Odometer == nil {
-		return ""
-	}
-	if record.Odometer.Unit() == domain.Kilometers {
-		return "km"
-	}
-	return "mi"
 }

@@ -20,6 +20,13 @@ type PATStore struct {
 // NewPATStore creates an empty store.
 func NewPATStore() *PATStore { return &PATStore{records: make(map[string]security.PATRecord)} }
 
+// Reset removes all tokens between browser scenarios.
+func (s *PATStore) Reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.records)
+}
+
 // CreatePAT stores a token by its hash.
 func (s *PATStore) CreatePAT(_ context.Context, record security.PATRecord) error {
 	s.mu.Lock()

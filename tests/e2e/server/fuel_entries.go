@@ -67,8 +67,8 @@ func (f *fakeFuelEntries) UpdateEntryTransactional(
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	current, ok := f.entries[input.ID]
-	if !ok || current.RowVersion != version {
-		return store.Entry{}, store.ErrConflict
+	if !ok || current.UserID != input.UserID || current.VehicleID != input.VehicleID || current.RowVersion != version {
+		return store.Entry{}, store.ErrNotFound
 	}
 	updated := entryFromInput(input, version+1)
 	f.entries[input.ID] = updated
@@ -89,23 +89,21 @@ func (f *fakeFuelEntries) DeleteEntryTransactional(
 }
 
 func (f *fakeFuelEntries) ListStatsInputs(
-	_ context.Context, ownerID, vehicleID uuid.UUID, _, _ time.Time,
+	ctx context.Context, ownerID, vehicleID uuid.UUID, from, until time.Time,
 ) ([]store.StatsInput, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	inputs := make([]store.StatsInput, 0, len(f.entries))
-	for _, entry := range f.entries {
-		if entry.UserID != ownerID || entry.VehicleID != vehicleID {
-			continue
-		}
-		inputs = append(inputs, store.StatsInput{
-			ID: entry.ID, VehicleID: entry.VehicleID, EpochID: uuid.Nil, OccurredAt: entry.OccurredAt,
-			FillStatus: entry.FillStatus, VehicleMode: entry.VehicleMode,
-			DistanceInput: entry.DistanceInput, DistanceUnit: entry.DistanceUnit,
-			Volume: entry.Volume, VolumeUnit: entry.VolumeUnit, UnitPrice: entry.UnitPrice, Currency: entry.Currency,
-		})
+	entries, err := f.ListActiveVehicleEntries(ctx, ownerID)
+	if err != nil {
+		return nil, err
 	}
-	return inputs, nil
+	var inputs []store.StatsInput
+	for _, entry := range entries {
+		if entry.VehicleID == vehicleID && entry.OccurredAt.Before(until) {
+			inputs = append(inputs, entry.StatsInput)
+		}
+	}
+	// ListStatsInputs in entries.sql also includes up to 1000 preceding rows for continuity.
+	first := sort.Search(len(inputs), func(i int) bool { return !inputs[i].OccurredAt.Before(from) })
+	return inputs[max(0, first-1000):], nil
 }
 
 func (f *fakeFuelEntries) ListActiveVehicleEntries(
@@ -193,22 +191,8 @@ func (f *fakeFuelEntries) ListFilteredEntries(
 	return entries, nil
 }
 
-func (f *fakeFuelEntries) ListUserTags(_ context.Context, ownerID uuid.UUID) ([]store.Tag, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	seen := make(map[string]store.Tag)
-	for _, entry := range f.entries {
-		if entry.UserID != ownerID {
-			continue
-		}
-		for _, name := range entry.Tags {
-			key := strings.ToLower(name)
-			if _, ok := seen[key]; !ok {
-				seen[key] = store.Tag{ID: uuid.New(), UserID: ownerID, Name: name}
-			}
-		}
-	}
-	return sortedFakeTags(seen), nil
+func (f *fakeFuelEntries) ListUserTags(ctx context.Context, ownerID uuid.UUID) ([]store.Tag, error) {
+	return f.ListVehicleTags(ctx, ownerID, uuid.Nil)
 }
 
 func (f *fakeFuelEntries) ListVehicleTags(_ context.Context, ownerID, vehicleID uuid.UUID) ([]store.Tag, error) {
@@ -216,7 +200,7 @@ func (f *fakeFuelEntries) ListVehicleTags(_ context.Context, ownerID, vehicleID 
 	defer f.mu.Unlock()
 	seen := make(map[string]store.Tag)
 	for _, entry := range f.entries {
-		if entry.UserID != ownerID || entry.VehicleID != vehicleID {
+		if entry.UserID != ownerID || (vehicleID != uuid.Nil && entry.VehicleID != vehicleID) {
 			continue
 		}
 		for _, name := range entry.Tags {

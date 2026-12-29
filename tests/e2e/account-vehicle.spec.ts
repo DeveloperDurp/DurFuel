@@ -1,11 +1,16 @@
-import AxeBuilder from "@axe-core/playwright"
 import { expect, test } from "@playwright/test"
+import {
+  auditViewports,
+  collectPageErrors,
+  expectNoSeriousA11yViolations,
+  resetFixture,
+  seedFuel,
+  setSessionCookie,
+  signIn,
+} from "./fixtures"
 
 test.describe("account and vehicle web surface", () => {
-  test.beforeEach(async ({ request }) => {
-    const reset = await request.post("/__mailpit/reset")
-    expect(reset.ok()).toBeTruthy()
-  })
+  test.beforeEach(async ({ page }) => resetFixture(page))
 
   test("signup, deterministic mail verification, login, reset, and logout", async ({
     page,
@@ -18,6 +23,10 @@ test.describe("account and vehicle web surface", () => {
     await page.getByRole("button", { name: "Create account" }).click()
     await expect(page).toHaveURL(/\/login$/)
 
+    await page.getByLabel("Email address").fill("driver@example.test")
+    await page.getByLabel("Password").fill("correct horse battery")
+    await page.getByRole("button", { name: "Sign in" }).click()
+    await expect(page.getByText("Email or password is incorrect.")).toBeVisible()
     const mail = await request.get("/__mailpit/messages")
     expect(mail.ok()).toBeTruthy()
     expect(await mail.json()).toEqual(
@@ -51,17 +60,9 @@ test.describe("account and vehicle web surface", () => {
   test("vehicle lifecycle exposes year and confirms a tracking epoch change", async ({
     page,
   }, testInfo) => {
-    await page.goto("/login")
-    await page.getByLabel("Email address").fill("driver@example.test")
-    await page.getByLabel("Password").fill("new correct horse")
-    await page.getByRole("button", { name: "Sign in" }).click()
-    await expect(page).toHaveURL(/\/dashboard$/)
-    expect(
-      (await new AxeBuilder({ page }).analyze()).violations.filter((violation) =>
-        ["critical", "serious"].includes(violation.impact ?? ""),
-      ),
-    ).toEqual([])
-    await page.screenshot({ path: testInfo.outputPath("dashboard-1280.png"), fullPage: true })
+    await signIn(page)
+    await expectNoSeriousA11yViolations(page)
+    await page.screenshot({ path: testInfo.outputPath("dashboard-empty-1280.png"), fullPage: true })
     await page.getByRole("link", { name: "Add vehicle" }).first().click()
     await page.getByLabel("Nickname").fill("通勤用の車")
     await page.getByLabel("Year").fill("2020")
@@ -70,28 +71,14 @@ test.describe("account and vehicle web surface", () => {
     await page.getByRole("button", { name: "Save vehicle" }).click()
     await expect(page).toHaveURL(/\/vehicles$/)
     await expect(page.getByText("通勤用の車")).toBeVisible()
-    for (const width of [375, 768, 1280]) {
-      await page.setViewportSize({ width, height: 900 })
-      expect(
-        (await new AxeBuilder({ page }).analyze()).violations.filter((violation) =>
-          ["critical", "serious"].includes(violation.impact ?? ""),
-        ),
-      ).toEqual([])
-      await page.screenshot({ path: testInfo.outputPath(`vehicles-${width}.png`), fullPage: true })
-    }
+    await expect(page.getByText(/2020/)).toBeVisible()
+    await auditViewports(page, testInfo, "vehicles")
     await page.goto("/dashboard")
-    for (const width of [375, 768, 1280]) {
-      await page.setViewportSize({ width, height: 900 })
-      expect(
-        (await new AxeBuilder({ page }).analyze()).violations.filter((violation) =>
-          ["critical", "serious"].includes(violation.impact ?? ""),
-        ),
-      ).toEqual([])
-      await page.screenshot({ path: testInfo.outputPath(`dashboard-${width}.png`), fullPage: true })
-    }
+    await auditViewports(page, testInfo, "dashboard")
     await page.goto("/vehicles")
 
     await page.getByRole("link", { name: "Edit" }).click()
+    await expect(page.getByLabel("Year")).toHaveValue("2020")
     await page.getByLabel("Tracking mode").selectOption("trip")
     await page.getByRole("button", { name: "Save vehicle" }).click()
     await expect(page.getByRole("dialog", { name: "Start a new tracking period?" })).toBeVisible()
@@ -139,44 +126,30 @@ test.describe("account and vehicle web surface", () => {
     expect(rejected.status()).toBe(403)
     expect(await rejected.text()).toContain("Request could not be completed")
 
-    for (const width of [375, 768, 1280]) {
-      await page.setViewportSize({ width, height: 900 })
-      const report = await new AxeBuilder({ page }).analyze()
-      expect(
-        report.violations.filter((violation) =>
-          ["critical", "serious"].includes(violation.impact ?? ""),
-        ),
-      ).toEqual([])
-      await expect(page.locator("body")).toHaveCSS("overflow-x", "visible")
-      await page.screenshot({ path: testInfo.outputPath(`login-${width}.png`), fullPage: true })
-    }
+    await auditViewports(page, testInfo, "login")
 
-    await page.getByLabel("Email address").fill("driver@example.test")
-    await page.getByLabel("Password").fill("new correct horse")
-    await page.getByRole("button", { name: "Sign in" }).click()
-    const foreign = await page.goto("/vehicles/00000000-0000-0000-0000-000000000404/edit")
+    await signIn(page)
+    const id = await seedFuel(page)
+    await setSessionCookie(page, "other-session")
+    const foreign = await page.goto(`/vehicles/${id}/edit`)
     expect(foreign?.status()).toBe(404)
   })
 
-  test("core login form submits without JavaScript", async ({ browser, baseURL }) => {
+  test("core login form submits without JavaScript", async ({ browser }) => {
     const noJS = await browser.newPage({ javaScriptEnabled: false })
-    await noJS.goto(`${baseURL ?? "http://127.0.0.1:4195"}/login`)
-    await noJS.getByLabel("Email address").fill("driver@example.test")
-    await noJS.getByLabel("Password").fill("new correct horse")
-    await noJS.getByRole("button", { name: "Sign in" }).click()
-    await expect(noJS).toHaveURL(/\/dashboard$/)
+    await signIn(noJS)
     await noJS.close()
   })
 
   test("referenced account routes have zero browser console errors", async ({ page }) => {
-    const errors: string[] = []
-    page.on("console", (message) => {
-      if (message.type() === "error") errors.push(message.text())
-    })
-    page.on("pageerror", (error) => errors.push(error.message))
-    for (const route of ["/signup", "/login", "/forgot", "/reset?token=missing", "/vehicles"]) {
+    const errors = collectPageErrors(page)
+    for (const route of ["/signup", "/login", "/forgot", "/reset?token=missing"]) {
       await page.goto(route)
     }
+    await signIn(page)
+    await page.goto("/vehicles")
+    await expect(page).toHaveURL(/\/vehicles$/)
+    await expect(page.getByRole("heading", { name: "Vehicles", exact: true })).toBeVisible()
     expect(errors).toEqual([])
   })
 })

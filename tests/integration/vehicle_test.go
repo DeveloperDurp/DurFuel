@@ -14,12 +14,12 @@ import (
 
 func TestVehicleService_postgres_profile_epoch_lifecycle_and_history(t *testing.T) {
 	fixture := newStoreFixture(t)
-	service := vehicle.NewService(fixture.pool, func() time.Time { return time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC) })
+	service := vehicle.NewService(fixture.pool, fixedIntegrationClock)
 
 	// Given an owner creates a liquid-fuel vehicle and a raw historical entry.
 	created, err := service.Create(context.Background(), fixture.owner, integrationVehicleInput())
 	require.NoError(t, err)
-	_, err = fixture.pool.CreateEntry(context.Background(), store.EntryInput{ID: uuid.New(), UserID: fixture.owner, VehicleID: created.ID, OccurredAt: time.Now().UTC(), FillStatus: "full", VehicleMode: "odometer", DistanceInput: stringValue("100"), DistanceUnit: stringValue("mi"), Volume: stringValue("10"), VolumeUnit: stringValue("gal_us"), UnitPrice: stringValue("3"), Currency: stringValue("USD")})
+	_, err = fixture.pool.CreateEntry(context.Background(), store.EntryInput{ID: uuid.New(), UserID: fixture.owner, VehicleID: created.ID, OccurredAt: time.Now().UTC(), FillStatus: "full", VehicleMode: "odometer", DistanceInput: new("100"), DistanceUnit: new("mi"), Volume: new("10"), VolumeUnit: new("gal_us"), UnitPrice: new("3"), Currency: new("USD")})
 	require.NoError(t, err)
 
 	// When display preferences change without changing tracking mode.
@@ -106,5 +106,3 @@ func TestVehicleService_postgres_optional_metadata_round_trips_as_null(t *testin
 }
 
 func fixedIntegrationClock() time.Time { return time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC) }
-
-func stringPtr(value string) *string { return &value }

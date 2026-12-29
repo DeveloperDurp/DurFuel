@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises"
 import { createServer } from "node:http"
-import { extname, join, normalize } from "node:path"
+import { extname, join, sep } from "node:path"
 
 const root = join(import.meta.dirname, "..", "..", "web", "dist")
-const indexFile = (await readFile(join(root, "manifest.json"), "utf8")).match(
-  /"index":\s*\{\s*"file":\s*"([^"]+)/,
-)?.[1]
+const indexFile = JSON.parse(await readFile(join(root, "manifest.json"), "utf8")).index?.file
 if (!indexFile) throw new Error("built asset manifest has no index file")
 const mime = {
   ".html": "text/html; charset=utf-8",
@@ -18,8 +16,8 @@ const mime = {
 const server = createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1")
   if (url.pathname === "/favicon.ico") return void response.writeHead(204).end()
-  const path = normalize(join(root, url.pathname === "/" ? indexFile : url.pathname))
-  if (!path.startsWith(root)) return void response.writeHead(403).end()
+  const path = join(root, url.pathname === "/" ? indexFile : url.pathname)
+  if (!path.startsWith(`${root}${sep}`)) return void response.writeHead(403).end()
   readFile(path)
     .then((body) =>
       response

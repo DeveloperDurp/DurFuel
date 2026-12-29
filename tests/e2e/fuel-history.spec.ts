@@ -1,16 +1,5 @@
-import { AxeBuilder } from "@axe-core/playwright"
-import type { Page } from "@playwright/test"
-import { expect, test } from "@playwright/test"
-
-const sessionCookie = { name: "session", value: "e2e-session", domain: "127.0.0.1", path: "/" }
-
-async function seed(page: Page) {
-  const response = await page.request.get("/__e2e/seed-fuel")
-  expect(response.ok()).toBe(true)
-  const body = (await response.json()) as { vehicleID: string }
-  await page.context().addCookies([sessionCookie])
-  return body.vehicleID
-}
+import { expect, type Page, test } from "@playwright/test"
+import { expectNoSeriousA11yViolations, seedFuel } from "./fixtures"
 
 async function openCreate(page: Page, vehicleID: string) {
   await page.goto(`/vehicles/${vehicleID}/fuel-entries/new`)
@@ -46,7 +35,7 @@ test("fuel history supports chains, duplicate safety, impact, filters, and owner
       return
     errors.push(message.text())
   })
-  const vehicleID = await seed(page)
+  const vehicleID = await seedFuel(page)
 
   await page.goto(`/vehicles/${vehicleID}/fuel-entries`)
   await expect(page.getByRole("heading", { name: "Fuel history" })).toBeVisible()
@@ -151,10 +140,7 @@ test("fuel history supports chains, duplicate safety, impact, filters, and owner
   await page.screenshot({ path: testInfo.outputPath("fuel-history-1280.png"), fullPage: true })
   await page.keyboard.press("Tab")
   await expect(page.locator(":focus")).toBeVisible()
-  const axe = await new AxeBuilder({ page }).analyze()
-  expect(
-    axe.violations.filter((violation) => ["serious", "critical"].includes(violation.impact ?? "")),
-  ).toEqual([])
+  await expectNoSeriousA11yViolations(page)
   expect(errors).toEqual([])
 })
 
@@ -164,7 +150,7 @@ test("fuel entry POST remains usable without JavaScript", async ({ browser }) =>
     viewport: { width: 375, height: 900 },
   })
   const page = await context.newPage()
-  const vehicleID = await seed(page)
+  const vehicleID = await seedFuel(page)
   await page.goto(`/vehicles/${vehicleID}/fuel-entries/new`)
   await fillEntry(page, "2026-08-24T09:00", "full", "nojs-tag")
   await page.getByRole("button", { name: "Save entry" }).click()

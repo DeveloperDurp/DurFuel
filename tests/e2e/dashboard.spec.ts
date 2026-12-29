@@ -1,7 +1,12 @@
-import AxeBuilder from "@axe-core/playwright"
-import { expect, resetFixture, test } from "./fixtures"
-
-const viewports = [375, 768, 1280] as const
+import {
+  auditViewports,
+  expect,
+  expectNoOverflow,
+  resetFixture,
+  seedDashboard,
+  setSessionCookie,
+  test,
+} from "./fixtures"
 
 test.describe("dashboard per-vehicle metrics and recent activity", () => {
   test.beforeEach(async ({ page }) => resetFixture(page))
@@ -9,12 +14,7 @@ test.describe("dashboard per-vehicle metrics and recent activity", () => {
   test("renders per-vehicle fuel metrics, edge states, and recent activity cleanly across viewports", async ({
     page,
   }, testInfo) => {
-    const seed = await page.request.get("/__e2e/seed-dashboard")
-    expect(seed.ok()).toBeTruthy()
-    await page
-      .context()
-      .addCookies([{ name: "session", value: "e2e-session", domain: "127.0.0.1", path: "/" }])
-
+    await seedDashboard(page)
     await page.goto("/dashboard")
     await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
 
@@ -61,23 +61,7 @@ test.describe("dashboard per-vehicle metrics and recent activity", () => {
     await expect(recentSection).toContainText("1.82 EUR / unit")
 
     // Responsive overflow and accessibility checks at 375px, 768px, and 1280px
-    for (const width of viewports) {
-      await page.setViewportSize({ width, height: 900 })
-      const overflow = await page.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth + 1,
-      )
-      expect(overflow).toBe(true)
-      const axe = await new AxeBuilder({ page }).analyze()
-      expect(
-        axe.violations.filter((violation) =>
-          ["critical", "serious"].includes(violation.impact ?? ""),
-        ),
-      ).toEqual([])
-      await page.screenshot({
-        path: testInfo.outputPath(`dashboard-metrics-${width}.png`),
-        fullPage: true,
-      })
-    }
+    await auditViewports(page, testInfo, "dashboard-metrics")
   })
 
   test("wraps long unbroken vehicle nicknames in recent activity at 375px with 44px link target", async ({
@@ -85,10 +69,7 @@ test.describe("dashboard per-vehicle metrics and recent activity", () => {
   }) => {
     const seed = await page.request.get("/__e2e/seed-dashboard-long")
     expect(seed.ok()).toBeTruthy()
-    await page
-      .context()
-      .addCookies([{ name: "session", value: "e2e-session", domain: "127.0.0.1", path: "/" }])
-
+    await setSessionCookie(page)
     await page.setViewportSize({ width: 375, height: 900 })
     await page.goto("/dashboard")
 
@@ -104,9 +85,6 @@ test.describe("dashboard per-vehicle metrics and recent activity", () => {
     expect(box?.width ?? 0).toBeGreaterThanOrEqual(44)
     expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(375)
 
-    const noOverflow = await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth + 1,
-    )
-    expect(noOverflow).toBe(true)
+    await expectNoOverflow(page)
   })
 })

@@ -1,20 +1,19 @@
 import { createHash } from "node:crypto"
-
-import AxeBuilder from "@axe-core/playwright"
 import { expect, test } from "@playwright/test"
+import { auditViewports, issueVehicleToken, resetFixture, setSessionCookie } from "./fixtures"
 
 test("protected settings and developer docs use the fixture server", async ({
   page,
   request,
-  context,
 }, testInfo) => {
-  const unauthenticated = await request.get("/settings/tokens", { maxRedirects: 0 })
+  await resetFixture(page)
+  const unauthenticated = await page.request.get("/settings/tokens", { maxRedirects: 0 })
   expect(unauthenticated.status()).toBe(303)
 
-  const docs = await request.get("/docs/api")
+  const docs = await page.request.get("/docs/api")
   expect(docs.ok()).toBeTruthy()
   expect(docs.headers()["etag"]).toBeUndefined()
-  const openapi = await request.get("/docs/api/openapi.yaml")
+  const openapi = await page.request.get("/docs/api/openapi.yaml")
   const digest = openapi.headers()["etag"]?.replaceAll('"', "")
   expect(digest).toMatch(/^[a-f0-9]{64}$/)
   expect(await docs.text()).toContain(digest)
@@ -38,9 +37,7 @@ test("protected settings and developer docs use the fixture server", async ({
   await page.keyboard.press("Enter")
   expect((await openapiDownload).suggestedFilename()).toBe("openapi.yaml")
 
-  await context.addCookies([
-    { name: "session", value: "e2e-session", domain: "127.0.0.1", path: "/" },
-  ])
+  await setSessionCookie(page)
   await page.goto("/settings/tokens")
   await expect(page.getByRole("heading", { name: "Personal access tokens" })).toBeVisible()
   const sessionsLink = page.getByRole("link", { name: "Sessions" })
@@ -64,10 +61,11 @@ test("protected settings and developer docs use the fixture server", async ({
   expect((await page.request.get("/settings/tokens")).headers()["cache-control"]).toContain(
     "no-store",
   )
-  await page.reload()
+  const token = await page.getByLabel("Personal access token").inputValue()
+  const headers = { Authorization: `Bearer ${token}` }
+  expect((await request.get("/api/v1/vehicles", { headers })).status()).toBe(200)
   await page.goto("/settings/tokens")
-  const secretField = page.getByLabel("Personal access token")
-  if ((await secretField.count()) > 0) await expect(secretField).toHaveValue("")
+  await expect(page.getByLabel("Personal access token")).toHaveCount(0)
   expect(await page.content()).not.toContain("ft_pat_")
   const tokenRevoke = page.getByRole("button", { name: "Revoke" }).first()
   await tokenRevoke.focus()
@@ -75,6 +73,9 @@ test("protected settings and developer docs use the fixture server", async ({
   await page.keyboard.press("Enter")
   await expect(page).toHaveURL(/\/tokens$/)
 
+  await expect(page.locator("#flash")).toContainText("Token revoked.")
+  await expect(page.getByText("Playwright token", { exact: true })).toBeVisible()
+  expect((await request.get("/api/v1/vehicles", { headers })).status()).toBe(401)
   await page.goto("/settings/sessions")
   await expect(page.getByRole("heading", { name: "Sessions" })).toBeVisible()
   const sessionRevoke = page.getByRole("button", { name: "Revoke" }).first()
@@ -83,13 +84,20 @@ test("protected settings and developer docs use the fixture server", async ({
   await page.keyboard.press("Enter")
   await expect(page).toHaveURL(/\/sessions$/)
 
-  for (const width of [375, 768, 1280]) {
-    await page.setViewportSize({ width, height: 900 })
-    expect(
-      (await new AxeBuilder({ page }).analyze()).violations.filter((item) =>
-        ["critical", "serious"].includes(item.impact ?? ""),
-      ),
-    ).toEqual([])
-    await page.screenshot({ path: testInfo.outputPath(`sessions-${width}.png`), fullPage: true })
-  }
+  await expect(page.getByText("Revoked", { exact: true })).toBeVisible()
+  await expect(sessionRevoke).toHaveCount(0)
+  await auditViewports(page, testInfo, "sessions")
+})
+
+test("reset invalidates issued tokens and clears the token list", async ({ page, request }) => {
+  await resetFixture(page)
+  await setSessionCookie(page)
+  const token = await issueVehicleToken(page, "Reset test")
+  const headers = { Authorization: `Bearer ${token}` }
+  expect((await request.get("/api/v1/vehicles", { headers })).status()).toBe(200)
+  await resetFixture(page)
+  expect((await request.get("/api/v1/vehicles", { headers })).status()).toBe(401)
+  await page.goto("/settings/tokens")
+  await expect(page.getByRole("heading", { name: "Personal access tokens" })).toBeVisible()
+  await expect(page.getByText("Reset test", { exact: true })).toHaveCount(0)
 })

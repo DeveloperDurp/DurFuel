@@ -36,6 +36,9 @@ func TestStatisticsService_postgres_report_is_bounded_and_refreshes_after_mutati
 	_, err = fixture.pool.Pool().Exec(context.Background(), `INSERT INTO fuel_entries (id,user_id,vehicle_id,epoch_id,occurred_at,fill_status,vehicle_mode) VALUES ($1,$2,$3,$4,$5,'missed','none')`, uuid.New(), fixture.owner, createdVehicle.ID, epochID, time.Date(2026, 2, 3, 12, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 
+	_, err = entryService.Create(t.Context(), fixture.owner, createdVehicle.ID, fuelInput("2026-02-04T00:00:00Z", "130", "10", "full"))
+	require.NoError(t, err)
+
 	// When the report starts after the baseline and ends before later history.
 	service := statistics.NewService(fixture.pool)
 	request := statistics.Request{
@@ -46,13 +49,14 @@ func TestStatisticsService_postgres_report_is_bounded_and_refreshes_after_mutati
 	inputs, err := fixture.pool.ListStatsInputs(t.Context(), request.OwnerID, request.VehicleID, request.From, request.Until)
 	require.NoError(t, err)
 	require.Len(t, inputs, 5)
-	require.Equal(t, stringValue("50.000000"), inputs[0].DistanceInput)
+	require.Equal(t, new("50.000000"), inputs[0].DistanceInput)
 	require.Equal(t, request.VehicleID, inputs[0].VehicleID)
 	require.Equal(t, epochID, inputs[0].EpochID)
-	require.Equal(t, stringValue("100.000000"), inputs[1].DistanceInput)
+	require.Equal(t, new("100.000000"), inputs[1].DistanceInput)
 	require.Nil(t, inputs[4].DistanceInput)
 	require.Nil(t, inputs[4].Volume)
 	require.Nil(t, inputs[4].UnitPrice)
+	require.True(t, inputs[4].OccurredAt.Before(request.Until))
 	report, err := service.Report(context.Background(), request)
 
 	// Then the capped predecessor window preserves the cross-period interval and excludes out-of-range rows.
@@ -137,7 +141,7 @@ func TestStatisticsService_postgres_refreshes_through_fuelentry_update_and_delet
 	_, err = entryService.Create(context.Background(), fixture.owner, createdVehicle.ID, fuelInput("2026-03-01T12:00:00Z", "130", "10", "full"))
 	require.NoError(t, err)
 	service := statistics.NewService(fixture.pool)
-	request := statistics.Request{OwnerID: fixture.owner, VehicleID: createdVehicle.ID, From: integrationDate("2026-01-01"), Until: integrationDate("2026-04-01"), Location: time.UTC, Mode: statistics.ModeOdometer, DistanceUnit: "mi", VolumeUnit: "gal_us"}
+	request := statistics.Request{OwnerID: fixture.owner, VehicleID: createdVehicle.ID, From: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC), Location: time.UTC, Mode: statistics.ModeOdometer, DistanceUnit: "mi", VolumeUnit: "gal_us"}
 
 	// Given a report with two valid intervals and a stable first baseline.
 	before, err := service.Report(context.Background(), request)
@@ -253,12 +257,4 @@ func TestDashboardSummary_postgres_batches_active_vehicles_and_excludes_retired_
 	require.NoError(t, err)
 	require.Equal(t, "ok", afterSwitch.Vehicles[v1.ID].ChainStatus)
 	require.Equal(t, "30", afterSwitch.Vehicles[v1.ID].AverageEconomy)
-}
-
-func integrationDate(value string) time.Time {
-	at, err := time.Parse("2006-01-02", value)
-	if err != nil {
-		panic(err)
-	}
-	return at
 }

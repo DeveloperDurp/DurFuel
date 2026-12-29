@@ -24,7 +24,7 @@ import (
 func TestStoreIntegrityIdempotency(t *testing.T) {
 	f := newStoreFixture(t)
 	ctx := t.Context()
-	clock := &fixedImportClock{now: time.Unix(100, 0).UTC()}
+	clock := &integrationClock{now: time.Unix(100, 0).UTC()}
 	s := security.NewIdempotencyService(f.pool, clock)
 	r := security.IdempotencyRequest{Principal: f.owner.String(), Operation: "create", Key: "key", Body: []byte(`{}`)}
 	first, err := s.Claim(ctx, r)
@@ -169,7 +169,7 @@ func TestStoreIntegrityFillModes(t *testing.T) {
 	ctx := t.Context()
 	_, err := f.pool.Pool().Exec(ctx, "INSERT INTO vehicles (id,user_id,name,mode) VALUES ($1,$2,'Van','none')", f.vehicle, f.owner)
 	require.NoError(t, err)
-	input := store.EntryInput{ID: uuid.New(), UserID: f.owner, VehicleID: f.vehicle, OccurredAt: time.Now(), FillStatus: "partial", VehicleMode: "none", Volume: stringPtr("10"), VolumeUnit: stringPtr("l")}
+	input := store.EntryInput{ID: uuid.New(), UserID: f.owner, VehicleID: f.vehicle, OccurredAt: time.Now(), FillStatus: "partial", VehicleMode: "none", Volume: new("10"), VolumeUnit: new("l")}
 	_, err = f.pool.CreateEntry(ctx, input)
 	require.NoError(t, err)
 	epoch, err := f.pool.GetEntryEpoch(ctx, f.owner, input.ID)
@@ -179,8 +179,8 @@ func TestStoreIntegrityFillModes(t *testing.T) {
 	input.VehicleMode = "trip"
 	_, err = f.pool.CreateEntry(ctx, input)
 	require.ErrorContains(t, err, "fuel_entries_vehicle_input_ck")
-	input.DistanceInput = stringPtr("10")
-	input.DistanceUnit = stringPtr("km")
+	input.DistanceInput = new("10")
+	input.DistanceUnit = new("km")
 	input.VehicleMode = "none"
 	_, err = f.pool.CreateEntry(ctx, input)
 	require.ErrorContains(t, err, "fuel_entries_vehicle_input_ck")

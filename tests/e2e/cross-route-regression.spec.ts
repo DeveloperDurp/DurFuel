@@ -1,5 +1,15 @@
 import AxeBuilder from "@axe-core/playwright"
-import { expect, resetFixture, seedFuel, signIn, test } from "./fixtures"
+import {
+  expect,
+  expectNoOverflow,
+  issueVehicleToken,
+  resetFixture,
+  seedDashboard,
+  seedFuel,
+  setSessionCookie,
+  signIn,
+  test,
+} from "./fixtures"
 
 const viewports = [375, 768, 1280] as const
 
@@ -35,7 +45,7 @@ test.describe("cross-route regression narrative", () => {
     await page.getByRole("button", { name: "Save vehicle" }).click()
     await expect(page).toHaveURL(/\/vehicles$/)
     await expect(page.getByText("通勤用の車")).toBeVisible()
-    await audit(page, "vehicles")
+    await audit("vehicles")
 
     const vehicleID = await seedFuel(page)
     await page.goto(`/vehicles/${vehicleID}/fuel-entries`)
@@ -70,7 +80,7 @@ test.describe("cross-route regression narrative", () => {
     await expect(page.locator("table").first()).toBeVisible()
     for (const width of viewports) {
       await page.setViewportSize({ width, height: 900 })
-      await expect(page.locator("body")).toHaveCSS("overflow-x", "visible")
+      await expectNoOverflow(page)
       await page.screenshot({
         path: testInfo.outputPath(`statistics-${width}.png`),
         fullPage: true,
@@ -91,19 +101,17 @@ test.describe("cross-route regression narrative", () => {
     expect(csv.headers()["content-disposition"]).toContain("attachment")
     expect((await csv.text()).split("\n", 1)[0]).toContain("schema_version")
 
-    await page.goto("/settings/tokens")
-    await page.getByLabel("Name").fill("E2E API")
-    await page.getByLabel("vehicles:read").check()
-    await page.getByRole("button", { name: "Create token" }).click()
-    const token = await page.getByLabel("Personal access token").inputValue()
+    const token = await issueVehicleToken(page, "E2E API")
     expect(token).toMatch(/^ft_pat_[A-Za-z0-9_-]+$/)
     const api = await request.get("/api/v1/vehicles", {
       headers: { Authorization: `Bearer ${token}` },
     })
     expect(api.ok()).toBeTruthy()
-    expect((await api.json()) as { items: readonly unknown[] }).toEqual(
-      expect.objectContaining({ items: expect.any(Array) }),
-    )
+    expect(await api.json()).toMatchObject({ items: [{ id: vehicleID, name: "E2E vehicle" }] })
+    const forged = await request.get("/api/v1/vehicles", {
+      headers: { Authorization: `Bearer ${token}x` },
+    })
+    expect(forged.status()).toBe(401)
 
     await page.goto(`/vehicles/${vehicleID}/fuel-entries`)
     await page.goto("/dashboard")
@@ -111,7 +119,7 @@ test.describe("cross-route regression narrative", () => {
     await expect(page).toHaveURL(/\/vehicles\/.*\/fuel-entries$/)
     await page.reload()
     await expect(page.locator(".entry-row")).toHaveCount(2)
-    await audit(page, "fuel-history")
+    await audit("fuel-history")
   })
 
   test("core mutations remain usable with JavaScript disabled", async ({ browser }) => {
@@ -120,11 +128,7 @@ test.describe("cross-route regression narrative", () => {
       viewport: { width: 375, height: 900 },
     })
     const page = await context.newPage()
-    await page.goto("/login")
-    await page.getByLabel("Email address").fill("driver@example.test")
-    await page.getByLabel("Password").fill("new correct horse")
-    await page.getByRole("button", { name: "Sign in" }).click()
-    await expect(page).toHaveURL(/\/dashboard$/)
+    await signIn(page)
     const vehicleID = await seedFuel(page)
     await page.goto(`/vehicles/${vehicleID}/fuel-entries/new`)
     await page.getByLabel("Date and time").fill("2026-08-24T09:00")
@@ -146,19 +150,18 @@ test.describe("cross-route regression narrative", () => {
     await expect(page.locator(":focus")).toBeVisible()
     const rejected = await page.request.post("/login", { form: { csrf_token: "wrong" } })
     expect(rejected.status()).toBe(403)
-    const seededVehicleID = await seedFuel(page)
-    await page
-      .context()
-      .addCookies([{ name: "session", value: "other-session", domain: "127.0.0.1", path: "/" }])
-    const foreign = await page.request.get(`/vehicles/${seededVehicleID}/fuel-entries`, {
-      maxRedirects: 0,
-    })
-    expect(foreign.status()).toBe(200)
+    const { commuterID } = await seedDashboard(page)
+    const history = `/vehicles/${commuterID}/fuel-entries`
+    await page.goto(history)
+    await expect(page.locator(".entry-row")).toHaveCount(3)
+    await setSessionCookie(page, "other-session")
+    const foreign = await page.goto(history)
+    expect(foreign?.status()).toBe(200)
+    await expect(page).toHaveURL(history)
+    await expect(page.getByRole("heading", { name: "Fuel history" })).toBeVisible()
     await expect(page.locator(".entry-row")).toHaveCount(0)
     const unauthorized = await page.request.get("/api/v1/vehicles")
     expect(unauthorized.status()).toBe(401)
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
-    ).toBe(true)
+    await expectNoOverflow(page)
   })
 })

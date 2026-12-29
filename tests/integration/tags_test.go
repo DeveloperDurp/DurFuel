@@ -100,7 +100,7 @@ func TestTags_postgres_crud_filter_delete_safety_and_owner_isolation(t *testing.
 	require.ErrorIs(t, f.pool.AttachEntryTag(ctx, f.other, first.ID, otherTagRows[0].ID), store.ErrNotFound)
 	require.ErrorIs(t, f.pool.AttachEntryTag(ctx, f.other, foreignEntry.ID, ownerTagRows[0].ID), store.ErrNotFound)
 
-	// Editing tags replaces attached tags and removing all tags clears links.
+	// Editing tags replaces the attached tags.
 	editInput := fuelInput("2026-08-20T12:00:00Z", "100", "10", "full")
 	editInput.Tags = []string{"errands"}
 	edited, err := entrySvc.Update(ctx, f.owner, ownerVehicle.ID, first.ID, editInput, first.RowVersion)
@@ -134,7 +134,7 @@ func TestTags_postgres_csv_import_export_round_trip(t *testing.T) {
 	require.NoError(t, err)
 
 	imp, err := importer.New(f.pool, importer.Options{
-		TTL: time.Hour, Clock: &fixedImportClock{now: now}, CSV: csvio.DefaultOptions(),
+		TTL: time.Hour, Clock: &integrationClock{now: now}, CSV: csvio.DefaultOptions(),
 	})
 	require.NoError(t, err)
 
@@ -205,49 +205,15 @@ func TestTags_postgres_csv_import_export_round_trip(t *testing.T) {
 func TestTags_postgres_api_v1_end_to_end_and_owner_isolation(t *testing.T) {
 	f := newStoreFixture(t)
 	ctx := context.Background()
-	now := time.Now().UTC().Truncate(time.Second)
-	clk := integrationClock{now: now}
-
-	vehicleSvc := vehicle.NewService(f.pool, clk.Now)
-	entrySvc := fuelentry.NewService(f.pool, clk.Now)
-	patSvc := security.NewPATService(f.pool, clk)
-	idempSvc := security.NewIdempotencyService(f.pool, clk)
-
+	ts, vehicleSvc, entrySvc, patSvc := newTagAPIFixture(t, f)
 	ownerVehicle, err := vehicleSvc.Create(ctx, f.owner, integrationVehicleInput())
 	require.NoError(t, err)
 	otherVehicle, err := vehicleSvc.Create(ctx, f.other, integrationVehicleInput())
 	require.NoError(t, err)
 
-	ownerPAT, err := patSvc.Issue(ctx, security.PATIssue{
-		Principal: f.owner.String(), Name: "owner-api",
-		Scopes: []security.Scope{
-			security.ScopeVehiclesRead, security.ScopeVehiclesWrite,
-			security.ScopeFuelEntriesRead, security.ScopeFuelEntriesWrite,
-		},
-	})
-	require.NoError(t, err)
-	ownerToken, err := ownerPAT.Reveal()
-	require.NoError(t, err)
-
-	otherPAT, err := patSvc.Issue(ctx, security.PATIssue{
-		Principal: f.other.String(), Name: "other-api",
-		Scopes: []security.Scope{
-			security.ScopeVehiclesRead, security.ScopeVehiclesWrite,
-			security.ScopeFuelEntriesRead, security.ScopeFuelEntriesWrite,
-		},
-	})
-	require.NoError(t, err)
-	otherToken, err := otherPAT.Reveal()
-	require.NoError(t, err)
-
-	contract, err := contractapi.Contract()
-	require.NoError(t, err)
-	handler, err := v1.Handler(v1.NewServer(v1.Dependencies{
-		Vehicles: vehicleSvc, Entries: entrySvc, PAT: &patSvc, Now: clk.Now,
-	}), v1.Options{PAT: &patSvc, Idempotency: &idempSvc, Document: contract})
-	require.NoError(t, err)
-	ts := httptest.NewServer(handler)
-	t.Cleanup(ts.Close)
+	scopes := []security.Scope{security.ScopeVehiclesRead, security.ScopeVehiclesWrite, security.ScopeFuelEntriesRead, security.ScopeFuelEntriesWrite}
+	ownerToken := issueIntegrationPAT(t, patSvc, f.owner, scopes...)
+	otherToken := issueIntegrationPAT(t, patSvc, f.other, scopes...)
 
 	// Omitting distance or submitting zero odometer reading returns 422 rather than fabricating readings or failing with 500.
 	missingDistStatus, _, _ := apiRequest(t, ts, http.MethodPost, "/api/v1/vehicles/"+ownerVehicle.ID.String()+"/fuel-entries", ownerToken, map[string]string{
@@ -377,12 +343,7 @@ func TestTags_postgres_api_v1_end_to_end_and_owner_isolation(t *testing.T) {
 func TestTags_postgres_post_rollover_tag_patch_and_epoch_chronology(t *testing.T) {
 	f := newStoreFixture(t)
 	ctx := context.Background()
-	clk := integrationClock{now: time.Now().UTC().Truncate(time.Second)}
-	vehicleSvc := vehicle.NewService(f.pool, clk.Now)
-	entrySvc := fuelentry.NewService(f.pool, clk.Now)
-	patSvc := security.NewPATService(f.pool, clk)
-	idempSvc := security.NewIdempotencyService(f.pool, clk)
-
+	ts, vehicleSvc, entrySvc, patSvc := newTagAPIFixture(t, f)
 	createdVehicle, err := vehicleSvc.Create(ctx, f.owner, integrationVehicleInput())
 	require.NoError(t, err)
 
@@ -396,22 +357,7 @@ func TestTags_postgres_post_rollover_tag_patch_and_epoch_chronology(t *testing.T
 	replacement, err := entrySvc.Create(ctx, f.owner, createdVehicle.ID, rollover)
 	require.NoError(t, err)
 
-	ownerPAT, err := patSvc.Issue(ctx, security.PATIssue{
-		Principal: f.owner.String(), Name: "rollover-api",
-		Scopes: []security.Scope{security.ScopeFuelEntriesRead, security.ScopeFuelEntriesWrite},
-	})
-	require.NoError(t, err)
-	ownerToken, err := ownerPAT.Reveal()
-	require.NoError(t, err)
-
-	contract, err := contractapi.Contract()
-	require.NoError(t, err)
-	handler, err := v1.Handler(v1.NewServer(v1.Dependencies{
-		Vehicles: vehicleSvc, Entries: entrySvc, PAT: &patSvc, Now: clk.Now,
-	}), v1.Options{PAT: &patSvc, Idempotency: &idempSvc, Document: contract})
-	require.NoError(t, err)
-	ts := httptest.NewServer(handler)
-	t.Cleanup(ts.Close)
+	ownerToken := issueIntegrationPAT(t, patSvc, f.owner, security.ScopeFuelEntriesRead, security.ScopeFuelEntriesWrite)
 
 	// When a tag-only PATCH targets the post-rollover 10 mi baseline entry.
 	baseURL := "/api/v1/fuel-entries/" + replacement.ID.String()
@@ -450,6 +396,35 @@ func TestTags_postgres_post_rollover_tag_patch_and_epoch_chronology(t *testing.T
 		"If-Match": secondHeaders.Get("ETag"),
 	}, `{"distance":"15","distance_unit":"km","tags":["unit-bad"]}`)
 	require.Equal(t, http.StatusUnprocessableEntity, unitBadStatus)
+}
+
+func newTagAPIFixture(t *testing.T, f *storeFixture) (*httptest.Server, *vehicle.Service, *fuelentry.Service, *security.PATService) {
+	t.Helper()
+	clk := integrationClock{now: time.Now().UTC().Truncate(time.Second)}
+	vehicleSvc := vehicle.NewService(f.pool, clk.Now)
+	entrySvc := fuelentry.NewService(f.pool, clk.Now)
+	patSvc := security.NewPATService(f.pool, clk)
+	idempSvc := security.NewIdempotencyService(f.pool, clk)
+
+	contract, err := contractapi.Contract()
+	require.NoError(t, err)
+	handler, err := v1.Handler(v1.NewServer(v1.Dependencies{
+		Vehicles: vehicleSvc, Entries: entrySvc, PAT: &patSvc, Now: clk.Now,
+	}), v1.Options{PAT: &patSvc, Idempotency: &idempSvc, Document: contract})
+	require.NoError(t, err)
+	ts := httptest.NewServer(handler)
+	t.Cleanup(ts.Close)
+
+	return ts, vehicleSvc, entrySvc, &patSvc
+}
+
+func issueIntegrationPAT(t *testing.T, service *security.PATService, owner uuid.UUID, scopes ...security.Scope) string {
+	t.Helper()
+	pat, err := service.Issue(t.Context(), security.PATIssue{Principal: owner.String(), Name: "tag-api", Scopes: scopes})
+	require.NoError(t, err)
+	token, err := pat.Reveal()
+	require.NoError(t, err)
+	return token
 }
 
 func apiRequest(t *testing.T, ts *httptest.Server, method, path, token string, headers map[string]string, body string) (int, http.Header, []byte) {

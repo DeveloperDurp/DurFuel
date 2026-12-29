@@ -6,19 +6,22 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"strings"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
 	"gitlab.com/fueltracker/fueltracker/internal/account"
+	v1 "gitlab.com/fueltracker/fueltracker/internal/api/v1"
 	"gitlab.com/fueltracker/fueltracker/internal/auth"
+	"gitlab.com/fueltracker/fueltracker/internal/clock"
 	"gitlab.com/fueltracker/fueltracker/internal/fuelentry"
 	"gitlab.com/fueltracker/fueltracker/internal/httpserver"
 	"gitlab.com/fueltracker/fueltracker/internal/security"
 	"gitlab.com/fueltracker/fueltracker/internal/security/securitytest"
 	"gitlab.com/fueltracker/fueltracker/internal/statistics"
+	"gitlab.com/fueltracker/fueltracker/internal/store"
 	"gitlab.com/fueltracker/fueltracker/internal/vehicle"
 	webui "gitlab.com/fueltracker/fueltracker/internal/web"
 )
@@ -32,6 +35,7 @@ type fakeAccount struct {
 
 func (f *fakeAccount) Register(_ context.Context, input account.RegisterInput) (account.RegisterOutcome, error) {
 	f.mu.Lock()
+	f.verified = false
 	f.password = input.Password
 	f.mu.Unlock()
 	return account.RegisterOutcome{UserID: auth.UserID(testUser.String())}, nil
@@ -55,14 +59,6 @@ func (f *fakeAccount) VerifyEmail(context.Context, string) (auth.UserID, error) 
 	return auth.UserID(testUser.String()), nil
 }
 
-func (*fakeAccount) CurrentUser(context.Context, auth.UserID) (account.User, error) {
-	email, err := auth.NewEmail("driver@example.test")
-	if err != nil {
-		return account.User{}, err
-	}
-	return account.User{ID: auth.UserID(testUser.String()), Email: email, Verified: true}, nil
-}
-
 func (f *fakeAccount) Login(_ context.Context, input account.LoginInput) (account.LoginOutcome, error) {
 	f.mu.Lock()
 	valid := f.verified && input.Email == "driver@example.test" && input.Password == f.password
@@ -80,6 +76,9 @@ func (*fakeAccount) Authenticate(_ context.Context, secret string) (auth.Princip
 	if secret == "other-session" {
 		return auth.Principal{UserID: auth.UserID(otherUser.String())}, nil
 	}
+	if secret != "e2e-session" {
+		return auth.Principal{}, auth.ErrUnauthenticated
+	}
 	return auth.Principal{UserID: auth.UserID(testUser.String())}, nil
 }
 
@@ -94,11 +93,10 @@ func (f *fakeAccount) ResetPassword(_ context.Context, input account.ResetPasswo
 	return auth.UserID(testUser.String()), nil
 }
 func (*fakeAccount) Logout(context.Context, string) error { return nil }
-func (*fakeAccount) Sessions(context.Context, auth.UserID) ([]account.Session, error) {
-	return []account.Session{{
-		ID:        uuid.MustParse("00000000-0000-0000-0000-000000000021"),
-		CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour),
-	}}, nil
+func (f *fakeAccount) Sessions(context.Context, auth.UserID) ([]account.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sessions), nil
 }
 
 func (f *fakeAccount) RevokeSession(_ context.Context, sessionID string, _ auth.UserID) error {
@@ -115,116 +113,74 @@ func (f *fakeAccount) RevokeSession(_ context.Context, sessionID string, _ auth.
 }
 
 type fakeVehicles struct {
-	vehicles []vehicle.Vehicle
+	vehicles []store.VehicleProfile
 	mu       sync.Mutex
 }
 
-func (f *fakeVehicles) ListActive(_ context.Context, owner uuid.UUID) ([]vehicle.Vehicle, error) {
+func (f *fakeVehicles) ListVehicleProfiles(
+	_ context.Context, owner uuid.UUID, activeOnly bool,
+) ([]store.VehicleProfile, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	result := make([]vehicle.Vehicle, 0, len(f.vehicles))
+	result := make([]store.VehicleProfile, 0, len(f.vehicles))
 	for _, item := range f.vehicles {
-		if item.OwnerID == owner && !item.Retired {
+		if item.UserID == owner && (!activeOnly || item.ArchivedAt == nil) {
 			result = append(result, item)
 		}
 	}
 	return result, nil
 }
 
-func (f *fakeVehicles) List(_ context.Context, owner uuid.UUID) ([]vehicle.Vehicle, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	result := make([]vehicle.Vehicle, 0, len(f.vehicles))
-	for _, item := range f.vehicles {
-		if item.OwnerID == owner {
-			result = append(result, item)
-		}
-	}
-	return result, nil
-}
-
-func (f *fakeVehicles) Get(_ context.Context, owner uuid.UUID, vehicleID uuid.UUID) (vehicle.Vehicle, error) {
+func (f *fakeVehicles) GetVehicleProfile(_ context.Context, owner, id uuid.UUID) (store.VehicleProfile, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, item := range f.vehicles {
-		if item.ID == vehicleID && item.OwnerID == owner {
+		if item.UserID == owner && item.ID == id {
 			return item, nil
 		}
 	}
-	return vehicle.Vehicle{}, errors.New("not found")
+	return store.VehicleProfile{}, store.ErrNotFound
 }
 
-func (f *fakeVehicles) Create(_ context.Context, owner uuid.UUID, input vehicle.Input) (vehicle.Vehicle, error) {
+func (f *fakeVehicles) CreateVehicleProfile(
+	_ context.Context, profile store.VehicleProfile, _ store.CalculationEpoch,
+) (store.VehicleProfile, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	created := vehicle.Vehicle{
-		ID: uuid.New(), OwnerID: owner, Nickname: input.Nickname,
-		Make: input.Make, Model: input.Model, Year: input.Year,
-		Currency: vehicle.Currency(input.Currency), DistanceUnit: vehicle.DistanceUnit(input.DistanceUnit),
-		VolumeUnit: vehicle.VolumeUnit(input.VolumeUnit), EconomyUnit: vehicle.EconomyUnit(input.EconomyUnit),
-		Mode: vehicle.TrackingMode(input.Mode), Version: 1,
-	}
-	f.vehicles = append(f.vehicles, created)
-	return created, nil
+	profile.RowVersion = 1
+	f.vehicles = append(f.vehicles, profile)
+	return profile, nil
 }
 
-func (f *fakeVehicles) UpdateWithMode(
-	_ context.Context, owner uuid.UUID, vehicleID uuid.UUID, input vehicle.Input, _ bool, version int64,
-) (vehicle.Vehicle, error) {
+func (f *fakeVehicles) UpdateVehicleProfile(
+	_ context.Context, profile store.VehicleProfile, version int64, _ *store.CalculationEpoch,
+) (store.VehicleProfile, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for index := range f.vehicles {
-		if f.vehicles[index].ID == vehicleID && f.vehicles[index].OwnerID == owner {
-			f.vehicles[index].Mode = vehicle.TrackingMode(input.Mode)
-			f.vehicles[index].Nickname = input.Nickname
-			f.vehicles[index].Make = input.Make
-			f.vehicles[index].Model = input.Model
-			f.vehicles[index].Year = input.Year
-			f.vehicles[index].Version = version + 1
-			return f.vehicles[index], nil
+	for i, current := range f.vehicles {
+		if current.ID != profile.ID || current.UserID != profile.UserID {
+			continue
 		}
-	}
-	return vehicle.Vehicle{}, errors.New("not found")
-}
-
-func (f *fakeVehicles) Retire(
-	_ context.Context, owner uuid.UUID, vehicleID uuid.UUID, _ int64,
-) (vehicle.Vehicle, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for index := range f.vehicles {
-		if f.vehicles[index].ID == vehicleID && f.vehicles[index].OwnerID == owner {
-			f.vehicles[index].Retired = true
-			return f.vehicles[index], nil
+		if current.RowVersion != version {
+			return store.VehicleProfile{}, store.ErrConflict
 		}
+		profile.RowVersion = version + 1
+		f.vehicles[i] = profile
+		return profile, nil
 	}
-	return vehicle.Vehicle{}, errors.New("not found")
-}
-
-func (f *fakeVehicles) Reactivate(
-	_ context.Context, owner uuid.UUID, vehicleID uuid.UUID, _ int64,
-) (vehicle.Vehicle, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for index := range f.vehicles {
-		if f.vehicles[index].ID == vehicleID && f.vehicles[index].OwnerID == owner {
-			f.vehicles[index].Retired = false
-			return f.vehicles[index], nil
-		}
-	}
-	return vehicle.Vehicle{}, errors.New("not found")
+	return store.VehicleProfile{}, store.ErrNotFound
 }
 
 func (f *fakeVehicles) reset() { f.mu.Lock(); f.vehicles = nil; f.mu.Unlock() }
 
 func (f *fakeVehicles) seed(owner uuid.UUID) {
 	f.mu.Lock()
-	f.vehicles = []vehicle.Vehicle{{
-		ID: uuid.MustParse("00000000-0000-0000-0000-000000000020"), OwnerID: owner,
-		Nickname: "E2E vehicle", Currency: vehicle.CurrencyUSD,
-		DistanceUnit: vehicle.DistanceUnitKM, VolumeUnit: vehicle.VolumeUnitL,
-		EconomyUnit: vehicle.EconomyDistancePerVolume, Mode: vehicle.TrackingModeOdometer,
-		Version: 1,
+	f.vehicles = []store.VehicleProfile{{
+		ID: uuid.MustParse("00000000-0000-0000-0000-000000000020"), UserID: owner,
+		Nickname: "E2E vehicle", Currency: "USD",
+		DistanceUnit: "km", VolumeUnit: "l",
+		EconomyUnit: "distance_per_volume", Mode: "odometer",
+		RowVersion: 1, FuelType: "liquid", Timezone: "UTC",
 	}}
 	f.mu.Unlock()
 }
@@ -237,26 +193,26 @@ func (f *fakeVehicles) seedDashboard(owner uuid.UUID) (uuid.UUID, uuid.UUID, uui
 	spareID := uuid.MustParse("00000000-0000-0000-0000-000000000033")
 	subaru, outback, year2022 := "Subaru", "Outback", 2022
 	ford, transit, year2024 := "Ford", "Transit", 2024
-	f.vehicles = []vehicle.Vehicle{
+	f.vehicles = []store.VehicleProfile{
 		{
-			ID: commuterID, OwnerID: owner, Nickname: "Daily Commuter",
-			Make: &subaru, Model: &outback, Year: &year2022,
-			Currency: vehicle.CurrencyUSD, DistanceUnit: vehicle.DistanceUnitMI,
-			VolumeUnit: vehicle.VolumeUnitUSGallons, EconomyUnit: vehicle.EconomyDistancePerVolume,
-			Mode: vehicle.TrackingModeOdometer, Version: 1,
+			ID: commuterID, UserID: owner, Nickname: "Daily Commuter",
+			Make: &subaru, Model: &outback, ModelYear: &year2022,
+			Currency: "USD", DistanceUnit: "mi",
+			VolumeUnit: "gal_us", EconomyUnit: "distance_per_volume",
+			Mode: "odometer", RowVersion: 1, FuelType: "liquid", Timezone: "UTC",
 		},
 		{
-			ID: vanID, OwnerID: owner, Nickname: "Workshop Van",
-			Make: &ford, Model: &transit, Year: &year2024,
-			Currency: vehicle.CurrencyEUR, DistanceUnit: vehicle.DistanceUnitKM,
-			VolumeUnit: vehicle.VolumeUnitL, EconomyUnit: vehicle.EconomyDistancePerVolume,
-			Mode: vehicle.TrackingModeTrip, Version: 1,
+			ID: vanID, UserID: owner, Nickname: "Workshop Van",
+			Make: &ford, Model: &transit, ModelYear: &year2024,
+			Currency: "EUR", DistanceUnit: "km",
+			VolumeUnit: "l", EconomyUnit: "distance_per_volume",
+			Mode: "trip", RowVersion: 1, FuelType: "liquid", Timezone: "UTC",
 		},
 		{
-			ID: spareID, OwnerID: owner, Nickname: "Weekend Hatch",
-			Currency: vehicle.CurrencyGBP, DistanceUnit: vehicle.DistanceUnitMI,
-			VolumeUnit: vehicle.VolumeUnitImperialGallons, EconomyUnit: vehicle.EconomyDistancePerVolume,
-			Mode: vehicle.TrackingModeOdometer, Version: 1,
+			ID: spareID, UserID: owner, Nickname: "Weekend Hatch",
+			Currency: "GBP", DistanceUnit: "mi",
+			VolumeUnit: "gal_imp", EconomyUnit: "distance_per_volume",
+			Mode: "odometer", RowVersion: 1, FuelType: "liquid", Timezone: "UTC",
 		},
 	}
 	return commuterID, vanID, spareID
@@ -266,12 +222,12 @@ func (f *fakeVehicles) seedLongNickname(owner uuid.UUID) uuid.UUID {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	id := uuid.MustParse("00000000-0000-0000-0000-000000000034")
-	f.vehicles = []vehicle.Vehicle{{
-		ID: id, OwnerID: owner,
+	f.vehicles = []store.VehicleProfile{{
+		ID: id, UserID: owner,
 		Nickname: "FleetMaintenanceWorkshopEmergencyResponseVehicle0042",
-		Currency: vehicle.CurrencyUSD, DistanceUnit: vehicle.DistanceUnitMI,
-		VolumeUnit: vehicle.VolumeUnitUSGallons, EconomyUnit: vehicle.EconomyDistancePerVolume,
-		Mode: vehicle.TrackingModeOdometer, Version: 1,
+		Currency: "USD", DistanceUnit: "mi",
+		VolumeUnit: "gal_us", EconomyUnit: "distance_per_volume",
+		Mode: "odometer", RowVersion: 1, FuelType: "liquid", Timezone: "UTC",
 	}}
 	return id
 }
@@ -294,6 +250,7 @@ func main() {
 	accountFake := &fakeAccount{}
 	patStore := securitytest.NewPATStore()
 	vehicleFake := &fakeVehicles{}
+	vehicles := vehicle.NewService(vehicleFake, time.Now)
 	entriesFake := newFakeFuelEntries()
 	csvFake := newFakeCSV(vehicleFake)
 	accountFake.reset()
@@ -308,24 +265,20 @@ func main() {
 	statisticsRoutes := webui.NewStatisticsRoutes(webui.StatisticsConfig{
 		Service: statsService, CSRF: httpserver.CookieCSRF{},
 	})
-	patService := security.NewPATService(patStore, fixtureClock{})
+	patService := security.NewPATService(patStore, clock.System{})
 	web := httpserver.NewWebHandler(httpserver.WebDependencies{
-		Account: accountFake, Vehicles: vehicleFake, Dashboard: statsService, CSV: csvRoutes,
+		Account: accountFake, Vehicles: vehicles, Dashboard: statsService, CSV: csvRoutes,
 		FuelEntries: fuelRoutes, Statistics: statisticsRoutes, PATs: patStore, PAT: &patService,
 	})
-	mounted := httpserver.RoutesWithAPIAndWeb(nil, web)
+	api, err := v1.Handler(v1.NewServer(v1.Dependencies{Vehicles: vehicles}), v1.Options{PAT: &patService})
+	if err != nil {
+		panic(err)
+	}
+	mounted := httpserver.RoutesWithAPIAndWeb(api, web)
 	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path == "/api/v1/vehicles" {
-			if !strings.HasPrefix(request.Header.Get("Authorization"), "Bearer ft_pat_") {
-				writer.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			writer.Header().Set("Content-Type", "application/json")
-			_, _ = writer.Write([]byte(`{"items":[]}`))
-			return
-		}
 		if request.URL.Path == "/__mailpit/reset" {
 			accountFake.reset()
+			patStore.Reset()
 			vehicleFake.reset()
 			entriesFake.reset()
 			csvFake.reset()
@@ -367,6 +320,11 @@ func main() {
 			}
 			return
 		}
+		if request.URL.Path == "/__e2e/expire-imports" {
+			csvFake.expire()
+			writer.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if request.URL.Path == "/__e2e/duplicate" {
 			entriesFake.setDuplicate(true)
 			writer.WriteHeader(http.StatusNoContent)
@@ -380,13 +338,6 @@ func main() {
 			}
 			return
 		}
-		if strings.HasPrefix(request.URL.Path, "/imports/") {
-			request = request.WithContext(auth.WithPrincipal(request.Context(), auth.Principal{
-				UserID: auth.UserID(testUser.String()),
-			}))
-			csvRoutes.ServeHTTP(writer, request)
-			return
-		}
 		mounted.ServeHTTP(writer, request)
 	})
 	address := os.Getenv("E2E_ADDR")
@@ -398,7 +349,3 @@ func main() {
 		panic(err)
 	}
 }
-
-type fixtureClock struct{}
-
-func (fixtureClock) Now() time.Time { return time.Now().UTC() }

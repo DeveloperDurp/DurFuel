@@ -3,7 +3,6 @@ package integration
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"sync"
 	"testing"
@@ -36,31 +35,30 @@ func TestAuthStore_persists_only_digests_and_consumes_tokens_once(t *testing.T) 
 	loaded, err := repositories.Users.GetByEmail(ctx, email)
 	require.NoError(t, err)
 	require.True(t, hasher.Verify(loaded.Password, passwordText))
-	secret := "verification-secret"
-	digest := sha256.Sum256([]byte(secret))
-	record := auth.TokenRecord{Digest: digest, Kind: auth.TokenEmailVerification, Subject: f.owner.String(), ExpiresAt: now.Add(time.Hour)}
+	clock := integrationClock{now: now}
+	tokens := auth.NewTokenService(repositories.Tokens, clock)
+	secret, err := tokens.Issue(ctx, auth.TokenEmailVerification, f.owner.String(), time.Hour)
+	require.NoError(t, err)
+	session, err := auth.NewSessionService(repositories.Sessions, clock).Create(ctx, auth.Principal{UserID: auth.UserID(f.owner.String())}, time.Hour)
+	require.NoError(t, err)
 
 	// When
-	require.NoError(t, repositories.Tokens.Put(ctx, record))
 	consumeAt := time.Now().UTC().Add(time.Second)
-	consumed, err := repositories.Tokens.Take(ctx, digest, consumeAt)
+	consumed, err := repositories.Tokens.Take(ctx, digest(secret), consumeAt)
 
 	// Then
 	require.NoError(t, err)
-	require.Equal(t, record.Subject, consumed.Subject)
-	var storedPassword, storedSession, storedToken string
+	require.Equal(t, f.owner.String(), consumed.Subject)
+	var storedPassword string
+	var storedSession, storedToken []byte
 	require.NoError(t, f.pool.Pool().QueryRow(ctx, "SELECT password_hash FROM users WHERE email = $1", email.String()).Scan(&storedPassword))
-	sessionSecret := "session-secret"
-	sessionDigest := sha256.Sum256([]byte(sessionSecret))
-	require.NoError(t, repositories.Sessions.Put(ctx, auth.SessionRecord{
-		Digest: sessionDigest, Principal: auth.Principal{UserID: auth.UserID(f.owner.String())}, ExpiresAt: now.Add(time.Hour),
-	}))
-	require.NoError(t, f.pool.Pool().QueryRow(ctx, "SELECT encode(session_token_hash,'hex') FROM sessions WHERE user_id = $1", f.owner).Scan(&storedSession))
-	require.NoError(t, f.pool.Pool().QueryRow(ctx, "SELECT encode(token_hash,'hex') FROM verification_tokens WHERE user_id = $1", f.owner).Scan(&storedToken))
+	require.NoError(t, f.pool.Pool().QueryRow(ctx, "SELECT session_token_hash FROM sessions WHERE user_id = $1", f.owner).Scan(&storedSession))
+	require.NoError(t, f.pool.Pool().QueryRow(ctx, "SELECT token_hash FROM verification_tokens WHERE user_id = $1", f.owner).Scan(&storedToken))
 	require.NotEqual(t, passwordText, storedPassword)
-	require.NotEqual(t, hex.EncodeToString([]byte(sessionSecret)), storedSession)
-	require.NotEqual(t, hex.EncodeToString([]byte(secret)), storedToken)
-	_, err = repositories.Tokens.Take(ctx, digest, consumeAt)
+	sessionDigest, tokenDigest := digest(session.Secret), digest(secret)
+	require.Equal(t, sessionDigest[:], storedSession)
+	require.Equal(t, tokenDigest[:], storedToken)
+	_, err = repositories.Tokens.Take(ctx, tokenDigest, consumeAt)
 	require.ErrorIs(t, err, auth.ErrTokenUnavailable)
 	expiredDigest := sha256.Sum256([]byte("expired-token"))
 	require.NoError(t, repositories.Tokens.Put(ctx, auth.TokenRecord{Digest: expiredDigest, Kind: auth.TokenPasswordReset, Subject: f.owner.String(), ExpiresAt: consumeAt.Add(-time.Second)}))

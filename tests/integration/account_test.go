@@ -74,12 +74,12 @@ func TestAccount_postgres_full_lifecycle_invalidates_sessions_and_audits_actions
 	_, err = repositories.Sessions.Get(t.Context(), digest(secondLogin.Session.Secret), clock.Now())
 	require.ErrorIs(t, err, auth.ErrSessionUnavailable)
 	var auditCount int
-	require.NoError(t, f.pool.Pool().QueryRow(t.Context(), "SELECT count(*) FROM audit_events WHERE user_id=$1 AND action IN ('signup','email_verify','login','password_reset','logout')", uuid.MustParse(string(registered.UserID))).Scan(&auditCount))
+	require.NoError(t, f.pool.Pool().QueryRow(context.Background(), "SELECT count(*) FROM audit_events WHERE user_id=$1 AND action IN ('signup','email_verify','login','password_reset','logout')", uuid.MustParse(string(registered.UserID))).Scan(&auditCount))
 	require.Equal(t, 6, auditCount)
-	var metadata []byte
-	require.NoError(t, f.pool.Pool().QueryRow(context.Background(), "SELECT metadata FROM audit_events WHERE user_id=$1 ORDER BY occurred_at DESC LIMIT 1", uuid.MustParse(string(registered.UserID))).Scan(&metadata))
-	require.NotContains(t, string(metadata), "password")
-	require.NotContains(t, string(metadata), "token")
+	var exposed int
+	require.NoError(t, f.pool.Pool().QueryRow(t.Context(), `SELECT count(*) FROM audit_events
+		WHERE user_id=$1 AND metadata::text ~* 'password|token'`, uuid.MustParse(string(registered.UserID))).Scan(&exposed))
+	require.Zero(t, exposed)
 }
 
 func TestAccount_postgres_concurrent_verification_consumes_token_once(t *testing.T) {
@@ -182,10 +182,9 @@ func TestAccount_postgres_mail_failure_preserves_retryable_unconsumed_token(t *t
 	require.Len(t, sender.messages, 1)
 }
 
-//nolint:govet // fake sender keeps captured messages beside its configured error.
 type recordingSender struct {
-	messages []mail.Message
 	err      error
+	messages []mail.Message
 }
 
 func (s *recordingSender) Send(_ context.Context, message mail.Message) error {

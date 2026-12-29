@@ -1,6 +1,13 @@
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
-import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "@playwright/test"
+import {
+  collectPageErrors,
+  expectNoOverflow,
+  expectNoSeriousA11yViolations,
+  installCspMonitor,
+  readThemeState,
+} from "./fixtures"
 
 test("built showcase passes runtime, responsive, accessibility, and progressive enhancement checks", async ({
   browser,
@@ -9,19 +16,11 @@ test("built showcase passes runtime, responsive, accessibility, and progressive 
 }, testInfo) => {
   const origin = baseURL ?? "http://127.0.0.1:4173"
   const external: string[] = []
-  const errors: string[] = []
+  const errors = collectPageErrors(page)
   page.on("request", (request) => {
     if (!request.url().startsWith(origin)) external.push(request.url())
   })
-  page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text())
-  })
-  page.on("pageerror", (error) => errors.push(String(error)))
-  await page.addInitScript(() => {
-    document.addEventListener("securitypolicyviolation", (event) => {
-      document.documentElement.setAttribute("data-csp-violation", event.violatedDirective)
-    })
-  })
+  await installCspMonitor(page)
   await page.goto("/", { waitUntil: "networkidle" })
 
   const runtime = await page.evaluate(() => {
@@ -48,16 +47,10 @@ test("built showcase passes runtime, responsive, accessibility, and progressive 
     await expect(page.locator("canvas[data-chart]")).toBeVisible()
     await expect(page.locator("main")).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`showcase-${width}.png`), fullPage: true })
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    )
-    expect(overflow).toBeLessThanOrEqual(1)
+    await expectNoOverflow(page)
   }
 
-  const axe = await new AxeBuilder({ page }).analyze()
-  expect(
-    axe.violations.filter((violation) => ["serious", "critical"].includes(violation.impact ?? "")),
-  ).toEqual([])
+  await expectNoSeriousA11yViolations(page)
   await page.keyboard.press("Tab")
   await expect(page.locator(".skip-link")).toBeFocused()
   await page.focus("[data-dialog-open]")
@@ -102,35 +95,23 @@ test("built showcase passes runtime, responsive, accessibility, and progressive 
 
 test("built showcase passes dark mode visual, switcher, contrast, and axe checks", async ({
   browser,
+  baseURL,
 }, testInfo) => {
+  const origin = baseURL ?? "http://127.0.0.1:4173"
   const darkContext = await browser.newContext({
     colorScheme: "dark",
     viewport: { width: 1280, height: 900 },
   })
   const page = await darkContext.newPage()
-  const errors: string[] = []
-  page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text())
-  })
-  page.on("pageerror", (error) => errors.push(String(error)))
-  await page.addInitScript(() => {
-    document.addEventListener("securitypolicyviolation", (event) => {
-      document.documentElement.setAttribute("data-csp-violation", event.violatedDirective)
-    })
-  })
-  await page.goto("http://127.0.0.1:4173/", { waitUntil: "networkidle" })
+  const errors = collectPageErrors(page)
+  await installCspMonitor(page)
+  await page.goto(`${origin}/`, { waitUntil: "networkidle" })
 
-  const initial = await page.evaluate(() => ({
-    canvas: getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim(),
-    chart1: getComputedStyle(document.documentElement).getPropertyValue("--chart-1").trim(),
-    csp: document.documentElement.getAttribute("data-csp-violation"),
-    themeAttr: document.documentElement.getAttribute("data-theme"),
-  }))
-  expect(initial).toEqual({
+  expect(await readThemeState(page)).toMatchObject({
     canvas: "#111714",
     chart1: "#4fd180",
     csp: null,
-    themeAttr: null,
+    attr: null,
   })
 
   for (const width of [375, 768, 1280]) {
@@ -140,16 +121,8 @@ test("built showcase passes dark mode visual, switcher, contrast, and axe checks
       path: testInfo.outputPath(`showcase-dark-${width}.png`),
       fullPage: true,
     })
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    )
-    expect(overflow).toBeLessThanOrEqual(1)
-    const axe = await new AxeBuilder({ page }).analyze()
-    expect(
-      axe.violations.filter((violation) =>
-        ["serious", "critical"].includes(violation.impact ?? ""),
-      ),
-    ).toEqual([])
+    await expectNoOverflow(page)
+    await expectNoSeriousA11yViolations(page)
   }
 
   // Manual theme switcher overrides system dark -> light -> dark -> system and persists across reload.
@@ -159,48 +132,37 @@ test("built showcase passes dark mode visual, switcher, contrast, and axe checks
     "aria-pressed",
     "true",
   )
-  expect(
-    await page.evaluate(() => ({
-      attr: document.documentElement.getAttribute("data-theme"),
-      stored: window.localStorage.getItem("fueltracker-theme"),
-      canvas: getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim(),
-    })),
-  ).toEqual({ attr: "light", stored: "light", canvas: "#f8f6f2" })
+  expect(await readThemeState(page)).toMatchObject({
+    attr: "light",
+    stored: "light",
+    canvas: "#f8f6f2",
+  })
 
   await page.reload({ waitUntil: "networkidle" })
-  expect(
-    await page.evaluate(() => ({
-      attr: document.documentElement.getAttribute("data-theme"),
-      canvas: getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim(),
-    })),
-  ).toEqual({ attr: "light", canvas: "#f8f6f2" })
+  expect(await readThemeState(page)).toMatchObject({ attr: "light", canvas: "#f8f6f2" })
 
   await switcher.getByRole("button", { name: "Dark" }).click()
   await expect(switcher.getByRole("button", { name: "Dark" })).toHaveAttribute(
     "aria-pressed",
     "true",
   )
-  expect(
-    await page.evaluate(() => ({
-      attr: document.documentElement.getAttribute("data-theme"),
-      stored: window.localStorage.getItem("fueltracker-theme"),
-      canvas: getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim(),
-    })),
-  ).toEqual({ attr: "dark", stored: "dark", canvas: "#111714" })
+  expect(await readThemeState(page)).toMatchObject({
+    attr: "dark",
+    stored: "dark",
+    canvas: "#111714",
+  })
 
   await switcher.getByRole("button", { name: "System" }).click()
   await expect(switcher.getByRole("button", { name: "System" })).toHaveAttribute(
     "aria-pressed",
     "true",
   )
-  expect(
-    await page.evaluate(() => ({
-      attr: document.documentElement.getAttribute("data-theme"),
-      stored: window.localStorage.getItem("fueltracker-theme"),
-      canvas: getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim(),
-      csp: document.documentElement.getAttribute("data-csp-violation"),
-    })),
-  ).toEqual({ attr: null, stored: null, canvas: "#111714", csp: null })
+  expect(await readThemeState(page)).toMatchObject({
+    attr: null,
+    stored: null,
+    canvas: "#111714",
+    csp: null,
+  })
   expect(errors).toEqual([])
   await darkContext.close()
 
@@ -210,7 +172,7 @@ test("built showcase passes dark mode visual, switcher, contrast, and axe checks
     viewport: { width: 1280, height: 900 },
   })
   const darkForcedPage = await darkForced.newPage()
-  await darkForcedPage.goto("http://127.0.0.1:4173/", { waitUntil: "networkidle" })
+  await darkForcedPage.goto(`${origin}/`, { waitUntil: "networkidle" })
   expect(await darkForcedPage.locator("canvas[data-chart]").isVisible()).toBe(true)
 
   // Verify forced-colors charts use system CanvasText (high contrast against Canvas) even with manual Dark override.
@@ -250,7 +212,34 @@ test("built showcase passes dark mode visual, switcher, contrast, and axe checks
 })
 
 test("built manifest references real immutable assets", async () => {
-  const manifest = readFileSync("web/dist/manifest.json", "utf8")
-  expect(manifest).toContain("app-")
-  expect(manifest).toContain("styles-")
+  const manifest = JSON.parse(readFileSync("web/dist/manifest.json", "utf8")) as Record<
+    string,
+    { file: string; bytes: number; sha256: string }
+  >
+  for (const key of [
+    "app",
+    "theme",
+    "styles",
+    "index",
+    "showcase",
+    "alpine",
+    "htmx",
+    "chart",
+    "icons",
+    "fonts",
+  ])
+    expect(manifest).toHaveProperty(key)
+  for (const [key, asset] of Object.entries(manifest)) {
+    const prefix = ["htmx", "alpine", "chart", "icons"].includes(key)
+      ? "app"
+      : key === "fonts"
+        ? "styles"
+        : key
+    expect(asset.file).toMatch(/^[a-z]+-(?:[A-Z0-9]{8}|[a-f0-9]{16})\.(?:js|css|html)$/)
+    expect(asset.file.startsWith(`${prefix}-`)).toBe(true)
+    const bytes = readFileSync(`web/dist/${asset.file}`)
+    expect(bytes.length).toBeGreaterThan(0)
+    expect(bytes.length).toBe(asset.bytes)
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe(asset.sha256)
+  }
 })

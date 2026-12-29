@@ -24,16 +24,22 @@ func TestStore_adapters_cover_named_queries_and_ownership(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
 	vehicle := f.createVehicle(t, "Truck")
-	_, err := f.pool.GetVehicle(ctx, f.other, f.vehicle)
+	owned, err := f.pool.GetVehicle(ctx, f.owner, f.vehicle)
+	require.NoError(t, err)
+	require.Equal(t, vehicle.ID, owned.ID)
+	require.Equal(t, vehicle.UserID, owned.UserID)
+	_, err = f.pool.GetVehicle(ctx, f.other, f.vehicle)
 	require.ErrorIs(t, err, store.ErrNotFound)
 	vehicles, err := f.pool.ListVehicleProfiles(ctx, f.owner, false)
 	require.NoError(t, err)
 	require.Len(t, vehicles, 1)
 	vehicle.Nickname = "Updated Truck"
-	_, err = f.pool.UpdateVehicleProfile(ctx, vehicle, vehicle.RowVersion, nil)
+	saved, err := f.pool.UpdateVehicleProfile(ctx, vehicle, vehicle.RowVersion, nil)
 	require.NoError(t, err)
+	require.Equal(t, "Updated Truck", saved.Nickname)
+	require.Equal(t, vehicle.RowVersion+1, saved.RowVersion)
 
-	entry := store.EntryInput{ID: uuid.New(), UserID: f.owner, VehicleID: f.vehicle, OccurredAt: now, FillStatus: "full", VehicleMode: "odometer", DistanceInput: stringValue("100"), DistanceUnit: stringValue("km"), Volume: stringValue("10"), VolumeUnit: stringValue("l"), UnitPrice: stringValue("1.50"), Currency: stringValue("USD"), Notes: stringValue("first")}
+	entry := store.EntryInput{ID: uuid.New(), UserID: f.owner, VehicleID: f.vehicle, OccurredAt: now, FillStatus: "full", VehicleMode: "odometer", DistanceInput: new("100"), DistanceUnit: new("km"), Volume: new("10"), VolumeUnit: new("l"), UnitPrice: new("1.50"), Currency: new("USD"), Notes: new("first")}
 	created, err := f.pool.CreateEntry(ctx, entry)
 	require.NoError(t, err)
 	_, err = f.pool.GetEntry(ctx, f.other, created.ID)
@@ -44,20 +50,30 @@ func TestStore_adapters_cover_named_queries_and_ownership(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrNotFound)
 	_, err = f.pool.DeleteEntryAndGet(ctx, f.other, f.vehicle, created.ID, created.RowVersion)
 	require.ErrorIs(t, err, store.ErrNotFound)
-	entry.Notes = stringValue("updated")
+	entry.Notes = new("updated")
 	updated, err := f.pool.UpdateEntryAndGet(ctx, entry, created.RowVersion)
 	require.NoError(t, err)
 	require.Equal(t, entry.Notes, updated.Notes)
 	require.Equal(t, created.RowVersion+1, updated.RowVersion)
 	_, err = f.pool.DeleteEntryAndGet(ctx, f.owner, f.vehicle, created.ID, updated.RowVersion)
 	require.NoError(t, err)
+	_, err = f.pool.GetEntry(ctx, f.owner, created.ID)
+	require.ErrorIs(t, err, store.ErrNotFound)
 
 	batch, err := f.pool.CreateImportBatch(ctx, store.ImportBatch{ID: uuid.New(), UserID: f.owner, Filename: "fuel.csv", Status: "pending", ExpiresAt: &now})
 	require.NoError(t, err)
-	require.NoError(t, func() error { _, e := f.pool.GetImportBatch(ctx, f.owner, batch.ID); return e }())
-	_, err = f.pool.AddImportRow(ctx, f.owner, store.ImportRow{ID: uuid.New(), BatchID: batch.ID, RowNumber: 1, RawData: []byte(`{"name":"Truck"}`), Status: "accepted"})
+	pending, err := f.pool.GetImportBatch(ctx, f.owner, batch.ID)
 	require.NoError(t, err)
+	require.Equal(t, "pending", pending.Status)
+	row, err := f.pool.AddImportRow(ctx, f.owner, store.ImportRow{ID: uuid.New(), BatchID: batch.ID, RowNumber: 1, RawData: []byte(`{"name":"Truck"}`), Status: "accepted"})
+	require.NoError(t, err)
+	require.Equal(t, batch.ID, row.BatchID)
+	require.Equal(t, "accepted", row.Status)
+	require.JSONEq(t, `{"name":"Truck"}`, string(row.RawData))
 	require.NoError(t, f.pool.UpdateImportBatch(ctx, f.owner, batch.ID, "completed", &now, batch.RowVersion))
+	completed, err := f.pool.GetImportBatch(ctx, f.owner, batch.ID)
+	require.NoError(t, err)
+	require.Equal(t, "completed", completed.Status)
 
 	request := security.IdempotencyRequest{Principal: f.owner.String(), Operation: "create", Key: "request-1"}
 	claim, claimed, err := f.pool.ClaimIdempotency(ctx, request, [32]byte{}, now, now.Add(time.Hour))
@@ -66,6 +82,12 @@ func TestStore_adapters_cover_named_queries_and_ownership(t *testing.T) {
 	require.NoError(t, f.pool.CompleteIdempotency(ctx, request, claim.ID, security.IdempotencyResponse{
 		Status: http.StatusCreated, Body: []byte(`{"id":"1"}`),
 	}, now))
+	stored, claimed, err := f.pool.ClaimIdempotency(ctx, request, [32]byte{}, now, now.Add(time.Hour))
+	require.NoError(t, err)
+	require.False(t, claimed)
+	require.True(t, stored.Complete)
+	require.Equal(t, http.StatusCreated, stored.Response.Status)
+	require.JSONEq(t, `{"id":"1"}`, string(stored.Response.Body))
 	require.NoError(t, f.pool.DeleteExpiredIdempotency(ctx, now.Add(2*time.Hour)))
 	var count int
 	require.NoError(t, f.pool.Pool().QueryRow(ctx, "SELECT count(*) FROM idempotency_responses WHERE user_id=$1", f.owner).Scan(&count))
@@ -157,12 +179,10 @@ func TestStore_readiness_and_pool_close_use_live_database(t *testing.T) {
 
 func createEntry(t *testing.T, s *store.Store, owner, vehicle uuid.UUID, occurredAt time.Time) store.Entry {
 	t.Helper()
-	entry, err := s.CreateEntry(context.Background(), store.EntryInput{ID: uuid.New(), UserID: owner, VehicleID: vehicle, OccurredAt: occurredAt, FillStatus: "full", VehicleMode: "odometer", DistanceInput: stringValue("100"), DistanceUnit: stringValue("km"), Volume: stringValue("10"), VolumeUnit: stringValue("l"), UnitPrice: stringValue("1"), Currency: stringValue("USD")})
+	entry, err := s.CreateEntry(context.Background(), store.EntryInput{ID: uuid.New(), UserID: owner, VehicleID: vehicle, OccurredAt: occurredAt, FillStatus: "full", VehicleMode: "odometer", DistanceInput: new("100"), DistanceUnit: new("km"), Volume: new("10"), VolumeUnit: new("l"), UnitPrice: new("1"), Currency: new("USD")})
 	require.NoError(t, err)
 	return entry
 }
-
-func stringValue(value string) *string { return &value }
 
 func TestHistoryFiltersBeforePagination(t *testing.T) {
 	f := newStoreFixture(t)
@@ -174,7 +194,7 @@ func TestHistoryFiltersBeforePagination(t *testing.T) {
 		if i == 2 {
 			status = "partial"
 		}
-		_, err := f.pool.CreateEntry(ctx, store.EntryInput{ID: uuid.New(), UserID: f.owner, VehicleID: f.vehicle, OccurredAt: now.Add(time.Duration(i) * time.Hour), FillStatus: status, VehicleMode: "odometer", DistanceInput: stringValue("100"), DistanceUnit: stringValue("km"), Volume: stringValue("10"), VolumeUnit: stringValue("l"), Tags: []string{"commute"}})
+		_, err := f.pool.CreateEntry(ctx, store.EntryInput{ID: uuid.New(), UserID: f.owner, VehicleID: f.vehicle, OccurredAt: now.Add(time.Duration(i) * time.Hour), FillStatus: status, VehicleMode: "odometer", DistanceInput: new("100"), DistanceUnit: new("km"), Volume: new("10"), VolumeUnit: new("l"), Tags: []string{"commute"}})
 		require.NoError(t, err)
 	}
 	service := fuelentry.NewService(f.pool, time.Now)

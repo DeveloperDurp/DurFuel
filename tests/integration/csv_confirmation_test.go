@@ -21,7 +21,7 @@ func TestImportExport_completed_batch_is_final(t *testing.T) {
 	f := newStoreFixture(t)
 	car, err := vehicle.NewService(f.pool, fixedIntegrationClock).Create(ctx, f.owner, integrationVehicleInput())
 	require.NoError(t, err)
-	clock := &fixedImportClock{now: fixedIntegrationClock()}
+	clock := &integrationClock{now: fixedIntegrationClock()}
 	service, err := importer.New(f.pool, importer.Options{TTL: time.Hour, Clock: clock})
 	require.NoError(t, err)
 	preview, err := service.Preview(ctx, f.owner, "fuel.csv", strings.NewReader(importCSV(car.ID.String(), "10")))
@@ -72,7 +72,7 @@ func TestImportExport_unpriced_rows_and_apostrophes(t *testing.T) {
 	for _, entry := range entries {
 		require.Nil(t, entry.UnitPrice)
 		require.Nil(t, entry.Currency)
-		require.Equal(t, stringPtr("'=literal"), entry.Notes)
+		require.Equal(t, new("'=literal"), entry.Notes)
 	}
 	var output strings.Builder
 	now := fixedIntegrationClock()
