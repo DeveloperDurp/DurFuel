@@ -1,22 +1,18 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto"
-import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { gzipSync } from "node:zlib"
 import { build } from "esbuild"
-import { assembleShowcase } from "../showcase/assemble.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
-const dist = join(root, "web", "dist")
-const embedded = join(root, "internal", "webassets", "dist")
+const dist = join(root, "internal", "webassets", "dist")
 const digest = (body) => createHash("sha256").update(body).digest("hex")
 
 const main = async () => {
   await rm(dist, { recursive: true, force: true })
-  await rm(embedded, { recursive: true, force: true })
   await mkdir(dist, { recursive: true })
-  await mkdir(embedded, { recursive: true })
   const result = await build({
     entryPoints: [
       join(root, "web", "src", "app.ts"),
@@ -46,7 +42,7 @@ const main = async () => {
   const showcaseBody = await readFile(join(root, "web", "showcase", "showcase.js"))
   const showcase = `showcase-${digest(showcaseBody).slice(0, 16)}.js`
   await writeFile(join(dist, showcase), showcaseBody)
-  const sourceHtml = assembleShowcase(join(root, "web", "showcase"))
+  const sourceHtml = await readFile(join(root, "web", "showcase", "index.html"), "utf8")
   const html = sourceHtml
     .replace(
       '<link rel="stylesheet" href="./tokens.css">\n<link rel="stylesheet" href="./primitives.css">',
@@ -62,26 +58,16 @@ const main = async () => {
     )
     .replace(
       "<body>",
-      '<body x-data="fueltrackerShell" data-fueltracker-showcase><span x-cloak class="visually-hidden">Loading</span><section class="panel chart-runtime chart-shell" x-data="statisticsChart" data-chart-payload=\'{"chart":{"points":[{"label":"Aug 1","value":"6.2"},{"label":"Aug 2","value":"6.5"},{"label":"Aug 3","value":"6.4"}]},"rolling":[],"months":[],"odometer":[]}\' aria-labelledby="runtime-chart-title"><h2 class="h2" id="runtime-chart-title">Live economy trend</h2><div class="chart-canvas-wrap"><canvas data-chart="economy" width="800" height="400" role="img" aria-label="Live economy trend chart"></canvas></div></section>',
+      '<body x-data="fueltrackerShell"><span x-cloak class="visually-hidden">Loading</span><section class="panel chart-shell" x-data="statisticsChart" data-chart-payload=\'{"chart":{"points":[{"label":"Aug 1","value":"6.2"},{"label":"Aug 2","value":"6.5"},{"label":"Aug 3","value":"6.4"}]},"rolling":[],"months":[],"odometer":[]}\' aria-labelledby="runtime-chart-title"><h2 class="h2" id="runtime-chart-title">Live economy trend</h2><div class="chart-canvas-wrap"><canvas data-chart="economy" width="800" height="400" role="img" aria-label="Live economy trend chart"></canvas></div></section>',
     )
   const htmlBody = Buffer.from(html)
   const index = `index-${digest(htmlBody).slice(0, 16)}.html`
   await writeFile(join(dist, index), htmlBody)
-  await writeFile(join(dist, "index.html"), htmlBody)
-  await cp(join(dist, styles), join(dist, "styles.css"))
-  await cp(join(dist, app), join(dist, "app.js"))
-  await cp(join(dist, theme), join(dist, "theme.js"))
-
   const manifest = {}
   for (const [logicalName, file] of Object.entries({
     app,
     theme,
     styles,
-    htmx: app,
-    alpine: app,
-    chart: app,
-    icons: app,
-    fonts: styles,
     showcase,
     index,
   })) {
@@ -94,8 +80,6 @@ const main = async () => {
     }
   }
   await writeFile(join(dist, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`)
-  for (const file of await readdir(dist))
-    await cp(join(dist, file), join(embedded, file), { recursive: true })
 }
 
 await main()

@@ -3,9 +3,9 @@ package httpserver
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +17,6 @@ import (
 	"gitlab.com/fueltracker/fueltracker/internal/statistics"
 	"gitlab.com/fueltracker/fueltracker/internal/store"
 	"gitlab.com/fueltracker/fueltracker/internal/vehicle"
-	"gitlab.com/fueltracker/fueltracker/internal/webassets"
 )
 
 type webAccountFake struct {
@@ -542,13 +541,13 @@ func TestFailedLogoutClearsBrowserSession(t *testing.T) {
 
 func TestProductionFontRouteOnlyServesFonts(t *testing.T) {
 	handler := RoutesWithAPIAndWeb(nil, http.NotFoundHandler())
-	fonts, err := fs.Glob(webassets.Files, "dist/assets/*.woff2")
+	fonts, err := filepath.Glob("../webassets/dist/assets/*.woff2")
 	if err != nil || len(fonts) == 0 {
 		t.Fatalf("expected bundled fonts, got %v, %v", fonts, err)
 	}
 	for _, font := range fonts {
 		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httptest.NewRequest("GET", strings.TrimPrefix(font, "dist"), nil))
+		handler.ServeHTTP(rec, httptest.NewRequest("GET", "/assets/"+filepath.Base(font), nil))
 		if rec.Code != 200 || rec.Body.Len() == 0 {
 			t.Errorf("font %s returned %d", font, rec.Code)
 		}

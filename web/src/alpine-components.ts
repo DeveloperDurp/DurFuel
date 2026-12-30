@@ -3,14 +3,6 @@ import { Chart, type ChartConfiguration, type ChartDataset } from "chart.js"
 
 type AlpineElement = { readonly $el: HTMLElement }
 
-type DialogComponent = {
-  openState: boolean
-  init: (this: AlpineElement & DialogComponent) => void
-  open: (this: AlpineElement & DialogComponent) => void
-  close: (this: AlpineElement & DialogComponent) => void
-  toggle: (this: AlpineElement & DialogComponent) => void
-}
-
 type ShellComponent = {
   readonly ready: boolean
 }
@@ -37,7 +29,6 @@ type MobileNavComponent = {
   readonly expandedText: string
   readonly navClass: string
   toggle: () => void
-  close: () => void
 }
 
 type DismissibleComponent = {
@@ -96,7 +87,6 @@ type FuelEntryFormComponent = {
   readonly estimatedTotal: string
   init: (this: AlpineElement & FuelEntryFormComponent) => void
   startSubmit: () => void
-  finishSubmit: () => void
 }
 
 type CSVUploadFormComponent = {
@@ -113,11 +103,13 @@ type CSVUploadFormComponent = {
 }
 
 type CopyControlComponent = {
+  resetTimer?: number
   copied: boolean
   defaultLabel: string
   readonly label: string
   init: (this: AlpineElement & CopyControlComponent) => void
-  copy: (this: AlpineElement & CopyControlComponent) => void
+  copy: (this: AlpineElement & CopyControlComponent) => Promise<void>
+  destroy: () => void
 }
 
 type ReportPoint = { readonly label: string; readonly value: string; readonly gap?: string }
@@ -325,10 +317,50 @@ const chartConfig = (
   payload: ReportPayload,
 ): ChartConfiguration<"line"> => {
   const kind = canvas.dataset["chart"] ?? "interval"
-  const root = canvas.closest<HTMLElement>("[data-chart-payload]")
-  const raw = root?.dataset["chartPayload"]
   const palette = readChartPalette()
   const { green, slate, amber, red } = palette
+  if (kind === "months") {
+    const monthLabels = payload.months.map((month) => month.label)
+    const datasets = [
+      series(
+        "Distance",
+        payload.months.map((month) => parseChartNumber(month.distance)),
+        slate,
+        [6, 4],
+        "rect",
+      ),
+      series(
+        "Volume",
+        payload.months.map((month) => parseChartNumber(month.fuel)),
+        amber,
+        [2, 4],
+        "triangle",
+      ),
+    ]
+    return {
+      type: "line",
+      data: { labels: monthLabels, datasets },
+      options: options(canvas, palette, kind, payload.months.length <= 1),
+    }
+  }
+  if (kind === "price" || kind === "cost") {
+    const rawValue = parseChartNumber(canvas.dataset["chartValue"])
+    const value = Number.isFinite(rawValue) ? rawValue : 0
+    const datasets = [
+      series(
+        kind === "price" ? "Average price" : "Cost per distance",
+        [value],
+        kind === "price" ? red : amber,
+        [8, 3, 2, 3],
+        "rectRot",
+      ),
+    ]
+    return {
+      type: "line",
+      data: { labels: ["Summary"], datasets },
+      options: options(canvas, palette, kind, true, value),
+    }
+  }
   const points =
     kind === "rolling"
       ? payload.rolling
@@ -347,66 +379,20 @@ const chartConfig = (
   const datasets: ChartDataset<"line", number[]>[] = [
     series(seriesLabel, pointData(points), green, [], "circle"),
   ]
-  if (kind === "months") {
-    const monthLabels = payload.months.map((month) => month.label)
-    datasets.splice(
-      0,
-      1,
-      series(
-        "Distance",
-        payload.months.map((month) => parseChartNumber(month.distance)),
-        slate,
-        [6, 4],
-        "rect",
-      ),
-      series(
-        "Volume",
-        payload.months.map((month) => parseChartNumber(month.fuel)),
-        amber,
-        [2, 4],
-        "triangle",
-      ),
-    )
-    return {
-      type: "line",
-      data: { labels: monthLabels, datasets },
-      options: options(canvas, raw, kind, payload.months.length <= 1),
-    }
-  }
-  if (kind === "price" || kind === "cost") {
-    const value = parseChartNumber(canvas.dataset["chartValue"])
-    datasets.splice(
-      0,
-      1,
-      series(
-        kind === "price" ? "Average price" : "Cost per distance",
-        [Number.isFinite(value) ? value : 0],
-        kind === "price" ? red : amber,
-        [8, 3, 2, 3],
-        "rectRot",
-      ),
-    )
-    return {
-      type: "line",
-      data: { labels: ["Summary"], datasets },
-      options: options(canvas, raw, kind, true, Number.isFinite(value) ? value : 0),
-    }
-  }
   return {
     type: "line",
     data: { labels, datasets },
-    options: options(canvas, raw, kind, points.length <= 1),
+    options: options(canvas, palette, kind, points.length <= 1),
   }
 }
 
 const options = (
   canvas: HTMLCanvasElement,
-  _payload: string | undefined,
+  palette: ChartThemePalette,
   kind: string,
   singlePoint: boolean,
   singleValue?: number,
 ): ChartConfiguration<"line">["options"] => {
-  const palette = readChartPalette()
   const { border, borderStrong, ink, ink2, inkMuted, panelRaised, monoFont } = palette
   const beginAtZero = kind === "price" || kind === "cost" || kind === "months"
   const suggestedMax =
@@ -471,13 +457,12 @@ const options = (
     },
     interaction: { intersect: false, mode: "index" },
     onHover: (_event, elements) => {
-      if (elements[0]) linkPoint(canvas, elements[0].index)
+      if (elements[0]) linkPoint(canvas.closest<HTMLElement>(".chart-shell"), elements[0].index)
     },
   }
 }
 
-const linkPoint = (canvas: HTMLCanvasElement, index: number): void => {
-  const shell = canvas.closest<HTMLElement>(".chart-shell")
+const linkPoint = (shell: HTMLElement | null, index: number): void => {
   if (!shell) return
   shell.querySelectorAll<HTMLElement>("[data-point-row]").forEach((row) => {
     row.classList.toggle("is-linked", row.dataset["pointRow"] === String(index))
@@ -493,10 +478,7 @@ const installTableLinks = (shell: HTMLElement): (() => void) => {
   const handlers: Array<readonly [HTMLElement, EventListener]> = []
   shell.querySelectorAll<HTMLElement>("[data-point-row], [data-point-index]").forEach((element) => {
     const handler: EventListener = () =>
-      linkPoint(
-        shell.querySelector<HTMLCanvasElement>("canvas") ?? document.createElement("canvas"),
-        Number(element.dataset["pointRow"] ?? element.dataset["pointIndex"] ?? "0"),
-      )
+      linkPoint(shell, Number(element.dataset["pointRow"] ?? element.dataset["pointIndex"] ?? "0"))
     element.addEventListener("focus", handler)
     element.addEventListener("mouseenter", handler)
     handlers.push([element, handler])
@@ -526,7 +508,6 @@ export const destroyStatisticsCharts = (target: HTMLElement): void => {
 
 export const registerAlpineComponents = (): void => {
   Alpine.data("fueltrackerShell", (): ShellComponent => ({ ready: true }))
-  Alpine.data("statisticsCharts", (): ShellComponent => ({ ready: true }))
 
   Alpine.data("themeSwitcher", (): ThemeSwitcherComponent => {
     let mediaQuery: MediaQueryList | undefined
@@ -602,9 +583,6 @@ export const registerAlpineComponents = (): void => {
       },
       toggle() {
         this.open = !this.open
-      },
-      close() {
-        this.open = false
       },
     }),
   )
@@ -757,9 +735,6 @@ export const registerAlpineComponents = (): void => {
       startSubmit() {
         this.submitting = true
       },
-      finishSubmit() {
-        this.submitting = false
-      },
     }),
   )
 
@@ -812,52 +787,34 @@ export const registerAlpineComponents = (): void => {
       copied: false,
       defaultLabel: "Copy",
       init() {
-        if (document.getElementById("pat-secret")) history.replaceState(null, "", "/tokens")
+        if (this.$el.dataset["copySource"] === "pat-secret")
+          history.replaceState(null, "", "/tokens")
         const buttonLabel = this.$el.querySelector<HTMLElement>("button span[x-text]")
         if (buttonLabel?.textContent?.trim()) this.defaultLabel = buttonLabel.textContent.trim()
       },
       get label() {
         return this.copied ? "Copied" : this.defaultLabel
       },
-      copy() {
-        const sourceId = this.$el.dataset["copySource"]
+      destroy() {
+        window.clearTimeout(this.resetTimer)
+      },
+      async copy() {
+        const sourceId = this.$el.closest<HTMLElement>("[data-copy-source]")?.dataset["copySource"]
         const source = sourceId ? document.getElementById(sourceId) : null
         const text =
           source instanceof HTMLInputElement ? source.value : (source?.textContent ?? "").trim()
         if (!text || !navigator.clipboard) return
-        void navigator.clipboard.writeText(text).then(() => {
-          this.copied = true
-          window.setTimeout(() => {
-            this.copied = false
-          }, 2500)
-        })
-      },
-    }),
-  )
-
-  Alpine.data(
-    "fueltrackerDialog",
-    (): DialogComponent => ({
-      openState: false,
-      init() {
-        const dialog = this.$el.querySelector<HTMLDialogElement>("dialog")
-        if (dialog) this.openState = dialog.open
-      },
-      open() {
-        const dialog = this.$el.querySelector<HTMLDialogElement>("dialog")
-        if (dialog && !dialog.open) {
-          dialog.showModal()
-          this.openState = true
+        try {
+          await navigator.clipboard.writeText(text)
+        } catch {
+          this.copied = false
+          return
         }
-      },
-      close() {
-        const dialog = this.$el.querySelector<HTMLDialogElement>("dialog")
-        if (dialog?.open) dialog.close()
-        this.openState = false
-      },
-      toggle() {
-        if (this.openState) this.close()
-        else this.open()
+        window.clearTimeout(this.resetTimer)
+        this.copied = true
+        this.resetTimer = window.setTimeout(() => {
+          this.copied = false
+        }, 2500)
       },
     }),
   )

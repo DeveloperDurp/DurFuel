@@ -1,5 +1,8 @@
+import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { expect, test } from "@playwright/test"
 import {
   collectPageErrors,
@@ -212,34 +215,150 @@ test("built showcase passes dark mode visual, switcher, contrast, and axe checks
 })
 
 test("built manifest references real immutable assets", async () => {
-  const manifest = JSON.parse(readFileSync("web/dist/manifest.json", "utf8")) as Record<
+  const dist = "internal/webassets/dist"
+  const manifest = JSON.parse(readFileSync(join(dist, "manifest.json"), "utf8")) as Record<
     string,
-    { file: string; bytes: number; sha256: string }
+    { file: string; bytes: number; gzipBytes: number; sha256: string }
   >
-  for (const key of [
-    "app",
-    "theme",
-    "styles",
-    "index",
-    "showcase",
-    "alpine",
-    "htmx",
-    "chart",
-    "icons",
-    "fonts",
-  ])
-    expect(manifest).toHaveProperty(key)
-  for (const [key, asset] of Object.entries(manifest)) {
-    const prefix = ["htmx", "alpine", "chart", "icons"].includes(key)
-      ? "app"
-      : key === "fonts"
-        ? "styles"
-        : key
+  const expectedKeys = ["app", "theme", "styles", "showcase", "index"]
+  expect(Object.keys(manifest).sort()).toEqual([...expectedKeys].sort())
+  let gzipBytes = 0
+  for (const key of expectedKeys) {
+    const asset = manifest[key]
+    expect(asset).toBeDefined()
+    if (!asset) continue
     expect(asset.file).toMatch(/^[a-z]+-(?:[A-Z0-9]{8}|[a-f0-9]{16})\.(?:js|css|html)$/)
-    expect(asset.file.startsWith(`${prefix}-`)).toBe(true)
-    const bytes = readFileSync(`web/dist/${asset.file}`)
+    expect(asset.file.startsWith(`${key}-`)).toBe(true)
+    const bytes = readFileSync(join(dist, asset.file))
     expect(bytes.length).toBeGreaterThan(0)
     expect(bytes.length).toBe(asset.bytes)
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(asset.sha256)
+    expect(Number.isFinite(asset.gzipBytes)).toBe(true)
+    if (["app", "theme", "styles"].includes(key)) gzipBytes += asset.gzipBytes
+  }
+  expect(gzipBytes).toBeLessThanOrEqual(250 * 1024)
+})
+
+test("mobile showcase keeps navigation and mirrors native invalid and hover states", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 900 })
+  await page.goto("/")
+  await expect(page.locator("html")).toHaveAttribute("data-fueltracker-ready", "true")
+  await expect
+    .soft(page.getByRole("navigation", { name: "Showcase sections" }))
+    .toBeVisible({ timeout: 1000 })
+  const invalid = page.locator(".check.is-invalid")
+  const box = invalid.locator(".check__box")
+  const border = await box.evaluate((el) => getComputedStyle(el).borderColor)
+  await page
+    .locator('.check input[name="c1"]')
+    .evaluate((el) => el.setAttribute("aria-invalid", "true"))
+  const nativeBox = page.locator('.check input[name="c1"] + .check__box')
+  await expect.soft(nativeBox).toHaveCSS("border-color", border, { timeout: 1000 })
+  const row = page.locator("#data tr.is-hover")
+  const hover = await page
+    .locator("#data th")
+    .first()
+    .evaluate((el) => getComputedStyle(el).backgroundColor)
+  await expect(row).toHaveCSS("background-color", hover, { timeout: 1000 })
+})
+
+test("checked invalid boxes use the error foreground in both themes", async ({
+  page,
+}, testInfo) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await page.goto("/")
+  const invalid = page.locator(".check.is-invalid")
+  await invalid.click()
+  const mark = invalid.locator(".icon")
+  await expect(mark).toBeVisible()
+  const theme = page.getByRole("group", { name: "Theme" })
+  for (const colorScheme of ["light", "dark"]) {
+    await theme.getByRole("button", { name: colorScheme }).click()
+    await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme)
+    const error = await page.locator("#c-err").evaluate((el) => getComputedStyle(el).color)
+    await expect.soft(mark).toHaveCSS("color", error, { timeout: 1000 })
+    await invalid.screenshot({ path: testInfo.outputPath(`invalid-${colorScheme}.png`) })
+  }
+})
+
+test("toast waits until both pointer and focus have left", async ({ page }) => {
+  await page.clock.install()
+  await page.goto("/")
+  const trigger = page.locator('[data-toast="ok"]')
+  await trigger.click()
+  const toast = page.locator(".toasts .toast")
+  await toast.hover()
+  await toast.locator("button").focus()
+  await page.mouse.move(0, 0)
+  await page.clock.fastForward(6100)
+  await expect(toast).not.toHaveClass(/is-leaving/)
+  await toast.hover()
+  await trigger.focus()
+  await page.clock.fastForward(6100)
+  await expect(toast).not.toHaveClass(/is-leaving/)
+  await page.mouse.move(0, 0)
+  await page.clock.fastForward(6100)
+  await page.clock.fastForward(250)
+  await expect(toast).toHaveCount(0)
+})
+
+test("forced colors keep button text on button faces and the legend triangle transparent", async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: "active" })
+  await page.goto("/")
+  const colors = await page.evaluate(() => {
+    // Chromium's emulated ButtonText and CanvasText can be identical. Distinguish them in the cascade.
+    for (const sheet of document.styleSheets) {
+      for (const rule of sheet.cssRules) {
+        if (!(rule instanceof CSSMediaRule) || !matchMedia(rule.conditionText).matches) continue
+        for (const child of rule.cssRules) {
+          if (!(child instanceof CSSStyleRule)) continue
+          if (child.style.color.toLowerCase() === "buttontext") child.style.color = "green"
+          if (child.style.color.toLowerCase() === "canvastext") child.style.color = "red"
+        }
+      }
+    }
+    return ["btn--secondary", "btn--ghost", "theme-switcher__btn"].map((name) => {
+      const control = document.createElement(name === "theme-switcher__btn" ? "button" : "a")
+      control.className = `btn ${name}`
+      control.style.forcedColorAdjust = "none"
+      document.body.append(control)
+      return getComputedStyle(control).color
+    })
+  })
+  expect.soft(colors).toEqual(Array(3).fill("rgb(0, 128, 0)"))
+  const triangle = page.locator(".legend__marker--triangle").first()
+  await triangle.evaluate((el) => {
+    el.style.forcedColorAdjust = "none"
+  })
+  await expect(triangle).toHaveCSS("background-color", "rgba(0, 0, 0, 0)", { timeout: 1000 })
+})
+
+test("design checker rejects raw values beside tokens and direction without language", () => {
+  const root = mkdtempSync(join(tmpdir(), "durfuel-design-"))
+  try {
+    cpSync("DESIGN.md", join(root, "DESIGN.md"))
+    const showcase = join(root, "web/showcase")
+    cpSync("web/showcase", showcase, { recursive: true })
+    const index = join(showcase, "index.html")
+    writeFileSync(index, readFileSync(index, "utf8").replace('lang="en"', 'data-lang="en"'))
+    writeFileSync(
+      join(showcase, "probe.css"),
+      ".probe { padding: var(--space-1) 8px; color: rgb(0 1 2); }",
+    )
+    const result = spawnSync("node", ["web/tests/check-design-system.mjs"], {
+      env: { ...process.env, DESIGN_SYSTEM_ROOT: root },
+      encoding: "utf8",
+    })
+    const output = result.stdout + result.stderr
+    expect.soft(output).toContain("raw color function")
+    expect.soft(output).toContain("raw px value")
+    expect.soft(output).toContain("FAIL  document declares language")
+    expect(result.status).toBe(1)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })

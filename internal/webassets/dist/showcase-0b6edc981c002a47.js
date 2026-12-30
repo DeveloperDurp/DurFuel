@@ -57,10 +57,6 @@
     ok: { cls: "toast--ok", text: "Fuel-up saved. Statistics recomputed." },
     err: { cls: "toast--err", text: "Save failed. Your entry was not stored — try again." },
   }
-  const dismiss = (el) => {
-    el.classList.add("is-leaving")
-    setTimeout(() => el.remove(), 200)
-  }
   const spawn = (kind) => {
     const t = document.createElement("div")
     t.className = `toast ${copy[kind].cls}`
@@ -71,18 +67,22 @@
     close.setAttribute("aria-label", "Dismiss notification")
     close.innerHTML =
       '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>'
-    close.addEventListener("click", () => dismiss(t))
-    t.appendChild(close)
-    let timer = setTimeout(() => dismiss(t), 6000)
-    const hold = () => clearTimeout(timer)
-    const release = () => {
-      timer = setTimeout(() => dismiss(t), 6000)
+    let timer
+    const dismiss = () => {
+      clearTimeout(timer)
+      t.classList.add("is-leaving")
+      setTimeout(() => t.remove(), 200)
     }
-    t.addEventListener("pointerenter", hold)
-    t.addEventListener("pointerleave", release)
-    t.addEventListener("focusin", hold)
-    t.addEventListener("focusout", release)
+    const updateTimer = () => {
+      clearTimeout(timer)
+      if (!t.matches(":hover, :focus-within, .is-leaving")) timer = setTimeout(dismiss, 6000)
+    }
+    close.addEventListener("click", dismiss)
+    t.appendChild(close)
+    for (const event of ["pointerenter", "pointerleave", "focusin", "focusout"])
+      t.addEventListener(event, updateTimer)
     region.appendChild(t)
+    updateTimer()
   }
   for (const btn of document.querySelectorAll("[data-toast]"))
     btn.addEventListener("click", () => spawn(btn.dataset.toast))
@@ -114,40 +114,5 @@
     row.addEventListener("pointerleave", off)
     row.addEventListener("focus", on)
     row.addEventListener("blur", off)
-  }
-
-  /* ---------- standalone showcase theme switcher fallback (when app.js/Alpine is not loaded) ---------- */
-  if (!document.body.hasAttribute("data-fueltracker-showcase")) {
-    const storageKey = "fueltracker-theme"
-    const buttons = [...document.querySelectorAll("[data-theme-choice]")]
-    const readMode = () => {
-      try {
-        const stored = window.localStorage.getItem(storageKey)
-        if (stored === "light" || stored === "dark") return stored
-      } catch {
-        // Ignore restricted storage environments.
-      }
-      return "system"
-    }
-    const apply = (mode, persist) => {
-      if (mode === "light" || mode === "dark") document.documentElement.dataset.theme = mode
-      else delete document.documentElement.dataset.theme
-      if (persist) {
-        try {
-          if (mode === "system") window.localStorage.removeItem(storageKey)
-          else window.localStorage.setItem(storageKey, mode)
-        } catch {
-          // Ignore restricted storage environments.
-        }
-      }
-      for (const btn of buttons) {
-        const active = btn.dataset.themeChoice === mode
-        btn.setAttribute("aria-pressed", String(active))
-        btn.classList.toggle("is-selected", active)
-      }
-    }
-    apply(readMode(), false)
-    for (const btn of buttons)
-      btn.addEventListener("click", () => apply(btn.dataset.themeChoice || "system", true))
   }
 })()

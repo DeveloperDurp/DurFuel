@@ -35,26 +35,24 @@
 .check.is-hover .check__box {
   border-color: var(--ink-3);
 }
-.check input:focus-visible + .check__box,
-.check.is-focus .check__box {
+.check.is-focus .check__box,
+.check input:focus-visible + .check__box {
   outline: var(--focus-ring-w) solid var(--focus-ring);
   outline-offset: var(--focus-ring-offset);
 }
-.check input:checked + .check__box,
-.check.is-checked .check__box {
+.check input:checked + .check__box {
   background: var(--green-800);
   border-color: var(--green-800);
 }
-.check input:checked + .check__box .icon,
-.check.is-checked .check__box .icon {
+.check input:checked + .check__box .icon {
   visibility: visible;
 }
-.check input[disabled] ~ .check__label,
-.check.is-disabled .check__label {
+.check.is-disabled .check__label,
+.check input[disabled] ~ .check__label {
   color: var(--slate-500);
 }
-.check input[disabled] + .check__box,
-.check.is-disabled .check__box {
+.check.is-disabled .check__box,
+.check input[disabled] + .check__box {
   background: var(--slate-50);
   border-color: var(--border);
   cursor: not-allowed;
@@ -63,11 +61,13 @@
 .check.is-disabled {
   cursor: not-allowed;
 }
+.check.is-invalid .check__box,
+.check input[aria-invalid="true"] + .check__box {
+  color: var(--red-700);
+  border-color: var(--red-700);
+  background: var(--red-50);
+}
 .check input[disabled]:checked + .check__box {
   background: var(--slate-500);
   border-color: var(--slate-500);
-}
-.check.is-invalid .check__box {
-  border-color: var(--red-700);
-  background: var(--red-50);
 }

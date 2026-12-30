@@ -41,24 +41,20 @@
 .table tbody tr {
   transition: background-color var(--dur-micro) var(--ease-standard);
 }
-.table tbody tr:hover {
+.table tbody tr:hover,
+.table tbody tr.is-hover {
   background: var(--slate-50);
 }
-.table tbody tr:focus-within {
-  outline: var(--focus-ring-w) solid var(--focus-ring);
-  outline-offset: calc(-1 * var(--focus-ring-w));
-}
+.table tbody tr:focus-within,
 .table tbody tr.is-focus {
   outline: var(--focus-ring-w) solid var(--focus-ring);
   outline-offset: calc(-1 * var(--focus-ring-w));
-}
-.table tbody tr.is-selected {
-  background: var(--green-100);
 }
 .table tbody tr.is-warn {
   background: var(--amber-50);
   box-shadow: inset var(--row-rule-w) 0 0 var(--amber-600);
 }
+.table tbody tr.is-selected,
 .table tbody tr.is-linked {
   background: var(--green-100);
 }

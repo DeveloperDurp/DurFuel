@@ -145,7 +145,7 @@ templ StatisticsReportFragment(props StatisticsPageProps) {
 			Exact fuel history for { FormatISODate(props.Query.From) } through { FormatISODate(props.Query.Until) }.
 		</p>
 	}
-	<div id="statistics-report" class="stack" x-data="statisticsCharts" data-chart-payload={ props.Payload }>
+	<div id="statistics-report" class="stack" data-chart-payload={ props.Payload }>
 		<section class="summary-grid" aria-label="Report summary">
 			<article class="panel stat-card">
 				<h2 class="stat__label">Average economy</h2>

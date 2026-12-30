@@ -53,6 +53,22 @@ test.describe("CSV portability", () => {
     await expect(page.getByRole("button", { name: "Confirm import" })).toBeEnabled()
   })
 
+  test("unswapped HTML errors show a safe fallback and allow retry", async ({ page }) => {
+    await signIn(page)
+    await seedFuel(page)
+    await page.route("**/vehicles/*/data", (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({ status: 503, contentType: "text/html", body: "<p>upstream failure</p>" })
+        : route.continue(),
+    )
+    await openImport(page, validCSV)
+    await expect(page.getByRole("alert")).toContainText("Request failed")
+    await expect(page.getByText("upstream failure")).toHaveCount(0)
+    await page.unroute("**/vehicles/*/data")
+    await page.getByRole("button", { name: "Preview import" }).click()
+    await expect(page.getByText("Review batch", { exact: true })).toBeVisible()
+  })
+
   test("mixed invalid rows show safe errors and block confirmation", async ({ page }) => {
     await signIn(page)
     await seedFuel(page)

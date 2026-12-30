@@ -60,9 +60,6 @@
   border-color: var(--red-700);
   background: var(--red-50);
 }
-.field.num {
-  text-align: end;
-}
 
 .select-wrap {
   position: relative;

@@ -3,6 +3,7 @@ FROM oven/bun:1.5.0 AS assets
 WORKDIR /src
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
+COPY tsconfig.json ./
 COPY web ./web
 RUN bun run assets
 
@@ -12,7 +13,7 @@ RUN apk add --no-cache ca-certificates git
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-COPY --from=assets /src/internal/webassets ./internal/webassets
+COPY --from=assets /src/internal/webassets/dist ./internal/webassets/dist
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_DATE=unknown

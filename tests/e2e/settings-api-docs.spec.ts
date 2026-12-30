@@ -72,7 +72,6 @@ test("protected settings and developer docs use the fixture server", async ({
   await expect(tokenRevoke).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(page).toHaveURL(/\/tokens$/)
-
   await expect(page.locator("#flash")).toContainText("Token revoked.")
   await expect(page.getByText("Playwright token", { exact: true })).toBeVisible()
   expect((await request.get("/api/v1/vehicles", { headers })).status()).toBe(401)
@@ -83,6 +82,7 @@ test("protected settings and developer docs use the fixture server", async ({
   await expect(sessionRevoke).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(page).toHaveURL(/\/sessions$/)
+  await expect(page.locator("#flash")).toContainText("Session revoked.")
 
   await expect(page.getByText("Revoked", { exact: true })).toBeVisible()
   await expect(sessionRevoke).toHaveCount(0)
@@ -100,4 +100,33 @@ test("reset invalidates issued tokens and clears the token list", async ({ page,
   await page.goto("/settings/tokens")
   await expect(page.getByRole("heading", { name: "Personal access tokens" })).toBeVisible()
   await expect(page.getByText("Reset test", { exact: true })).toHaveCount(0)
+})
+
+test("copy handles denial and restarts the feedback timer on repeated clicks", async ({ page }) => {
+  const errors: string[] = []
+  page.on("pageerror", (error) => errors.push(error.message))
+  await page.clock.install({ time: new Date("2026-08-01T00:00:00Z") })
+  await page.goto("/docs/api")
+  await page.evaluate(() => {
+    let denied = true
+    navigator.clipboard.writeText = async () => {
+      if (denied) {
+        denied = false
+        throw new DOMException("Denied", "NotAllowedError")
+      }
+    }
+  })
+  const button = page.locator('[data-copy-source="api-curl-example"] button')
+  await page.clock.pauseAt(new Date("2026-08-01T00:01:00Z"))
+  await button.click()
+  await expect(button).toHaveText("Copy example")
+  await button.click()
+  await expect(button).toHaveText("Copied")
+  await page.clock.fastForward(1500)
+  await button.click()
+  await page.clock.fastForward(1500)
+  expect.soft(errors).toEqual([])
+  await expect(button).toHaveText("Copied", { timeout: 500 })
+  await page.clock.fastForward(1100)
+  await expect(button).toHaveText("Copy example")
 })

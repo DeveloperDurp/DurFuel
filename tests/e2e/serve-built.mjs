@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { extname, join, sep } from "node:path"
 
-const root = join(import.meta.dirname, "..", "..", "web", "dist")
+const root = join(import.meta.dirname, "..", "..", "internal", "webassets", "dist")
 const indexFile = JSON.parse(await readFile(join(root, "manifest.json"), "utf8")).index?.file
 if (!indexFile) throw new Error("built asset manifest has no index file")
 const mime = {

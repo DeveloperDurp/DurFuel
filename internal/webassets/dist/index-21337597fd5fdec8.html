@@ -7,12 +7,12 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'">
 <meta name="csrf-token" content="showcase-token">
 <meta name="description" content="Development-only showcase of the Fueltracker design system primitives and states. Not a product screen.">
-<link rel="stylesheet" href="./styles-TWWJZPN5.css">
+<link rel="stylesheet" href="./styles-UJXL4EXX.css">
 <script src="./theme-TH463N2F.js"></script>
-<script src="./app-7EHJCHAL.js" defer></script>
-<script src="./showcase-95bc8afd020b7d7d.js" defer></script>
+<script src="./app-7BFZ2NXO.js" defer></script>
+<script src="./showcase-0b6edc981c002a47.js" defer></script>
 </head>
-<body x-data="fueltrackerShell" data-fueltracker-showcase><span x-cloak class="visually-hidden">Loading</span><section class="panel chart-runtime chart-shell" x-data="statisticsChart" data-chart-payload='{"chart":{"points":[{"label":"Aug 1","value":"6.2"},{"label":"Aug 2","value":"6.5"},{"label":"Aug 3","value":"6.4"}]},"rolling":[],"months":[],"odometer":[]}' aria-labelledby="runtime-chart-title"><h2 class="h2" id="runtime-chart-title">Live economy trend</h2><div class="chart-canvas-wrap"><canvas data-chart="economy" width="800" height="400" role="img" aria-label="Live economy trend chart"></canvas></div></section>
+<body x-data="fueltrackerShell"><span x-cloak class="visually-hidden">Loading</span><section class="panel chart-shell" x-data="statisticsChart" data-chart-payload='{"chart":{"points":[{"label":"Aug 1","value":"6.2"},{"label":"Aug 2","value":"6.5"},{"label":"Aug 3","value":"6.4"}]},"rolling":[],"months":[],"odometer":[]}' aria-labelledby="runtime-chart-title"><h2 class="h2" id="runtime-chart-title">Live economy trend</h2><div class="chart-canvas-wrap"><canvas data-chart="economy" width="800" height="400" role="img" aria-label="Live economy trend chart"></canvas></div></section>
 <a class="skip-link" href="#main">Skip to showcase content</a>
 
 <header class="shell__header">
@@ -39,14 +39,14 @@
   <div class="wrap stack">
 
 
-        <section class="panel">
+    <section class="panel">
       <h1 class="h1">Primitive showcase</h1>
       <p class="lead">Every primitive of the Fueltracker design system with its states, per
         <span class="num">DESIGN.md</span>. Development only — no product screens, no external
         requests, no JavaScript required for reading. Keyboard: <span class="num">Tab</span> moves,
         arrows drive tabs, <span class="num">Esc</span> closes the dialog.</p>
     </section>
-        <!-- ============ BUTTON ============ -->
+    <!-- ============ BUTTON ============ -->
     <section class="panel spec" id="controls" data-primitive="button" data-state="default">
       <div class="panel__head"><h2 class="h2">Button</h2>
         <p class="small">Variants × default / hover / focus / active / disabled / loading.</p></div>
@@ -84,7 +84,7 @@
         </div>
       </div>
     </section>
-        <!-- ============ LINK ============ -->
+    <!-- ============ LINK ============ -->
     <section class="panel spec" data-primitive="link" data-state="default">
       <div class="panel__head"><h2 class="h2">Link</h2></div>
       <p><a class="link" href="#controls">Vehicle settings</a> ·
@@ -95,7 +95,7 @@
       <p class="small">Inline within body copy, links stay underlined so meaning never depends on
         color alone — see the <a class="link" href="#data">fuel log table</a>.</p>
     </section>
-        <!-- ============ INPUT ============ -->
+    <!-- ============ INPUT ============ -->
     <section class="panel spec" data-primitive="input" data-state="default">
       <div class="panel__head"><h2 class="h2">Input</h2>
         <p class="small">Label above, helper optional, error below via aria-describedby.</p></div>
@@ -130,7 +130,7 @@
         </div>
       </div>
     </section>
-        <!-- ============ SELECT ============ -->
+    <!-- ============ SELECT ============ -->
     <section class="panel spec" data-primitive="select" data-state="default">
       <div class="panel__head"><h2 class="h2">Select</h2></div>
       <div class="spec-grid spec-grid--2">
@@ -164,7 +164,7 @@
         </div>
       </div>
     </section>
-        <!-- ============ CHECKBOX ============ -->
+    <!-- ============ CHECKBOX ============ -->
     <section class="panel spec" data-primitive="checkbox" data-state="default">
       <div class="panel__head"><h2 class="h2">Checkbox</h2></div>
       <div class="spec-grid spec-grid--2">
@@ -179,7 +179,7 @@
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="7.9 2 16.1 2 22 7.9 22 16.1 16.1 22 7.9 22 2 16.1 2 7.9"/><line x1="12" y1="8" x2="12" y2="13"/><circle cx="12" cy="16.5" r="0.5" fill="currentColor"/></svg>
         A mode change starts a new calculation epoch and must be confirmed.</p>
     </section>
-        <!-- ============ BADGE ============ -->
+    <!-- ============ BADGE ============ -->
     <section class="panel spec" data-primitive="badge" data-state="default">
       <div class="panel__head"><h2 class="h2">Badge</h2>
         <p class="small">Icon shape + text + tint — never color alone.</p></div>
@@ -191,7 +191,7 @@
         <span class="badge badge--ok probe-long"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>横浜市青葉区ハイオク満タン給油レシート検証済み</span>
       </div>
     </section>
-        <!-- ============ ALERT ============ -->
+    <!-- ============ ALERT ============ -->
     <section class="panel spec" id="feedback" data-primitive="alert" data-state="default">
       <div class="panel__head"><h2 class="h2">Alert</h2></div>
       <div class="stack">
@@ -217,7 +217,7 @@
         </div>
       </div>
     </section>
-        <!-- ============ CARD ============ -->
+    <!-- ============ CARD ============ -->
     <section class="panel spec" data-primitive="card" data-state="default">
       <div class="panel__head"><h2 class="h2">Card / panel</h2></div>
       <div class="grid">
@@ -241,7 +241,7 @@
         </section>
       </div>
     </section>
-        <!-- ============ TABLE ============ -->
+    <!-- ============ TABLE ============ -->
     <section class="panel spec" id="data" data-primitive="table" data-state="default">
       <div class="panel__head"><h2 class="h2">Table</h2>
         <p class="small">Tabular mono numerals; status via badges; amber row = incomplete chain.</p></div>
@@ -284,7 +284,7 @@
         </table>
       </div>
     </section>
-        <!-- ============ DIALOG ============ -->
+    <!-- ============ DIALOG ============ -->
     <section class="panel spec" id="overlays" data-primitive="dialog" data-state="default">
       <div class="panel__head"><h2 class="h2">Dialog</h2>
         <p class="small">Native modal: trapped focus, Esc closes, focus returns to the opener.</p></div>
@@ -305,7 +305,7 @@
         </div>
       </dialog>
     </section>
-        <!-- ============ TABS ============ -->
+    <!-- ============ TABS ============ -->
     <section class="panel spec" data-primitive="tabs" data-state="default">
       <div class="panel__head"><h2 class="h2">Tabs</h2>
         <p class="small">Roving tabindex; ArrowLeft/Right move, Home/End jump.</p></div>
@@ -324,7 +324,7 @@
           <p class="small">Units, currency, tracking mode, retirement.</p></div>
       </div>
     </section>
-        <!-- ============ PAGINATION ============ -->
+    <!-- ============ PAGINATION ============ -->
     <section class="panel spec" data-primitive="pagination" data-state="default">
       <div class="panel__head"><h2 class="h2">Pagination</h2></div>
       <nav class="pagination" aria-label="Fuel log pages">
@@ -337,7 +337,7 @@
         <a href="#data" aria-label="Next page">Next →</a>
       </nav>
     </section>
-        <!-- ============ CHART SHELL ============ -->
+    <!-- ============ CHART SHELL ============ -->
     <section class="panel spec" data-primitive="chart-shell" data-state="default">
       <div class="panel__head"><h2 class="h2">Chart shell</h2>
         <p class="small">Color + dash + marker shape. Hover or focus a series-1 point to light its
@@ -403,7 +403,7 @@
         </table>
       </div>
     </section>
-        <!-- ============ TOAST ============ -->
+    <!-- ============ TOAST ============ -->
     <section class="panel spec" data-primitive="toast" data-state="default">
       <div class="panel__head"><h2 class="h2">Toast</h2>
         <p class="small">Polite live region; auto-dismiss pauses under hover or focus.</p></div>
@@ -420,7 +420,7 @@
         <p class="small">Focus preview: save failed</p>
       </div>
     </section>
-        <!-- ============ EMPTY / ERROR / LOADING ============ -->
+    <!-- ============ EMPTY / ERROR / LOADING ============ -->
     <section class="panel spec" id="states" data-primitive="empty" data-state="default">
       <div class="panel__head"><h2 class="h2">Empty, error, loading</h2></div>
       <div class="grid">
@@ -457,15 +457,15 @@
     <p class="caption">Fueltracker primitive showcase — development only. Tokens per DESIGN.md;
       self-hosted Atkinson Hyperlegible and IBM Plex Mono (SIL OFL 1.1).</p>
     <div class="theme-switcher" x-data="themeSwitcher" role="group" aria-label="Theme">
-      <button class="btn btn--secondary btn--compact theme-switcher__btn" type="button" data-theme-choice="system" :class="systemClass" :aria-pressed="isSystem" @click="selectSystem">
+      <button class="btn btn--secondary btn--compact theme-switcher__btn" type="button" :class="systemClass" :aria-pressed="isSystem" @click="selectSystem">
         <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="8.5" rx="1.5"/><path d="M5.5 13.5h5M8 11v2.5"/></svg>
         <span>System</span>
       </button>
-      <button class="btn btn--secondary btn--compact theme-switcher__btn" type="button" data-theme-choice="light" :class="lightClass" :aria-pressed="isLight" @click="selectLight">
+      <button class="btn btn--secondary btn--compact theme-switcher__btn" type="button" :class="lightClass" :aria-pressed="isLight" @click="selectLight">
         <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="2.75"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.05 1.05M11.55 11.55l1.05 1.05M12.6 3.4l-1.05 1.05M4.45 11.55L3.4 12.6"/></svg>
         <span>Light</span>
       </button>
-      <button class="btn btn--secondary btn--compact theme-switcher__btn" type="button" data-theme-choice="dark" :class="darkClass" :aria-pressed="isDark" @click="selectDark">
+      <button class="btn btn--secondary btn--compact theme-switcher__btn" type="button" :class="darkClass" :aria-pressed="isDark" @click="selectDark">
         <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 9.75A5.25 5.25 0 0 1 6.25 3a5.25 5.25 0 1 0 6.75 6.75Z"/></svg>
         <span>Dark</span>
       </button>

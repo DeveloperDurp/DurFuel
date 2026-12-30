@@ -127,7 +127,7 @@ Dark mode preserves the same semantic token contract by inverting surface lumina
 using dark `--on-action` ink (`#0B120E`) on brighter interactive fills so every text and
 action pair meets WCAG 2.2 AA (>= 4.5:1 text, >= 3:1 non-text UI) without duplicating
 component styles. `color-scheme: dark` is applied so native controls and scrollbars
-follow the active theme; `@media print` restores light tokens for ink-friendly reports.
+follow the active theme; print media uses the default light tokens for ink-friendly reports.
 
 | Role | Token | Value | Usage |
 | --- | --- | --- | --- |
@@ -541,7 +541,7 @@ horizontal scroll inside their regions.
 - The dev-only `/dev/components` route renders `web/showcase/index.html` against
   the built assets; it must never be registered outside development mode.
 - Verification contract: `node web/tests/check-design-system.mjs` (structural,
-  token discipline, contrast) and `node web/tests/qa-showcase.mjs` (Playwright:
+  token discipline, contrast) and `bun run e2e --project=showcase` (Playwright:
   375/768/1280 screenshots, keyboard dialog/tabs, forced-colors, reduced-motion,
   axe, no external requests, no horizontal page overflow) must both pass before any
   product screen is composed.

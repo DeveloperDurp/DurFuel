@@ -68,6 +68,15 @@ test.describe("account and vehicle web surface", () => {
     await page.getByLabel("Year").fill("2020")
     await page.getByLabel("Make").fill("Example")
     await page.getByLabel("Model").fill("Long model name for wrapping")
+    await page.route("**/vehicles", (route) =>
+      route.fulfill({ status: 503, contentType: "text/html", body: "<p>upstream failure</p>" }),
+    )
+    await page.getByRole("button", { name: "Save vehicle" }).click()
+    await expect(page.getByRole("alert")).toContainText("Request failed")
+    await expect(page.getByText("upstream failure")).toHaveCount(0)
+    await expect(page.getByLabel("Nickname")).toHaveValue("通勤用の車")
+    await page.screenshot({ path: testInfo.outputPath("vehicle-error.png"), fullPage: true })
+    await page.unroute("**/vehicles")
     await page.getByRole("button", { name: "Save vehicle" }).click()
     await expect(page).toHaveURL(/\/vehicles$/)
     await expect(page.getByText("通勤用の車")).toBeVisible()

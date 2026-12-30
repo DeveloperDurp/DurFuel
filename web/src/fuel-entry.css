@@ -80,10 +80,6 @@
   padding: var(--space-2);
 }
 
-.field.num {
-  text-align: start;
-}
-
 .btn {
   text-decoration: none;
 }
@@ -111,11 +107,9 @@
 }
 
 .shell__nav {
-  display: flex;
   flex-direction: column;
   align-items: stretch;
   inline-size: 100%;
-  gap: var(--space-1);
   padding-block-start: var(--space-2);
   border-block-start: var(--stroke-thin) solid var(--border);
 }
@@ -327,11 +321,15 @@ html:not([data-fueltracker-ready="true"]) .theme-switcher {
 }
 
 /* ---------- dashboard & vehicle cards ---------- */
-.summary-strip {
+.summary-strip,
+.summary-grid {
   display: grid;
   gap: var(--space-4);
   margin-block-end: var(--space-6);
-  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(var(--summary-min, 14rem), 100%), 1fr));
+}
+.summary-grid {
+  --summary-min: 12rem;
 }
 .stat-card {
   display: flex;
@@ -386,16 +384,6 @@ html:not([data-fueltracker-ready="true"]) .theme-switcher {
   font-size: var(--text-sm);
   font-weight: 700;
   color: var(--ink);
-}
-
-.filter-pill.is-selected {
-  background: var(--green-100);
-  border-color: var(--green-700);
-  color: var(--green-900);
-}
-
-.dialog-inline {
-  box-shadow: var(--shadow-2);
 }
 
 /* ---------- fuel entry pages ---------- */
@@ -734,7 +722,7 @@ html:not([data-fueltracker-ready="true"]) .theme-switcher {
 
 /* ---------- responsive breakpoints ---------- */
 @media (max-width: 767px) {
-  html[data-fueltracker-ready="true"] .shell__nav:not(.is-open) {
+  html[data-fueltracker-ready="true"] #primary-nav:not(.is-open) {
     display: none;
   }
   html:not([data-fueltracker-ready="true"]) .nav-toggle {
@@ -769,13 +757,11 @@ html:not([data-fueltracker-ready="true"]) .theme-switcher {
     display: none;
   }
   .shell__nav {
-    display: flex;
     flex-direction: row;
     align-items: center;
     inline-size: auto;
     padding-block-start: 0;
     border-block-start: none;
-    gap: var(--space-1);
   }
   .nav-signout {
     inline-size: auto;
@@ -784,8 +770,5 @@ html:not([data-fueltracker-ready="true"]) .theme-switcher {
   .hero {
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
     padding-block: var(--space-8);
-  }
-  .stat-card--wide {
-    grid-column: span 2;
   }
 }

@@ -18,7 +18,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { assembleShowcase } from "../showcase/assemble.mjs"
 import {
   contrastPairs,
   darkColorTokens,
@@ -66,17 +65,11 @@ if (design) {
     "prefers-color-scheme: dark",
   ])
     check(design.toLowerCase().includes(word.toLowerCase()), `DESIGN.md mentions ${word}`)
-  check(
-    !design.includes("Dark theme tokens not yet defined"),
-    "DESIGN.md removed deferred dark-theme accepted-debt entry",
-  )
 }
 
 /* ---------- 2. Showcase files ---------- */
 const tokens = read("web/showcase/tokens.css")
-const html = existsSync(join(root, "web", "showcase", "index.html"))
-  ? assembleShowcase(join(root, "web", "showcase"))
-  : null
+const html = read("web/showcase/index.html")
 check(tokens !== null, "web/showcase/tokens.css exists")
 check(read("web/showcase/primitives.css") !== null, "web/showcase/primitives.css exists")
 check(html !== null, "web/showcase/index.html exists")
@@ -99,15 +92,11 @@ const scanFile = (rel, text) => {
     const trimmed = line.trim()
     if (/(?<![\w-])#[0-9a-fA-F]{3,8}\b/.test(line))
       failures.push(`${at} raw hex color outside tokens.css`)
-    if (/\b(?:rgb|hsl|oklch|oklab)\(/.test(line) && !/var\(/.test(line))
+    if (/\b(?:rgba?|hsla?|oklch|oklab)\(/i.test(line))
       failures.push(`${at} raw color function outside tokens.css`)
     if (/font-family\s*:[^;]*"/.test(line) || (/font-family\s*:/.test(line) && !/var\(/.test(line)))
       failures.push(`${at} font-family not token-driven`)
-    if (
-      /[0-9]px/.test(line) &&
-      !trimmed.startsWith("@media") &&
-      !/var\([^)]*\)/.test(trimmed.replace(/[0-9]px/g, ""))
-    )
+    if (/[0-9]px\b/i.test(line) && !trimmed.startsWith("@media"))
       failures.push(`${at} raw px value outside tokens.css (@media lines exempt)`)
   })
 }
@@ -172,7 +161,10 @@ if (html) {
   check(/[぀-ヿ一-鿿가-힯]/.test(html), "showcase carries CJK content probe")
   check(html.includes("probe-long"), "showcase carries long-label probe")
   check(html.includes("probe-unbroken"), "showcase carries unbroken-string probe")
-  check(html.includes('dir="ltr"') || html.includes("<html lang="), "document declares language")
+  check(
+    /<html\b[^>]*\slang\s*=\s*["'][a-z]+(?:-[a-z0-9]+)*["']/i.test(html),
+    "document declares language",
+  )
 }
 
 /* ---------- 7. Contrast (WCAG AA — light and dark themes) ---------- */

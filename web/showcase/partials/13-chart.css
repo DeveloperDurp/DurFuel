@@ -42,21 +42,22 @@
   stroke-dasharray: 8 3 2 3;
 }
 .pt {
+  stroke: var(--pt-color, currentColor);
   fill: var(--panel);
   stroke-width: 2;
   cursor: pointer;
 }
 .pt--1 {
-  stroke: var(--chart-1);
+  --pt-color: var(--chart-1);
 }
 .pt--2 {
-  stroke: var(--chart-2);
+  --pt-color: var(--chart-2);
 }
 .pt--3 {
-  stroke: var(--chart-3);
+  --pt-color: var(--chart-3);
 }
 .pt--4 {
-  stroke: var(--chart-4);
+  --pt-color: var(--chart-4);
 }
 .pt:hover,
 .pt:focus-visible,
@@ -64,39 +65,7 @@
 .pt.is-focus,
 .pt.is-active,
 .pt.is-linked {
-  fill: currentColor;
-}
-.pt--1:hover,
-.pt--1:focus-visible,
-.pt--1.is-hover,
-.pt--1.is-focus,
-.pt--1.is-active,
-.pt--1.is-linked {
-  fill: var(--chart-1);
-}
-.pt--2:hover,
-.pt--2:focus-visible,
-.pt--2.is-hover,
-.pt--2.is-focus,
-.pt--2.is-active,
-.pt--2.is-linked {
-  fill: var(--chart-2);
-}
-.pt--3:hover,
-.pt--3:focus-visible,
-.pt--3.is-hover,
-.pt--3.is-focus,
-.pt--3.is-active,
-.pt--3.is-linked {
-  fill: var(--chart-3);
-}
-.pt--4:hover,
-.pt--4:focus-visible,
-.pt--4.is-hover,
-.pt--4.is-focus,
-.pt--4.is-active,
-.pt--4.is-linked {
-  fill: var(--chart-4);
+  fill: var(--pt-color, currentColor);
 }
 .pt:focus-visible {
   outline: var(--focus-ring-w) solid var(--focus-ring);

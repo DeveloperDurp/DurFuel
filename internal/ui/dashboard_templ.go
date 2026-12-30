@@ -674,7 +674,7 @@ func VehicleFormPage(props VehicleFormPageProps) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			if props.ConfirmMode {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, "<div class=\"dialog-inline panel panel--warning stack stack--tight\" role=\"dialog\" aria-labelledby=\"mode-change-title\" aria-describedby=\"mode-change-copy\"><div class=\"cluster\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, "<div class=\"panel panel--raised panel--warning stack stack--tight\" role=\"dialog\" aria-labelledby=\"mode-change-title\" aria-describedby=\"mode-change-copy\"><div class=\"cluster\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

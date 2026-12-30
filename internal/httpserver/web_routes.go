@@ -16,12 +16,7 @@ func RoutesWithAPIAndWeb(apiHandler, webHandler http.Handler, readiness ...func(
 	if apiHandler != nil {
 		mux.Handle("/api/v1/", apiHandler)
 	}
-	assets, assetsErr := webassets.Handler()
-	if assetsErr != nil {
-		assets = http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-			http.Error(writer, "frontend unavailable", http.StatusInternalServerError)
-		})
-	}
+	assets := webassets.Handler()
 	if webHandler == nil {
 		mux.Handle("/", assets)
 	} else {

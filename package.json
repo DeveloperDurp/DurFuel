@@ -22,7 +22,6 @@
   "dependencies": {
     "@alpinejs/csp": "3.17.6",
     "chart.js": "4.6.3",
-    "htmx.org": "2.0.11",
-    "lucide": "1.95.0"
+    "htmx.org": "2.0.11"
   }
 }
